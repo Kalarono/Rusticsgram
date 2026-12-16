@@ -1,0 +1,13 @@
+/.gradle/
+/.idea/
+/.serena/
+/target/
+**/build/
+/local.properties
+*.iml
+*.jks
+*.keystore
+*.apks
+*.apk
+__pycache__/
+.env
