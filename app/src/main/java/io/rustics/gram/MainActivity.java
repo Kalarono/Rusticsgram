@@ -1,0 +1,656 @@
+package io.rustics.gram;
+
+import android.Manifest;
+import android.app.*;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.*;
+import android.text.*;
+import android.view.*;
+import android.view.inputmethod.*;
+import android.widget.*;
+import org.json.*;
+import java.io.File;
+import java.util.ArrayList;
+
+import static io.rustics.gram.Native.obj;
+import static io.rustics.gram.Ui.*;
+
+public class MainActivity extends Activity implements Native.Listener {
+    Ui ui;
+    Native client;
+    Calls calls;
+    Voice voice;
+    Media media;
+    Attachments attachments;
+    final Handler main = new Handler(Looper.getMainLooper());
+    private FrameLayout root;
+    private LinearLayout page;
+    private String screen = "", status = "", currentName = "";
+    private TextView error, connection, empty;
+    private Button more;
+    private EditText search;
+    private Ui.Rows rows;
+    private ListView chatList;
+    private Conversation conversation;
+    private boolean started, wantStories;
+    private boolean openNotificationSettings;
+    private long callTarget;
+    private AlertDialog downloading;
+    private int firstChat, firstOffset, filter;
+    private JSONObject lastList;
+    private LinearLayout tabs;
+    private final String[] categories={"Все","Непрочитанные","Личные","Группы","Каналы"};
+    private String lastQuery = "";
+    private final Runnable find = () -> {
+        if (search != null && screen.equals("list")) {
+            lastQuery=search.getText().toString().trim();
+            cmd("find","value",lastQuery);
+        }
+    };
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        openNotificationSettings=getIntent().hasCategory("android.intent.category.NOTIFICATION_PREFERENCES");
+        ui = new Ui(this);
+        client = Native.get(this);
+        attachments = new Attachments(this);
+        media = new Media(this,this::notice);
+        voice = new Voice(this,new Voice.Listener(){
+            public void ready(File file, int seconds) {
+                if (conversation != null) conversation.sendVoice(file,seconds);
+            }
+            public void error(String text) {notice(text);}
+        });
+        calls = new Calls(this,new Calls.Sink(){
+            public void send(JSONObject request) {cmd("call","request",request);}
+            public void error(String text) {notice(text);}
+        });
+        root=new FrameLayout(this);
+        root.setBackgroundColor(ui.surface);
+        setContentView(root);
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            root.setOnApplyWindowInsetsListener((v, windowInsets) -> {
+                android.graphics.Insets insets=windowInsets.getInsets(WindowInsets.Type.systemBars() |
+                        WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                v.setPadding(insets.left,insets.top,insets.right,insets.bottom);
+                return WindowInsets.CONSUMED;
+            });
+            WindowInsetsController c=getWindow().getInsetsController();
+            if(c!=null) {
+                int light=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                c.setSystemBarsAppearance(ui.dark ? 0 : light,light);
+            }
+        }
+        if(Build.VERSION.SDK_INT>=33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::back);
+        loading();
+    }
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);
+        openNotificationSettings=intent.hasCategory("android.intent.category.NOTIFICATION_PREFERENCES");
+        if(started && (conversation!=null || screen.equals("list")))showSettingsIfRequested();
+    }
+    private void showSettingsIfRequested(){
+        if(openNotificationSettings){
+            openNotificationSettings=false;
+            toggleAlerts();
+        }
+    }
+    @Override protected void onStart(){
+        super.onStart();
+        started=true;
+        Portrait.scrolling(false);
+        connect();
+        calls.background(false);
+        calls.resumeIncoming();
+    }
+    void connect(){
+        client.attach(this);
+        if(Delivery.direct(this))Delivery.start(this);
+    }
+    @Override protected void onStop(){
+        started=false;
+        Portrait.scrolling(true);
+        calls.background(true);
+        attachments.pause();
+        pauseMedia();
+        if (conversation!=null) conversation.pause();
+        client.detach(this,calls);
+        super.onStop();
+    }
+    @Override protected void onDestroy(){
+        attachments.reset();
+        calls.stop();
+        super.onDestroy();
+    }
+    private void pauseMedia() {
+        voice.cancel();
+        media.close();
+        endDownload();
+        wantStories=false;
+    }
+    @Override public void onBackPressed(){back();}
+    void back(){
+        if(conversation!=null){
+            media.close();
+            conversation.pause();
+            hideKeyboard();
+            cmd("back");
+        } else if(screen.equals("list") && search!=null && search.length()>0){
+            search.setText("");
+            hideKeyboard();
+        } else moveTaskToBack(true);
+    }
+
+    void cmd(String command, Object... fields) {
+        JSONObject data = obj(fields);
+        try {data.put("cmd",command);
+            if(command.equals("text") || command.equals("edit") || command.equals("file") || command.equals("photo"))
+                data.put("markdown",markdown());} catch(JSONException e){throw new AssertionError(e);}
+        client.submit(data);
+    }
+    void notice(String t) {
+        if(!started)return;
+        if(error!=null) { error.setVisibility(View.VISIBLE); error.setText(t); }
+        else Toast.makeText(this,t,Toast.LENGTH_SHORT).show();
+    }
+    void hideKeyboard(){
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(),0);
+    }
+    private void reset(String name,boolean secure){
+        attachments.reset();
+        lastList=null;
+        main.removeCallbacks(find);
+        if (conversation!=null) conversation.pause();
+        conversation=null;
+        if (secure) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        error=null;
+        connection=null;
+        search=null;
+        chatList=null;
+        rows=null;
+        empty=null;
+        more=null;
+        root.removeAllViews();
+        screen=name;
+        page=ui.col();
+        page.setGravity(Gravity.TOP);
+        root.addView(page,FILL,FILL);
+    }
+    private void loading(){
+        reset("loading",true);
+        page.setGravity(Gravity.CENTER);
+        page.addView(new ProgressBar(this),ui.dp(34),ui.dp(34));
+        ui.gap(page,16);
+        page.addView(ui.text("Открываем Rusticsgram…",16,ui.muted,false));
+    }
+    private void failure(String message) {
+        LinearLayout form=form("failure","Не удалось подключиться",message);
+        form.addView(ui.button("Попробовать снова",true,()->switchTo(client.slot(),false)),FILL,WRAP);
+        form.addView(ui.button("Аккаунты",false,this::accounts),FILL,WRAP);
+    }
+
+    static String phone(String value){
+        String digits=value.trim().replaceAll("[\\s()–-]","");
+        if(digits.startsWith("00"))digits="+"+digits.substring(2);
+        if(digits.matches("8[0-9]{10}"))digits="+7"+digits.substring(1);
+        if(!digits.startsWith("+"))digits="+"+digits;
+        return digits.matches("[+][1-9][0-9]{5,14}")?digits:"";
+    }
+
+    private LinearLayout form(String key, String title, String subtitle){
+        reset(key,true);
+        ScrollView scroll=new ScrollView(this);
+        scroll.setFillViewport(true);
+        page.addView(scroll,FILL,FILL);
+        LinearLayout outer=ui.col();
+        outer.setGravity(Gravity.CENTER);
+        scroll.addView(outer,FILL,WRAP);
+        LinearLayout form=ui.col();
+        int width=Math.min(getResources().getDisplayMetrics().widthPixels,ui.dp(460));
+        outer.addView(form,width,WRAP);
+        ui.pad(form,26,30);
+        ImageView mark=new ImageView(this);
+        mark.setImageResource(R.drawable.mark);
+        form.addView(mark,ui.dp(76),ui.dp(76));
+        ui.gap(form,20);
+        form.addView(ui.text(title,30,ui.ink,true));
+        ui.gap(form,8);
+        TextView sub=ui.text(subtitle,16,ui.muted,false);
+        sub.setLineSpacing(0,1.14f);
+        form.addView(sub);
+        ui.gap(form,24);
+        return form;
+    }
+    private void fields(LinearLayout form,EditText... inputs){
+        for(EditText v:inputs){form.addView(v,FILL,WRAP);ui.gap(form,12);}
+        error=ui.text("",14,ui.warning,false);
+        error.setVisibility(View.GONE);
+        error.setPadding(0,0,0,ui.dp(12));
+        form.addView(error);
+    }
+
+    private void auth(JSONObject e){
+        String stage=e.optString("stage");
+        if(stage.equals("Ready")){
+            if(!screen.equals("list") && conversation==null) inbox();
+            showSettingsIfRequested();
+            return;
+        }
+        if(screen.equals(stage))return;
+        String title,sub,hint;
+        int type=InputType.TYPE_CLASS_TEXT;
+        switch(stage){
+            case "WaitPhoneNumber":
+                title="Номер телефона"; sub="Rusticsgram — неофициальный клиент Telegram. Введите номер с кодом страны для входа в аккаунт."; hint="+7 900 000 00 00";
+                type=InputType.TYPE_CLASS_PHONE; break;
+            case "WaitCode":
+                title="Код подтверждения"; hint="Код";
+                String method=e.optString("method");
+                sub=method.endsWith("TelegramMessage")?"Откройте Telegram на другом устройстве и введите полученный код.":
+                    method.endsWith("Sms")?"Введите код из SMS.":"Введите код, полученный от Telegram.";
+                if(!method.contains("Word") && !method.contains("Phrase"))type=InputType.TYPE_CLASS_NUMBER;
+                break;
+            case "WaitEmailAddress":
+                title="Электронная почта"; sub="Telegram запрашивает адрес для подтверждения входа.";
+                hint="Адрес почты"; type|=InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; break;
+            case "WaitEmailCode":
+                title="Проверьте почту"; sub="Код отправлен на "+e.optString("email");
+                hint="Код из письма"; break;
+            case "WaitPassword":
+                title="Облачный пароль"; sub=e.optString("hint").isEmpty()?"Введите пароль двухэтапной проверки.":"Подсказка · "+e.optString("hint");
+                hint="Пароль"; type|=InputType.TYPE_TEXT_VARIATION_PASSWORD; break;
+            case "Closing": case "LoggingOut": loading(); return;
+            default:
+                LinearLayout unavailable=form(stage,"Нужен другой способ входа",
+                        "Эта сборка поддерживает вход в существующий аккаунт по номеру, коду и паролю. Этот этап пока недоступен.");
+                unavailable.addView(ui.button("Вернуться ко входу",true,()->switchTo(client.slot(),false)),FILL,WRAP);
+                return;
+        }
+        LinearLayout form=form(stage,title,sub);
+        EditText input=ui.field(hint,type,256);
+        input.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        fields(form,input);
+        Runnable submit=()->{
+            String value=input.getText().toString();
+            if(value.isEmpty()){notice("Заполните поле");return;}
+            error.setVisibility(View.GONE);
+            if(stage.equals("WaitPhoneNumber")){
+                String number=phone(value);
+                if(number.isEmpty()){notice("Проверьте номер и код страны");return;}
+                new AlertDialog.Builder(this).setTitle("Номер указан верно?").setMessage(number)
+                    .setPositiveButton("Да, получить код",(d,w)->cmd("auth","value",number))
+                    .setNegativeButton("Изменить",null).show();
+            }else cmd("auth","value",value);
+        };
+        input.setOnEditorActionListener((v,action,key)->{
+            if(action==EditorInfo.IME_ACTION_DONE){submit.run();return true;} return false;
+        });
+        form.addView(ui.button(stage.equals("WaitPhoneNumber")?"Получить код":"Далее",true,submit),FILL,WRAP);
+        if(stage.equals("WaitCode"))form.addView(ui.button("Запросить код ещё раз",false,()->cmd("resend")),FILL,WRAP);
+        if(!stage.equals("WaitPhoneNumber"))form.addView(ui.button("Другой номер",false,
+                ()->switchTo(client.slot(),false)),FILL,WRAP);
+        form.addView(ui.button("Настроить MTProto-прокси",false,this::proxy),FILL,WRAP);
+        form.addView(ui.button("Выбрать аккаунт",false,this::accounts),FILL,WRAP);
+    }
+
+    private void switchTo(int selected,boolean logout){
+        calls.stop();
+        pauseMedia();
+        hideKeyboard();
+        status=currentName=lastQuery="";
+        firstChat=firstOffset=filter=0;
+        loading();
+        client.change(selected,logout);
+    }
+    private void accounts(){
+        ArrayList<String> entries=new ArrayList<>();
+        for(int i=1;i<=3;i++)entries.add((i==client.slot()?"✓  ":"     ")+"Аккаунт "+i+
+                (i==client.slot()&&!currentName.isEmpty()?" · "+currentName:""));
+        entries.add("MTProto-прокси");
+        if(screen.equals("list")){
+            entries.add("Уведомления и звонки");
+            entries.add(markdown()?"Markdown · включён":"Markdown · выключен");
+            entries.add("Выйти из аккаунта");
+        }
+        new AlertDialog.Builder(this).setTitle("Rusticsgram").setItems(entries.toArray(new String[0]),(d,i)->{
+            if(i<3) {
+                if(i+1!=client.slot()) switchTo(i+1,false);
+            } else if(i==3)proxy();
+            else if(i==4)toggleAlerts();
+            else if(i==5){boolean next=!markdown();client.prefs.edit().putBoolean("markdown",next).apply();
+                notice(next?"Markdown включён":"Разметка будет отправлена как обычный текст");}
+            else new AlertDialog.Builder(this).setTitle("Выйти из аккаунта?")
+                .setMessage("Секретные чаты этого аккаунта на устройстве будут потеряны.")
+                .setNegativeButton("Отмена",null).setPositiveButton("Выйти",(dd,w)->switchTo(client.slot(),true)).show();
+        }).show();
+    }
+    boolean markdown(){return client.prefs.getBoolean("markdown",true);}
+    private String pendingProvider;
+    private void toggleAlerts(){
+        ArrayList<String> providers=Push.providers(this);
+        String mode=Delivery.direct(this)?"Прямое подключение":client.alertsEnabled()?"Пока приложение запущено":"Выключены";
+        String state=client.prefs.getString("push.status",mode);
+        if(Delivery.direct(this) && !mode.equals(state))state+=" · работает прямая доставка";
+        String[] options={"Прямое подключение","UnifiedPush · другие поставщики","Настройки Android","Выключить","microG / Google Play"};
+        boolean installed=providers.remove(WebPush.PROVIDER);
+        new AlertDialog.Builder(this).setTitle("Уведомления · "+state).setItems(options,(dialog,i)->{
+            if(i==4){
+                if(!installed){
+                    new AlertDialog.Builder(this).setTitle("Нужен gCompat-UP")
+                        .setMessage("Установите и откройте gCompat-UP. В microG должна быть включена облачная доставка сообщений.")
+                        .setPositiveButton("Открыть сайт",(d,w)->openUrl("https://unifiedpush.org/users/distributors/fcm/"))
+                        .setNegativeButton("Закрыть",null).show();
+                    return;
+                }
+                new AlertDialog.Builder(this).setTitle("microG / Google Play")
+                    .setMessage("Через gCompat-UP, шлюз UnifiedPush и Google пройдёт зашифрованный тестовый сигнал. Им видны адрес и время доставки. После проверки сигнала и регистрации в Telegram прямая служба отключится. Доставка звонков экспериментальная.")
+                    .setPositiveButton("Проверить",(d,w)->allowDelivery(WebPush.PROVIDER))
+                    .setNegativeButton("Отмена",null).show();
+                return;
+            }
+            if(i==3){client.delivery(null);notice("Фоновая доставка выключена");return;}
+            if(i==2){startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:"+getPackageName())));return;}
+            if(i==0){
+                new AlertDialog.Builder(this).setTitle("Прямое подключение")
+                    .setMessage("Для активного аккаунта будет работать фоновая служба Telegram с постоянным уведомлением. Она поддерживает соединение даже после закрытия окна и расходует заряд.")
+                    .setPositiveButton("Включить",(d,w)->allowDelivery("")).setNegativeButton("Отмена",null).show();
+            }else if(providers.isEmpty()){
+                new AlertDialog.Builder(this).setTitle("Нет поставщика UnifiedPush")
+                    .setMessage("Установите и настройте поставщика с поддержкой Simple Push или выберите прямое подключение.")
+                    .setPositiveButton("Список поставщиков",(d,w)->openUrl("https://unifiedpush.org/users/distributors/"))
+                    .setNegativeButton("Закрыть",null).show();
+            }else new AlertDialog.Builder(this).setTitle("Выберите поставщика UnifiedPush")
+                .setItems(providers.toArray(new String[0]),(d,n)->allowDelivery(providers.get(n))).show();
+        }).show();
+    }
+    private void allowDelivery(String provider){
+        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
+            pendingProvider=provider;
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},96);
+        }else client.delivery(provider);
+    }
+    private void proxy(){
+        LinearLayout form=ui.col();
+        ui.pad(form,22,10);
+        EditText host=ui.field("Сервер",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI,255);
+        EditText port=ui.field("Порт",InputType.TYPE_CLASS_NUMBER,5);
+        EditText secret=ui.field("Секрет",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD,512);
+        for(EditText v:new EditText[]{host,port,secret}){form.addView(v,FILL,WRAP);ui.gap(form,8);}
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("MTProto-прокси").setView(form)
+            .setPositiveButton("Включить",(d,i)->cmd("proxy","host",host.getText().toString(),"port",port.getText().toString(),"secret",secret.getText().toString()))
+            .setNeutralButton("Отключить",(d,i)->cmd("noProxy")).setNegativeButton("Отмена",null).create();
+        if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.show();
+    }
+    private void inbox(){
+        reset("list",false);
+        LinearLayout bar=ui.row();
+        ui.pad(bar,6,6);
+        bar.addView(ui.icon(R.drawable.ic_menu,"Аккаунты и настройки",this::accounts));
+        LinearLayout brand=ui.col();
+        brand.addView(ui.text("Чаты",25,ui.ink,true));
+        connection=ui.text("",12,ui.muted,false);
+        brand.addView(connection);
+        updateStatus();
+        ui.flex(bar,brand);
+        bar.addView(ui.icon(R.drawable.ic_bell,"Уведомления и звонки",this::toggleAlerts));
+        bar.addView(ui.icon(R.drawable.ic_story,"Истории",()->
+                new AlertDialog.Builder(this).setTitle("Истории")
+                    .setItems(new String[]{"Посмотреть истории","Добавить фото"},(d,i)->{
+                        if(i==0){wantStories=true;cmd("stories");}else attachments.checkStory();
+                    }).show()));
+        bar.addView(ui.icon(R.drawable.ic_search,"Найти чат",()->{
+            if(search.getVisibility()==View.VISIBLE) {
+                search.setText(""); search.setVisibility(View.GONE);hideKeyboard();
+            }else{
+                search.setVisibility(View.VISIBLE);search.requestFocus();
+                getSystemService(InputMethodManager.class).showSoftInput(search,InputMethodManager.SHOW_IMPLICIT);
+            }
+        }));
+        page.addView(bar,FILL,WRAP);
+        search=ui.field("Чаты или @имя в Telegram",InputType.TYPE_CLASS_TEXT,128);
+        search.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        search.setOnEditorActionListener((v,action,key)->{
+            if(action!=EditorInfo.IME_ACTION_SEARCH)return false;
+            main.removeCallbacks(find);
+            lastQuery=v.getText().toString().trim();
+            cmd(lastQuery.startsWith("@")?"public":"find","value",lastQuery);
+            hideKeyboard();
+            return true;
+        });
+        search.setText(lastQuery);
+        search.setVisibility(lastQuery.isEmpty()?View.GONE:View.VISIBLE);
+        search.addTextChangedListener(new Watch(){
+            @Override public void afterTextChanged(Editable s) {main.removeCallbacks(find);main.postDelayed(find,250);}
+        });
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(FILL,WRAP);
+        lp.setMargins(ui.dp(14),0,ui.dp(14),ui.dp(8));
+        page.addView(search,lp);
+        HorizontalScrollView strip=new HorizontalScrollView(this);
+        strip.setHorizontalScrollBarEnabled(false);
+        tabs=ui.row();
+        ui.pad(tabs,7,0);
+        strip.addView(tabs,WRAP,WRAP);
+        for(int i=0;i<categories.length;i++){
+            int index=i;
+            TextView tab=ui.text(categories[i],15,ui.muted,true);
+            ui.pad(tab,13,0);tab.setGravity(Gravity.CENTER);
+            tab.setOnClickListener(v->{
+                filter=index;
+                firstChat=firstOffset=0;
+                redrawTabs();
+                if(lastList!=null)list(lastList);
+                chatList.setSelection(0);
+            });
+            tabs.addView(tab,WRAP,ui.dp(46));
+        }
+        redrawTabs();
+        page.addView(strip,FILL,WRAP);
+        View rule=new View(this);rule.setBackgroundColor(ui.divider);
+        page.addView(rule,FILL,1);
+        empty=ui.text("Загружаем чаты…",16,ui.muted,false);
+        empty.setGravity(Gravity.CENTER);
+        ui.pad(empty,16,30);
+        page.addView(empty,FILL,WRAP);
+        chatList=ui.list();
+        rows=ui.new Rows(false);
+        more=ui.button("Загрузить ещё",false,()->cmd("more"));
+        more.setVisibility(View.GONE);
+        chatList.addFooterView(more,null,false);
+        chatList.setAdapter(rows);
+        chatList.setOnScrollListener(new AbsListView.OnScrollListener(){
+            @Override public void onScroll(AbsListView view,int first,int count,int total){}
+            @Override public void onScrollStateChanged(AbsListView view,int state){
+                if(view==chatList)Portrait.scrolling(!started || state!=SCROLL_STATE_IDLE);
+            }
+        });
+        chatList.setOnItemClickListener((l,v,i,id)->{
+            Portrait.scrolling(false);
+            if(i>=rows.getCount())return;
+            firstChat=chatList.getFirstVisiblePosition();
+            firstOffset=chatList.getChildCount()>0?chatList.getChildAt(0).getTop():0;
+            hideKeyboard();
+            cmd("open","id",rows.getItemId(i));
+        });
+        ui.flex(page,chatList);
+    }
+    private void redrawTabs(){
+        for(int i=0;i<tabs.getChildCount();i++){
+            TextView tab=(TextView)tabs.getChildAt(i);
+            boolean selected=filter==i;
+            tab.setSelected(selected);
+            tab.setTextColor(selected?ui.accent:ui.muted);
+            android.graphics.drawable.GradientDrawable line=ui.rounded(selected?ui.accent:0,3);
+            tab.setBackground(new android.graphics.drawable.InsetDrawable(line,ui.dp(10),ui.dp(43),ui.dp(10),0));
+            ui.pad(tab,13,0);
+        }
+    }
+    static boolean matches(JSONObject item,int category){
+        switch(category){
+            case 1:return item.optInt("unread")>0;
+            case 2:return item.optLong("user")>0;
+            case 3:return item.optLong("user")==0 && !item.optBoolean("channel");
+            case 4:return item.optBoolean("channel");
+            default:return true;
+        }
+    }
+    private void updateStatus(){
+        if(connection==null)return;
+        connection.setText(status);
+        connection.setVisibility(status.isEmpty()?View.GONE:View.VISIBLE);
+    }
+    private void list(JSONObject e){
+        boolean restore=!screen.equals("list");
+        if(restore)inbox();
+        if(!e.optString("query").equals(lastQuery)) {
+            if(restore)cmd("find","value",lastQuery);
+            return;
+        }
+        lastList=e;
+        JSONArray items=e.optJSONArray("items");
+        if(filter==0)rows.set(items);
+        else {
+            JSONArray shown=new JSONArray();
+            for(int i=0;i<items.length();i++)if(matches(items.optJSONObject(i),filter))shown.put(items.optJSONObject(i));
+            rows.set(shown);
+        }
+        empty.setVisibility(rows.getCount()==0?View.VISIBLE:View.GONE);
+        empty.setText(e.optBoolean("loading")?"Загружаем чаты…":
+                !lastQuery.isEmpty()?"Нет совпадений":
+                filter==1?"Среди загруженных чатов нет непрочитанных":
+                filter!=0?"Среди загруженных чатов нет подходящих":
+                e.optBoolean("more")?"Загрузите следующую страницу":"Чатов пока нет");
+        more.setVisibility(e.optBoolean("more")?View.VISIBLE:View.GONE);
+        if(restore && rows.getCount()>0)chatList.setSelectionFromTop(Math.min(firstChat,rows.getCount()-1),firstOffset);
+    }
+    abstract static class Watch implements TextWatcher {
+        public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+        public void onTextChanged(CharSequence s,int start,int before,int count){}
+    }
+
+    void microphone(long user){
+        if(calls.active()){notice("Сначала завершите звонок");return;}
+        callTarget=user;
+        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) beginAudio();
+        else requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},93);
+    }
+    private void beginAudio(){
+        if(!started || conversation==null || calls.active())return;
+        if(callTarget!=0)calls.dial(callTarget);
+        else voice.start();
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] perms,int[] results){
+        super.onRequestPermissionsResult(code,perms,results);
+        boolean granted=results.length>0 && results[0]==PackageManager.PERMISSION_GRANTED;
+        if(code==94)calls.permission(granted);
+        else if(code==96){
+            if(granted && pendingProvider!=null)client.delivery(pendingProvider);
+            else if(!granted)notice("Уведомления отключены в Android");
+            pendingProvider=null;
+        }
+        else if(code==95)notice(granted?"Уведомление о звонке включено":"Уведомления отключены в Android");
+        else if(code==93 && granted)beginAudio();
+        else if(code==93)notice("Нет доступа к микрофону");
+    }
+    boolean canAttach(Conversation room){
+        return started && !isFinishing() && !isDestroyed() && conversation==room &&
+                (room==null ? screen.equals("list") : room.canAttach());
+    }
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
+        super.onActivityResult(requestCode,resultCode,data);
+        attachments.result(requestCode,resultCode==RESULT_OK && data!=null ? data.getData() : null);
+    }
+    boolean openUrl(String link){
+        Uri uri=Uri.parse(link);
+        if(!"https".equalsIgnoreCase(uri.getScheme()) && !"tg".equalsIgnoreCase(uri.getScheme())){notice("Ссылка не поддерживается");return false;}
+        try {startActivity(new Intent(Intent.ACTION_VIEW,uri).addCategory(Intent.CATEGORY_BROWSABLE));return true;}
+        catch(android.content.ActivityNotFoundException | SecurityException e){notice("Не найдено приложение для ссылки");return false;}
+    }
+    private void stories(JSONArray items){
+        if(!wantStories)return;
+        wantStories=false;
+        if(items.length()==0){notice("Пока нет загруженных историй. Попробуйте позже");return;}
+        String[] labels=new String[items.length()];
+        for(int i=0;i<items.length();i++){
+            JSONObject row=items.optJSONObject(i);
+            labels[i]=(row.optBoolean("unread")?"•  ":"")+row.optString("title")+"  ·  "+
+                android.text.format.DateUtils.getRelativeTimeSpanString(row.optLong("date")*1000,System.currentTimeMillis(),60000);
+        }
+        new AlertDialog.Builder(this).setTitle("Истории").setItems(labels,(d,i)->{
+            JSONObject row=items.optJSONObject(i);
+            cmd("story","id",row.optLong("id"),"story",row.optLong("story"));
+        }).show();
+    }
+    private void endDownload(){
+        if(downloading!=null){downloading.dismiss();downloading=null;}
+    }
+    private void viewMedia(JSONObject e){
+        endDownload();
+        JSONObject src=e.optJSONObject("source");
+        if(e.optString("kind").equals("document")){
+            if(conversation!=null && conversation.id==src.optLong("chat"))
+                attachments.save(e,conversation);
+            return;
+        }
+        long chat=src.optLong("chat"), story=src.optLong("story");
+        boolean[] viewed={false};
+        media.show(e.optString("kind"),e.optString("path"),src.optString("caption"),()->{
+            viewed[0]=true;
+            cmd("shown","chat",chat,"message",src.optLong("message"),"story",story);
+        });
+        if(story>0)media.onClosed=()->{if(viewed[0])cmd("hidden","chat",chat,"story",story);};
+    }
+    @Override public void onEvent(JSONObject e){
+        if(!started || isFinishing())return;
+        if("failure".equals(e.optString("event")) || ("auth".equals(e.optString("event")) &&
+                !"Ready".equals(e.optString("stage")))){
+            if(calls.active())calls.stop();
+            voice.cancel();
+        }
+        switch(e.optString("event")){
+            case "failure": failure(e.optString("text"));break;
+            case "initFailed": failure("Не удалось открыть сессию Telegram.");break;
+            case "auth": auth(e);break;
+            case "connection":
+                switch(e.optString("state")){
+                    case "connectionStateReady":status="";Portrait.connected();break;
+                    case "connectionStateWaitingForNetwork":status="Нет сети";break;
+                    case "connectionStateUpdating":status="Обновление…";break;
+                    case "connectionStateConnectingToProxy":status="Подключение к прокси…";break;
+                    default:status="Подключение…";
+                }
+                updateStatus();break;
+            case "error": endDownload();notice(e.optString("text"));break;
+            case "notice":notice(e.optString("text"));break;
+            case "me":currentName=e.optString("name");break;
+            case "proxy":Toast.makeText(this,e.optBoolean("active")?"Прокси включён":"Прокси отключён",Toast.LENGTH_SHORT).show();break;
+            case "chats":list(e);break;
+            case "history":
+                JSONObject chat=e.optJSONObject("chat");
+                if(conversation==null || conversation.id!=chat.optLong("id")){
+                    reset("room",chat.optInt("secret")!=0);
+                    conversation=new Conversation(this,page,chat);
+                }
+                conversation.render(e);break;
+            case "sent":case "typing":case "stickers":case "copied":
+                if(conversation!=null && conversation.id==e.optLong("chat"))conversation.event(e);
+                break;
+            case "call":calls.update(e.optJSONObject("value"));break;
+            case "pickStory":attachments.storyAllowed(e);break;
+            case "export":attachments.exportFile(e.optLong("ticket"));break;
+            case "storyPosted":notice("История опубликована");break;
+            case "stories":stories(e.optJSONArray("items"));break;
+            case "loading":
+                endDownload();
+                downloading=new AlertDialog.Builder(this).setMessage("Загрузка медиа…")
+                    .setNegativeButton("Отмена",(d,i)->cmd("cancel")).setOnCancelListener(d->cmd("cancel")).show();break;
+            case "media":viewMedia(e);break;
+        }
+    }
+}

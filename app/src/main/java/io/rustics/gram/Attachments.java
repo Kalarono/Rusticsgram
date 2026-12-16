@@ -1,0 +1,216 @@
+package io.rustics.gram;
+
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.net.Uri;
+import android.os.SystemClock;
+import android.text.InputType;
+import android.text.format.Formatter;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.widget.*;
+import java.io.IOException;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.OutputStream;
+import org.json.JSONObject;
+import static io.rustics.gram.Ui.*;
+
+/** A selection belongs to one screen and account. A picker result never sends anything. */
+final class Attachments {
+    private static final int PHOTO=101, FILE=102, STORY=103, SAVE=104;
+    private final MainActivity host;
+    private final Context app;
+    private final Ui ui;
+    private Conversation room;
+    private int generation, epoch, picker;
+    private long owner, checkToken;
+    private AlertDialog dialog;
+    private JSONObject document;
+    private Uri destination;
+    private long exportTicket;
+    Attachments(MainActivity host){
+        this.host=host;
+        app=host.getApplicationContext();
+        ui=host.ui;
+    }
+    void offer(Conversation target){
+        if(!host.canAttach(target))return;
+        new AlertDialog.Builder(host).setTitle("Вложение до 32 МиБ")
+                .setItems(new String[]{"Фото со сжатием","Файл без изменений","Недавние стикеры"},(d,i)->{
+                    if(!host.canAttach(target))return;
+                    if(i==2)host.cmd("stickers");else choose(i==0?PHOTO:FILE,target,0);
+                }).show();
+    }
+    void checkStory(){
+        if(!host.canAttach(null))return;
+        checkToken=SystemClock.elapsedRealtimeNanos();
+        host.cmd("checkStory","token",checkToken);
+    }
+    void storyAllowed(JSONObject e){
+        if(checkToken==0 || e.optLong("token")!=checkToken || !host.canAttach(null))return;
+        checkToken=0;
+        if(e.optLong("owner")>0)choose(STORY,null,e.optLong("owner"));
+    }
+    private void choose(int code,Conversation target,long author){
+        reset();
+        room=target;
+        owner=author;
+        epoch=host.client.epoch();
+        picker=code;
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(code==FILE?"*/*":"image/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {host.startActivityForResult(intent,code);}
+        catch(android.content.ActivityNotFoundException | SecurityException ex){
+            reset();
+            host.notice("Не удалось открыть выбор файлов");
+        }
+    }
+    void pause(){
+        checkToken=0;
+        // The system picker temporarily stops our Activity.
+        if(picker==0)reset();
+    }
+    void reset(){
+        generation++;
+        room=null;
+        owner=checkToken=0;
+        picker=0;
+        document=null;
+        destination=null;
+        exportTicket=0;
+        if(dialog!=null){dialog.dismiss();dialog=null;}
+    }
+    private boolean valid(int ticket){
+        return generation==ticket && epoch==host.client.epoch() && host.canAttach(room);
+    }
+    void result(int code,Uri uri){
+        if(picker==0 || picker!=code)return;
+        picker=0;
+        int ticket=generation;
+        if(code==SAVE){
+            if(uri==null || !"content".equals(uri.getScheme()) || document==null ||
+                    epoch!=host.client.epoch()){reset();return;}
+            destination=uri;
+            JSONObject src=document.optJSONObject("source");
+            exportTicket=SystemClock.elapsedRealtimeNanos();
+            host.cmd("export","chat",src.optLong("chat"),"id",src.optLong("message"),
+                "file",src.optLong("file"),"ticket",exportTicket);
+            return;
+        }
+        if(uri==null || !valid(ticket)){reset();return;}
+        dialog=new AlertDialog.Builder(host).setMessage("Подготовка вложения…")
+                .setNegativeButton("Отмена",(d,w)->reset()).setOnCancelListener(d->reset()).show();
+        Media.DECODER.execute(()->{
+            UploadFile upload=null;
+            try {
+                upload=UploadFile.prepare(app,uri,code!=FILE,code==STORY);
+                Bitmap preview=null;
+                if(code!=FILE){
+                    BitmapFactory.Options opts=new BitmapFactory.Options();
+                    opts.inSampleSize=4;
+                    preview=BitmapFactory.decodeFile(upload.file.getPath(),opts);
+                    if(preview==null)throw new IOException();
+                }
+                UploadFile chosen=upload;
+                String size=Formatter.formatFileSize(app,chosen.file.length());
+                Bitmap thumbnail=preview;
+                host.main.post(()->confirm(ticket,chosen,thumbnail,size));
+            }catch(IOException | RuntimeException | OutOfMemoryError ex){
+                if(upload!=null)UploadFile.cleanup(app,upload.file);
+                host.main.post(()->{
+                    if(ticket!=generation)return;
+                    reset();
+                    host.notice("Не удалось подготовить вложение. Проверьте формат и размер до 32 МиБ");
+                });
+            }
+        });
+    }
+    void save(JSONObject event,Conversation target){
+        reset();
+        room=target;
+        epoch=host.client.epoch();
+        picker=SAVE;
+        document=event;
+        String name=UploadFile.safeName(event.optJSONObject("source").optString("name"));
+        Intent create=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,name);
+        try {host.startActivityForResult(create,SAVE);}
+        catch(android.content.ActivityNotFoundException | SecurityException ex){
+            reset();host.notice("Не удалось открыть выбор папки");
+        }
+    }
+    void exportFile(long ticket){
+        if(document==null || destination==null || ticket!=exportTicket || ticket==0 ||
+                epoch!=host.client.epoch())return;
+        File file=new File(document.optString("path"));
+        Uri to=destination;
+        File files=new File(app.getNoBackupFilesDir(),"account-"+host.client.slot()+"/files");
+        reset();
+        int current=generation;
+        Media.DECODER.execute(()->{
+            boolean ok=false;
+            try{
+                if(!file.getCanonicalPath().startsWith(files.getCanonicalPath()+File.separator) ||
+                        !file.isFile() || file.length()>32L*1024*1024)throw new IOException();
+                try(FileInputStream in=new FileInputStream(file);
+                    OutputStream out=app.getContentResolver().openOutputStream(to,"w")){
+                    if(out==null)throw new IOException();
+                    UploadFile.copyLimited(in,out);
+                }
+                ok=true;
+            }catch(IOException | RuntimeException ignored){}
+            String text=ok?"Файл сохранён":"Не удалось сохранить файл";
+            host.main.post(()->{if(generation==current)host.notice(text);});
+        });
+    }
+    private void discard(UploadFile upload){
+        Media.DECODER.execute(()->UploadFile.cleanup(app,upload.file));
+    }
+    private void confirm(int ticket,UploadFile upload,Bitmap preview,String size){
+        if(!valid(ticket)){
+            if(ticket==generation)reset();
+            discard(upload);
+            return;
+        }
+        if(dialog!=null)dialog.dismiss();
+        boolean story=room==null;
+        ScrollView scroll=new ScrollView(host);
+        LinearLayout form=ui.col();
+        ui.pad(form,22,12);
+        scroll.addView(form,FILL,WRAP);
+        String destination=story?"Мои контакты · 24 часа":"Кому — "+room.destination();
+        form.addView(ui.text(destination,16,ui.ink,true));
+        ui.gap(form,10);
+        if(preview!=null){
+            ImageView image=new ImageView(host);
+            image.setImageBitmap(preview);
+            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            form.addView(image,FILL,ui.dp(story?260:180));
+        }
+        form.addView(ui.text((preview==null?upload.file.getName():"Фото")+" · "+size,14,ui.muted,false));
+        ui.gap(form,12);
+        EditText caption=ui.field("Подпись",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,story?200:1024);
+        caption.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING|EditorInfo.IME_ACTION_DONE);
+        form.addView(caption,FILL,WRAP);
+        boolean[] submitted={false};
+        dialog=new AlertDialog.Builder(host).setTitle(story?"Новая история":"Отправить вложение?")
+                .setView(scroll).setNegativeButton("Отмена",null)
+                .setPositiveButton(story?"Опубликовать":"Отправить",(d,w)->{
+                    if(!valid(ticket) || submitted[0])return;
+                    submitted[0]=true;
+                    String text=caption.getText().toString();
+                    if(story)host.cmd("postStory","owner",owner,"file",upload.file.getPath(),"caption",text);
+                    else room.sendFile(upload,text);
+                }).create();
+        dialog.setOnDismissListener(d->{
+            if(!submitted[0])discard(upload);
+            if(dialog==d){dialog=null;room=null;owner=0;generation++;}
+        });
+        if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.show();
+    }
+}

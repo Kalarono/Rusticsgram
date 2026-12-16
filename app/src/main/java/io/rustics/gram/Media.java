@@ -1,0 +1,288 @@
+package io.rustics.gram;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.media.MediaPlayer;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewTreeObserver;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.VideoView;
+import com.airbnb.lottie.LottieAnimationView;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.zip.GZIPInputStream;
+
+/** Local media viewer. Call show and close on the main thread. */
+public final class Media {
+    public interface ErrorSink { void error(String text); }
+    private static final long IMAGE_LIMIT = 16L * 1024 * 1024;
+    private static final long TGS_LIMIT = 2L * 1024 * 1024;
+    static final ExecutorService DECODER = Executors.newSingleThreadExecutor();
+    private final Activity activity;
+    private final ErrorSink errors;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private AlertDialog dialog;
+    private MediaPlayer player;
+    private VideoView video;
+    private LottieAnimationView animation;
+    private ImageView image;
+    private Future<?> loading;
+    private int generation;
+    private boolean counted;
+
+    public Media(Activity activity, ErrorSink errors) {
+        this.activity = activity;
+        this.errors = errors;
+    }
+
+    private int dp(int value) {
+        return (int) (value * activity.getResources().getDisplayMetrics().density + .5f);
+    }
+
+    public void show(String kind, String path, String caption, Runnable displayed) {
+        close();
+        File file = path == null ? null : new File(path);
+        if (file == null || !file.isFile() || !file.canRead()) {
+            errors.error("Файл недоступен.");
+            return;
+        }
+        String name = file.getName().toLowerCase(java.util.Locale.ROOT);
+        boolean photo = "photo".equals(kind);
+        boolean webm = "webm".equals(kind);
+        boolean movie = "video".equals(kind) || webm;
+        boolean voice = "voice".equals(kind);
+        boolean sticker = "sticker".equals(kind);
+        boolean tgs = "tgs".equals(kind) || sticker && name.endsWith(".tgs");
+        boolean webp = "webp".equals(kind) || sticker && name.endsWith(".webp");
+        long limit = (tgs || webm) ? TGS_LIMIT : (photo || webp) ? IMAGE_LIMIT : (voice?24L:64L) * 1024 * 1024;
+        if ((!photo && !movie && !voice && !tgs && !webp) || file.length() > limit) {
+            errors.error("Неподдерживаемый формат или слишком большой файл.");
+            return;
+        }
+        int token = generation;
+        counted = false;
+        Runnable count = () -> {
+            if (token == generation && !counted && dialog != null && dialog.isShowing()) {
+                counted = true;
+                if (displayed != null) displayed.run();
+            }
+        };
+        LinearLayout body = new LinearLayout(activity);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setGravity(Gravity.CENTER);
+        body.setPadding(dp(16), dp(12), dp(16), dp(12));
+        FrameLayout frame = new FrameLayout(activity);
+        int height = Math.min(dp(320), activity.getResources().getDisplayMetrics().heightPixels / 2);
+        body.addView(frame, new LinearLayout.LayoutParams(-1, height));
+        if (caption != null && !caption.trim().isEmpty()) {
+            TextView label = new TextView(activity);
+            label.setText(caption);
+            label.setPadding(0, dp(12), 0, 0);
+            body.addView(label);
+        }
+        if (photo || webp) {
+            image = new ImageView(activity);
+            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            frame.addView(image, new FrameLayout.LayoutParams(-1, -1));
+        } else if (tgs) {
+            animation = new LottieAnimationView(activity);
+            animation.setRepeatCount(-1);
+            animation.setCacheComposition(false);
+            animation.setFailureListener(error -> fail(token));
+            frame.addView(animation, new FrameLayout.LayoutParams(-1, -1));
+        } else if (movie) {
+            video = new VideoView(activity);
+            frame.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        } else {
+            Button toggle = new Button(activity);
+            toggle.setText("Пауза");
+            frame.addView(toggle, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+            toggle.setOnClickListener(v -> {
+                if (player == null) return;
+                try {
+                    if (player.isPlaying()) {
+                        player.pause();
+                        toggle.setText("Воспроизвести");
+                    } else {
+                        player.start();
+                        toggle.setText("Пауза");
+                    }
+                } catch (IllegalStateException ignored) { }
+            });
+        }
+        dialog = new AlertDialog.Builder(activity)
+                .setTitle(photo ? "Фото" : movie && !webm ? "Видео" : voice ? "Голосовое сообщение" : "Стикер")
+                .setView(body)
+                .setPositiveButton("Закрыть", (d, w) -> close())
+                .create();
+        dialog.setOnDismissListener(d -> {
+            if (dialog == d) close();
+        });
+        int secure = android.view.WindowManager.LayoutParams.FLAG_SECURE;
+        if ((activity.getWindow().getAttributes().flags & secure) != 0 && dialog.getWindow() != null)
+            dialog.getWindow().addFlags(secure);
+        dialog.show();
+        try {
+            if (photo || webp || tgs) {
+                loading = DECODER.submit(() -> {
+                    try {
+                        if (tgs) {
+                            String json = readTgs(file);
+                            main.post(() -> {
+                                if (token != generation || animation == null) return;
+                                try {
+                                    LottieAnimationView view = animation;
+                                    view.addLottieOnCompositionLoadedListener(composition -> {
+                                        if (token != generation) return;
+                                        view.playAnimation();
+                                        afterDraw(view, count);
+                                    });
+                                    view.setAnimationFromJson(json, null);
+                                } catch (RuntimeException e) { fail(token); }
+                            });
+                        } else {
+                            Bitmap bitmap = decodeImage(file);
+                            main.post(() -> {
+                                if (token != generation || image == null) {
+                                    bitmap.recycle();
+                                    return;
+                                }
+                                image.setImageBitmap(bitmap);
+                                afterDraw(image, count);
+                            });
+                        }
+                    } catch (Exception | OutOfMemoryError e) {
+                        main.post(() -> fail(token));
+                    }
+                });
+            } else if (movie) {
+                if(webm)video.setOnPreparedListener(mp->{mp.setVolume(0,0);mp.setLooping(true);});
+                video.setOnInfoListener((mp, what, extra) -> {
+                    if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) count.run();
+                    return false;
+                });
+                video.setOnErrorListener((mp, what, extra) -> { fail(token); return true; });
+                video.setVideoPath(file.getAbsolutePath());
+                video.start();
+            } else {
+                player = new MediaPlayer();
+                player.setOnPreparedListener(mp -> {
+                    if (token != generation) return;
+                    try { mp.start(); count.run(); }
+                    catch (IllegalStateException e) { fail(token); }
+                });
+                player.setOnErrorListener((mp, what, extra) -> { fail(token); return true; });
+                player.setDataSource(file.getAbsolutePath());
+                player.prepareAsync();
+            }
+        } catch (Exception e) { fail(token); }
+    }
+
+    private static Bitmap decodeImage(File file) throws IOException {
+        return decodeImage(file,1600);
+    }
+
+    static Bitmap decodeImage(File file,int max) throws IOException {
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(file.getAbsolutePath(), options);
+        if (options.outWidth <= 0 || options.outHeight <= 0)
+            throw new IOException("Invalid image");
+        int sample = 1;
+        while (options.outWidth / sample > max || options.outHeight / sample > max)
+            sample *= 2;
+        options.inSampleSize = sample;
+        options.inJustDecodeBounds = false;
+        options.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        Bitmap result = BitmapFactory.decodeFile(file.getAbsolutePath(), options);
+        if (result == null) throw new IOException("Invalid image");
+        return result;
+    }
+
+    private static void afterDraw(View view, Runnable count) {
+        class DrawListener implements ViewTreeObserver.OnPreDrawListener, View.OnAttachStateChangeListener {
+            final ViewTreeObserver observer = view.getViewTreeObserver();
+            void remove() {
+                if (observer.isAlive()) observer.removeOnPreDrawListener(this);
+                else view.getViewTreeObserver().removeOnPreDrawListener(this);
+                view.removeOnAttachStateChangeListener(this);
+            }
+            @Override public boolean onPreDraw() {
+                if (!view.isShown() || view.getWidth() == 0 || view.getHeight() == 0) return true;
+                remove();
+                view.post(count);
+                return true;
+            }
+            @Override public void onViewAttachedToWindow(View v) { }
+            @Override public void onViewDetachedFromWindow(View v) { remove(); }
+        }
+        DrawListener listener = new DrawListener();
+        listener.observer.addOnPreDrawListener(listener);
+        view.addOnAttachStateChangeListener(listener);
+        view.invalidate();
+    }
+
+    private static String readTgs(File file) throws IOException {
+        try (InputStream input = new GZIPInputStream(new FileInputStream(file));
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192];
+            int n;
+            while ((n = input.read(buffer)) != -1) {
+                if (output.size() + n > TGS_LIMIT) throw new IOException("TGS too large");
+                output.write(buffer, 0, n);
+            }
+            return new String(output.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private void fail(int token) {
+        if (token != generation) return;
+        close();
+        errors.error("Не удалось открыть медиафайл.");
+    }
+
+    public Runnable onClosed;
+    public void close() {
+        generation++;
+        if (loading != null) { loading.cancel(true); loading = null; }
+        if (player != null) {
+            player.setOnPreparedListener(null);
+            player.setOnErrorListener(null);
+            player.release();
+            player = null;
+        }
+        if (video != null) {
+            video.setOnErrorListener(null);
+            video.setOnInfoListener(null);
+            video.stopPlayback();
+            video = null;
+        }
+        if (animation != null) {
+            animation.cancelAnimation();
+            animation = null;
+        }
+        if (image != null) { image.setImageDrawable(null); image = null; }
+        AlertDialog current = dialog;
+        dialog = null;
+        if (current != null) current.dismiss();
+        Runnable listener = onClosed;
+        onClosed = null;
+        if (listener != null) listener.run();
+    }
+}

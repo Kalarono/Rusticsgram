@@ -1,0 +1,620 @@
+use super::*;
+
+fn user_name(u: &V) -> String {
+    clip(
+        format!("{} {}", s(&u["first_name"]), s(&u["last_name"])).trim(),
+        80,
+    )
+}
+
+impl Engine {
+    fn remember_chat(&mut self, c: &V) {
+        let id = n(&c["id"]);
+        self.chats.insert(id, chat(c));
+        if self.chats.len() > CHAT_LIMIT {
+            let victim = self
+                .chats
+                .iter()
+                .filter(|(&key, _)| key != self.chat && key != id && !self.results.contains(&key))
+                .min_by_key(|(_, v)| n(&v["order"]))
+                .map(|(k, _)| *k);
+            if let Some(key) = victim {
+                self.chats.remove(&key);
+            }
+        }
+        self.dirty_list = true;
+        self.dirty_history |= self.chat == id;
+    }
+    fn put_message(&mut self, m: &V, history: bool) {
+        let id = n(&m["id"]);
+        if id == 0
+            || self.chat == 0
+            || n(&m["chat_id"]) != self.chat
+            || self.history.deleted.contains(&id)
+        {
+            return;
+        }
+        if history && self.history.rows.contains_key(&id) {
+            return;
+        }
+        if !history && self.history.detached && !self.history.rows.contains_key(&id) {
+            return;
+        }
+        let sender = &m["sender_id"];
+        let name = if m["is_outgoing"] == true
+            || self
+                .chats
+                .get(&self.chat)
+                .is_some_and(|c| n(&c["user"]) != 0)
+        {
+            ""
+        } else if ty(sender) == "messageSenderChat" {
+            self.chats
+                .get(&n(&sender["chat_id"]))
+                .map_or("", |c| s(&c["title"]))
+        } else {
+            self.users
+                .get(&n(&sender["user_id"]))
+                .map_or("Участник", String::as_str)
+        };
+        self.history.rows.insert(id, message(m, name));
+        if !history {
+            self.history.trim(false);
+        }
+        self.dirty_history = true;
+    }
+    fn restore_upload(&mut self, item: &V, story: bool) {
+        if self.recovering.is_empty() {
+            return;
+        }
+        let c = &item["content"];
+        let path = match ty(c) {
+            "messagePhoto" | "storyContentPhoto" => array(&c["photo"]["sizes"])
+                .iter()
+                .map(|size| s(&size["photo"]["local"]["path"]))
+                .find(|path| self.recovering.contains_key(*path))
+                .unwrap_or_default(),
+            "messageDocument" => s(&c["document"]["document"]["local"]["path"]),
+            "messageVoiceNote" => s(&c["voice_note"]["voice"]["local"]["path"]),
+            _ => return,
+        };
+        if let Some((owned, _)) = self.recovering.remove_entry(path) {
+            if story {
+                self.story_uploads
+                    .insert((n(&item["poster_chat_id"]), n(&item["id"])), owned);
+            } else {
+                self.uploads
+                    .insert((n(&item["chat_id"]), n(&item["id"])), owned);
+            }
+        }
+    }
+    fn done_upload(&mut self, chat: i64, id: i64) {
+        if let Some(path) = self.uploads.remove(&(chat, id)) {
+            self.events.push(json!({"event":"cleanup","path":path}));
+        }
+    }
+    fn td_error(&mut self, u: &V, tag: &str) {
+        if tag == "quiet" {
+            return;
+        }
+        if tag == "load" && n(&u["code"]) == 404 {
+            self.list_end = true;
+            return;
+        }
+        if tag == "init" {
+            self.events.push(json!({"event":"initFailed"}));
+        }
+        if matches!(tag, "upload" | "posted") {
+            self.events
+                .push(json!({"event":"cleanup","path":u["@extra"][2]}));
+        }
+        let msg = match s(&u["message"]) {
+            "PHONE_NUMBER_INVALID" => "Проверьте номер вместе с кодом страны",
+            "PHONE_CODE_INVALID" => "Неверный код",
+            "PHONE_CODE_EXPIRED" => "Срок действия кода истёк",
+            "PASSWORD_HASH_INVALID" => "Неверный облачный пароль",
+            "API_ID_INVALID" => "Telegram отклонил параметры этой сборки. Сообщите разработчику.",
+            "API_ID_PUBLISHED_FLOOD" => {
+                "Telegram ограничил вход в тестовой сборке. Сообщите разработчику."
+            }
+            "CHAT_WRITE_FORBIDDEN" => "Нет прав для отправки сообщений",
+            "USERNAME_INVALID" | "USERNAME_NOT_OCCUPIED" => "Такое имя не найдено",
+            _ if n(&u["code"]) == 429 => "Слишком много попыток. Попробуйте позже",
+            _ if tag == "download" => "Не удалось загрузить файл",
+            _ => s(&u["message"]),
+        };
+        self.error(&clip(msg, 180));
+    }
+    fn handle_response(&mut self, u: &V) {
+        let extra = &u["@extra"];
+        let tag = s(&extra[0]);
+        let key = n(&extra[1]);
+        if tag == "avatar" {
+            let file = n(&extra[2]);
+            let current = self
+                .chats
+                .get(&key)
+                .is_some_and(|chat| n(&chat["avatarFile"]) == file);
+            let path = if current && u["local"]["is_downloading_completed"] == true {
+                s(&u["local"]["path"])
+            } else {
+                ""
+            };
+            self.events
+                .push(json!({"event":"avatar","id":key,"file":file,"token":extra[3],"path":path}));
+            return;
+        }
+        if tag == "push" {
+            self.events
+                .push(json!({"event":"push","ok":ty(u)=="pushReceiverId","token":extra[1],"revision":extra[2]}));
+            return;
+        }
+        if matches!(
+            tag,
+            "history" | "ads" | "adFile" | "secret" | "stickers" | "storySelf" | "canPost"
+        ) && key != self.generation as i64
+        {
+            return;
+        }
+        if matches!(tag, "story" | "download" | "saveCheck") && key != self.media_token as i64 {
+            return;
+        }
+        match tag {
+            "load" => {
+                self.loading_list = false;
+                self.dirty_list = true;
+            }
+            "find" | "public"
+                if s(&extra[1]) != self.query || (tag == "public") != self.public_search =>
+            {
+                return
+            }
+            "history" => {
+                if n(&extra[2]) != self.history.page as i64 {
+                    return;
+                }
+                self.history.loading = false;
+                self.dirty_history = true;
+            }
+            "download" => self.download = 0,
+            "text" => self
+                .events
+                .push(json!({"event":"sent","chat":key,"token":extra[2],"ok":ty(u)=="message"})),
+            _ => {}
+        }
+        if tag == "adFile" {
+            self.sponsored_file(u);
+            return;
+        }
+        if ty(u) == "error" {
+            self.td_error(u, tag);
+            return;
+        }
+        match tag {
+            "sweep" if self.auth == "Ready" => {
+                // Only old, unclaimed copies. Live sends are already rebound to their new IDs.
+                self.recovering.retain(|path, stale| {
+                    if *stale {
+                        self.events.push(json!({"event":"cleanup","path":path}));
+                    }
+                    !*stale
+                });
+            }
+            "me" => {
+                self.me = n(&u["id"]);
+                self.events.push(json!({"event":"me","name":user_name(u)}));
+            }
+            "storySelf" if n(&u["id"]) == self.me && self.me > 0 => {
+                self.send(json!({"@type":"canPostStory","chat_id":self.me,"@extra":["canPost",self.generation,extra[2]]}));
+            }
+            "canPost" => match ty(u) {
+                "canPostStoryResultOk" => self
+                    .events
+                    .push(json!({"event":"pickStory","owner":self.me,"token":extra[2]})),
+                "canPostStoryResultPremiumNeeded" => {
+                    self.error("Для публикации Telegram запрашивает Premium")
+                }
+                "canPostStoryResultLiveStoryIsActive" => {
+                    self.error("Сначала завершите прямой эфир")
+                }
+                _ => self.error("Сейчас Telegram не разрешает публиковать новые истории"),
+            },
+            "posted" => {
+                if u["is_being_posted"] == true {
+                    self.story_uploads
+                        .insert((key, n(&u["id"])), s(&extra[2]).into());
+                } else {
+                    self.events.push(json!({"event":"cleanup","path":extra[2]}));
+                    self.events.push(json!({"event":"storyPosted"}));
+                }
+            }
+            "public" => {
+                self.results = vec![n(&u["id"])];
+                self.remember_chat(u);
+            }
+            "proxy" | "noProxy" => self
+                .events
+                .push(json!({"event":"proxy","active":tag=="proxy"})),
+            "find" => {
+                self.results = array(&u["chat_ids"]).iter().map(n).collect();
+                for id in self.results.clone() {
+                    if !self.chats.contains_key(&id) {
+                        self.send(json!({"@type":"getChat","chat_id":id,"@extra":["lookup"]}));
+                    }
+                }
+                self.dirty_list = true;
+            }
+            "lookup" => self.remember_chat(u),
+            "secret" => {
+                self.remember_chat(u);
+                self.open(n(&u["id"]));
+            }
+            "history" => {
+                let from = n(&extra[3]);
+                let page = array(&u["messages"]);
+                for m in page {
+                    self.put_message(m, true);
+                }
+                self.history.trim(from != 0);
+                self.history.older = page.iter().any(|m| from == 0 || n(&m["id"]) < from);
+                self.history.deleted.clear();
+                // TDLib often serves just the last cached message on first open.
+                if from == 0 && !page.is_empty() && page.len() < 12 {
+                    if let Some((&first, _)) = self.history.rows.first_key_value() {
+                        self.history_page(first);
+                    }
+                }
+            }
+            "sent" | "text" | "upload" => {
+                let id = n(&u["id"]);
+                if tag == "upload" {
+                    self.uploads.insert((key, id), s(&extra[2]).into());
+                    if ty(&u["sending_state"]) != "messageSendingStatePending" {
+                        self.done_upload(key, id);
+                    }
+                }
+                self.put_message(u, false);
+            }
+            "copyCheck" if self.foreground && key == self.generation as i64 => {
+                if let Some(row) = self.history.rows.get(&n(&extra[2])) {
+                    if u["can_be_copied"] == true
+                        && row["timed"] != true
+                        && row["ephemeral"] != true
+                        && row["spoiler"] != true
+                    {
+                        self.events
+                            .push(json!({"event":"copied","chat":self.chat,"text":row["text"]}));
+                    } else {
+                        self.error("Копирование запрещено");
+                    }
+                }
+            }
+            "saveCheck" => {
+                let mid = n(&extra[2]);
+                let info = self.history.rows.get(&mid).map(|row| &row["media"]);
+                if !self.foreground
+                    || u["can_be_saved"] != true
+                    || !info.is_some_and(|v| v["kind"] == "document" && v["file"] == extra[3])
+                {
+                    self.error("Сохранение этого файла недоступно");
+                } else if extra[4].is_null() {
+                    let file = info.unwrap();
+                    self.download(file.clone(),json!({"chat":self.chat,"message":mid,"file":file["file"],"name":file["name"]}));
+                } else {
+                    self.events
+                        .push(json!({"event":"export","ticket":extra[4]}));
+                }
+            }
+            "story" => {
+                let source = json!({"chat":u["poster_chat_id"],"story":u["id"],"caption":s(&u["caption"]["text"])});
+                self.download(media(&u["content"]), source);
+            }
+            "download" => {
+                let info = &extra[2];
+                let src = &info["source"];
+                if !self.foreground {
+                    return;
+                }
+                if n(&src["message"]) != 0 && !self.history.rows.contains_key(&n(&src["message"])) {
+                    return;
+                }
+                if u["local"]["is_downloading_completed"] == true
+                    && !s(&u["local"]["path"]).is_empty()
+                {
+                    self.events.push(json!({"event":"media","kind":info["kind"],"path":u["local"]["path"],"source":src}));
+                } else {
+                    self.error("Загрузка не завершена или файл слишком большой");
+                }
+            }
+            "stickers" => {
+                let list:Vec<_>=array(&u["stickers"]).iter().take(40).map(|st|
+                    json!({"file":n(&st["sticker"]["id"]),"width":st["width"],"height":st["height"],
+                        "emoji":s(&st["emoji"]),"animated":ty(&st["format"])=="stickerFormatTgs"})).collect();
+                self.events
+                    .push(json!({"event":"stickers","items":list,"chat":self.chat}));
+            }
+            "ads" => self.sponsored_messages(u),
+            _ => {}
+        }
+    }
+    pub fn update(&mut self, u: &V) {
+        let kind = ty(u);
+        let id = n(&u["chat_id"]);
+        if s(&u["@extra"]).starts_with("rustics-call-")
+            || matches!(kind, "updateCall" | "updateNewCallSignalingData")
+        {
+            let mut value = u.clone();
+            if kind == "updateCall" {
+                let uid = n(&u["call"]["user_id"]);
+                if let Some(name) = self.users.get(&uid) {
+                    value["caller"] = json!(name);
+                }
+            }
+            self.events.push(json!({"event":"call","value":value}));
+            return;
+        }
+        if !u["@extra"].is_null() {
+            self.handle_response(u);
+            return;
+        }
+        match kind {
+            "error" => self.td_error(u, ""),
+            "updateAuthorizationState" => self.authorize(&u["authorization_state"]),
+            "updateNotificationGroup"
+                if self.alerts
+                    && !self.foreground
+                    && matches!(
+                        ty(&u["type"]),
+                        "notificationGroupTypeMessages"
+                            | "notificationGroupTypeMentions"
+                            | "notificationGroupTypeSecretChat"
+                    ) =>
+            {
+                let mut added = false;
+                let mut audible = false;
+                for item in array(&u["added_notifications"]) {
+                    if matches!(
+                        ty(&item["type"]),
+                        "notificationTypeNewMessage" | "notificationTypeNewSecretChat"
+                    ) {
+                        added = true;
+                        audible |= item["is_silent"] != true;
+                    }
+                }
+                self.events.push(json!({"event":"alert","group":n(&u["notification_group_id"]),
+                    "count":n(&u["total_count"]),"added":added,"silent":!audible||n(&u["notification_sound_id"])==0}));
+            }
+            "updateConnectionState" => self
+                .events
+                .push(json!({"event":"connection","state":ty(&u["state"])})),
+            "updateUser" => {
+                let user = &u["user"];
+                if self.users.len() >= 1024 {
+                    self.users.clear();
+                }
+                self.users.insert(n(&user["id"]), user_name(user));
+            }
+            "updateSecretChat" => {
+                let chat = &u["secret_chat"];
+                self.secret.insert(
+                    n(&chat["id"]),
+                    (
+                        ty(&chat["state"]).to_owned(),
+                        s(&chat["key_hash"]).to_owned(),
+                    ),
+                );
+                self.dirty_history |= self.chat != 0;
+            }
+            "updateNewChat" => self.remember_chat(&u["chat"]),
+            "updateChatPosition"
+            | "updateChatLastMessage"
+            | "updateChatReadInbox"
+            | "updateChatReadOutbox"
+            | "updateChatTitle"
+            | "updateChatPhoto"
+            | "updateChatDraftMessage"
+            | "updateChatMessageAutoDeleteTime"
+            | "updateChatPermissions" => {
+                if let Some(c) = self.chats.get_mut(&id) {
+                    match kind {
+                        "updateChatPosition" if ty(&u["position"]["list"]) == "chatListMain" => {
+                            c["order"] = json!(n(&u["position"]["order"]))
+                        }
+                        "updateChatLastMessage" => {
+                            c["order"] = json!(main_order(&u["positions"]));
+                            c["date"] = json!(n(&u["last_message"]["date"]));
+                            if n(&c["secret"]) == 0 {
+                                c["text"] = json!(preview(&u["last_message"]));
+                            }
+                        }
+                        "updateChatReadInbox" => c["unread"] = u["unread_count"].clone(),
+                        "updateChatReadOutbox" => {
+                            c["outbox"] = u["last_read_outbox_message_id"].clone()
+                        }
+                        "updateChatPhoto" => {
+                            c["avatar"] = json!(s(&u["photo"]["minithumbnail"]["data"]));
+                            c["avatarFile"] = json!(n(&u["photo"]["small"]["id"]));
+                        }
+                        "updateChatTitle" => c["title"] = json!(clip(s(&u["title"]), 128)),
+                        "updateChatMessageAutoDeleteTime" => {
+                            c["timer"] = json!(n(&u["message_auto_delete_time"]))
+                        }
+                        "updateChatDraftMessage" => c["order"] = json!(main_order(&u["positions"])),
+                        "updateChatPermissions" => {
+                            c["write"] = json!(
+                                u["permissions"]["can_send_basic_messages"] == true
+                                    && c["channel"] != true
+                            )
+                        }
+                        _ => return,
+                    }
+                    self.dirty_list = true;
+                    self.dirty_history |= self.chat == id
+                        && matches!(
+                            kind,
+                            "updateChatTitle"
+                                | "updateChatReadOutbox"
+                                | "updateChatPhoto"
+                                | "updateChatPermissions"
+                                | "updateChatMessageAutoDeleteTime"
+                        );
+                } else if kind == "updateChatPosition"
+                    && n(&u["position"]["order"]) > 0
+                    && ty(&u["position"]["list"]) == "chatListMain"
+                {
+                    self.send(json!({"@type":"getChat","chat_id":id,"@extra":["lookup"]}));
+                }
+            }
+            "updateChatAction" if self.chat == id => {
+                self.events.push(json!({"event":"typing","chat":id,"active":ty(&u["action"])=="chatActionTyping"}));
+            }
+            "updateFile"
+                if !self.recovering.is_empty()
+                    && u["file"]["remote"]["is_uploading_active"] == true =>
+            {
+                if let Some(stale) = self.recovering.get_mut(s(&u["file"]["local"]["path"])) {
+                    *stale = false;
+                }
+            }
+            "updateStory" if u["story"]["is_being_posted"] == true => {
+                self.restore_upload(&u["story"], true)
+            }
+            "updateStoryPostSucceeded" | "updateStoryPostFailed" => {
+                let ok = kind == "updateStoryPostSucceeded";
+                let old = if ok {
+                    n(&u["old_story_id"])
+                } else {
+                    n(&u["story"]["id"])
+                };
+                if let Some(path) = self
+                    .story_uploads
+                    .remove(&(n(&u["story"]["poster_chat_id"]), old))
+                {
+                    self.events.push(json!({"event":"cleanup","path":path}));
+                    if ok {
+                        self.events.push(json!({"event":"storyPosted"}));
+                    } else {
+                        self.error("Telegram не смог опубликовать историю");
+                    }
+                }
+            }
+            "updateChatActiveStories" => {
+                let st = &u["active_stories"];
+                let who = n(&st["chat_id"]);
+                if ty(&st["list"]) == "storyListMain" && !array(&st["stories"]).is_empty() {
+                    if self.stories.len() < 128 || self.stories.contains_key(&who) {
+                        self.stories.insert(who, st.clone());
+                    }
+                } else {
+                    self.stories.remove(&who);
+                }
+                self.dirty_stories = true;
+            }
+            "updateNewMessage" => {
+                let m = &u["message"];
+                if ty(&m["sending_state"]) == "messageSendingStatePending" {
+                    self.restore_upload(m, false);
+                }
+                self.put_message(m, false);
+            }
+            "updateMessageSendSucceeded" | "updateMessageSendFailed" => {
+                let m = &u["message"];
+                let old = n(&u["old_message_id"]);
+                self.done_upload(n(&m["chat_id"]), old);
+                if n(&m["chat_id"]) == self.chat {
+                    self.history.remove(old);
+                    self.put_message(m, false);
+                }
+                if kind == "updateMessageSendFailed" {
+                    self.error("Не удалось отправить сообщение");
+                }
+            }
+            "updateMessageContent" | "updateMessageEdited" if id == self.chat => {
+                if let Some(row) = self.history.rows.get_mut(&n(&u["message_id"])) {
+                    if kind == "updateMessageContent" {
+                        content(row, &u["new_content"]);
+                    } else {
+                        row["edited"] = json!(true);
+                    }
+                    self.dirty_history = true;
+                }
+            }
+            "updateDeleteMessages" if id == self.chat && u["from_cache"] != true => {
+                for msg in array(&u["message_ids"]) {
+                    self.history.remove(n(msg));
+                }
+                self.dirty_history = true;
+            }
+            _ => {}
+        }
+    }
+
+    pub fn flush(&mut self) -> Vec<V> {
+        if self.idle_requested
+            && !self.foreground
+            && !self.network_paused
+            && self.uploads.is_empty()
+            && self.story_uploads.is_empty()
+            && !self.closed
+        {
+            self.network_paused = true;
+            self.send(json!({"@type":"setNetworkType","type":{"@type":"networkTypeNone"},"@extra":["quiet"]}));
+        }
+        // Keep dirty flags for the next visible frame. Service events still go straight to JNI.
+        if !self.foreground {
+            return std::mem::take(&mut self.events);
+        }
+        if self.dirty_list && self.chat == 0 && self.auth == "Ready" {
+            let mut list: Vec<&V>;
+            if self.query.is_empty() {
+                list = self.chats.values().filter(|c| n(&c["order"]) > 0).collect();
+                list.sort_unstable_by_key(|c| std::cmp::Reverse((n(&c["order"]), n(&c["id"]))));
+            } else {
+                list = self
+                    .results
+                    .iter()
+                    .filter_map(|id| self.chats.get(id))
+                    .collect();
+            }
+            self.events.push(json!({"event":"chats","items":list,"query":self.query,
+                "more":!self.list_end && !self.loading_list && self.query.is_empty() && list.len()<CHAT_LIMIT,
+                "loading":self.loading_list}));
+            self.dirty_list = false;
+        }
+        if self.dirty_stories {
+            let mut list: Vec<_> = self.stories.values().collect();
+            list.sort_unstable_by_key(|v| std::cmp::Reverse(n(&v["order"])));
+            let mut items = Vec::new();
+            for st in list {
+                let id = n(&st["chat_id"]);
+                let name = self.chats.get(&id).map_or_else(
+                    || self.users.get(&id).map_or("История", String::as_str),
+                    |c| s(&c["title"]),
+                );
+                for info in array(&st["stories"]) {
+                    let sid = n(&info["story_id"]);
+                    items.push(json!({"id":id,"title":name,"story":sid,"date":info["date"],"unread":sid>n(&st["max_read_story_id"])}));
+                }
+            }
+            self.events.push(json!({"event":"stories","items":items}));
+            self.dirty_stories = false;
+        }
+        if self.dirty_history && self.chat != 0 {
+            if let Some(chat) = self.chats.get(&self.chat) {
+                let rows = self.timeline();
+                let (state, fingerprint) = self
+                    .secret
+                    .get(&n(&chat["secret"]))
+                    .map(|(state, hash)| (state.as_str(), hash.as_str()))
+                    .unwrap_or_default();
+                self.events.push(
+                    json!({"event":"history","chat":chat,"secretState":state,"keyHash":fingerprint,
+                    "items":rows,"older":self.history.older,"loading":self.history.loading,
+                    "detached":self.history.detached,"generation":self.generation}),
+                );
+            }
+            self.dirty_history = false;
+        }
+        std::mem::take(&mut self.events)
+    }
+}

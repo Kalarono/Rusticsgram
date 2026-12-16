@@ -1,0 +1,540 @@
+use crate::model::*;
+use serde_json::{json, Value as V};
+use std::collections::HashMap;
+mod markdown;
+mod sponsored;
+#[cfg(test)]
+mod tests;
+mod updates;
+
+#[derive(Default)]
+pub struct Engine {
+    pub requests: Vec<V>,
+    pub events: Vec<V>,
+    pub closed: bool,
+    auth: String,
+    params: V,
+    foreground: bool,
+    alerts: bool,
+    inbox_started: bool,
+    network_paused: bool,
+    idle_requested: bool,
+    chats: HashMap<i64, V>,
+    users: HashMap<i64, String>,
+    secret: HashMap<i64, (String, String)>,
+    stories: HashMap<i64, V>,
+    me: i64,
+    story_uploads: HashMap<(i64, i64), String>,
+    // TDLib can assign a different temporary ID after replaying its durable queue.
+    // Match only paths staged and marked for this account before the process stopped.
+    recovering: HashMap<String, bool>,
+    chat: i64,
+    history: History,
+    ads: Vec<V>,
+    ad_interval: usize,
+    dirty_list: bool,
+    dirty_history: bool,
+    dirty_stories: bool,
+    list_end: bool,
+    loading_list: bool,
+    query: String,
+    public_search: bool,
+    results: Vec<i64>,
+    generation: u64,
+    download: i64,
+    media_token: u64,
+    uploads: HashMap<(i64, i64), String>,
+}
+
+impl Engine {
+    pub fn new(c: &V) -> Self {
+        let dir = s(&c["dir"]);
+        let params = json!({"@type":"setTdlibParameters", "database_directory":format!("{dir}/db"),
+            "files_directory":format!("{dir}/files"), "database_encryption_key":c["key"],
+            "use_file_database":true,"use_chat_info_database":true,"use_message_database":true,
+            "use_secret_chats":true,"api_id":c["api"],"api_hash":c["hash"],
+            "system_language_code":c["lang"],"device_model":c["model"],
+            "system_version":c["system"],"application_version":env!("CARGO_PKG_VERSION"),"@extra":["init"]});
+        let mut engine = Self {
+            params,
+            foreground: c["background"] != true,
+            alerts: c["alerts"] == true,
+            recovering: array(&c["pending"])
+                .iter()
+                .filter_map(|row| {
+                    let path = s(&row["path"]);
+                    (!path.is_empty()).then(|| (path.to_owned(), row["stale"] == true))
+                })
+                .collect(),
+            ..Default::default()
+        };
+        engine.send(json!({"@type":"getOption","name":"version"}));
+        engine
+    }
+
+    fn send(&mut self, req: V) {
+        self.requests.push(req);
+    }
+    fn error(&mut self, msg: &str) {
+        self.events.push(json!({"event":"error","text":msg}));
+    }
+    fn online(&mut self) {
+        self.send(json!({"@type":"setOption","name":"online","value":{
+            "@type":"optionValueBoolean","value":self.foreground},"@extra":["quiet"]}));
+    }
+    fn configure_alerts(&mut self) {
+        let count = if self.alerts { 8 } else { 0 };
+        self.send(
+            json!({"@type":"setOption","name":"notification_group_count_max",
+            "value":{"@type":"optionValueInteger","value":count},"@extra":["quiet"]}),
+        );
+    }
+    fn authorize(&mut self, a: &V) {
+        self.auth = ty(a)
+            .strip_prefix("authorizationState")
+            .unwrap_or_default()
+            .into();
+        match self.auth.as_str() {
+            "WaitTdlibParameters" => {
+                self.send(json!({"@type":"setOption","name":"use_storage_optimizer",
+                    "value":{"@type":"optionValueBoolean","value":true},"@extra":["quiet"]}));
+                let params = self.params.take();
+                self.send(params);
+                return;
+            }
+            "Ready" => {
+                self.online();
+                self.configure_alerts();
+                if self.recovering.values().any(|stale| *stale) {
+                    self.send(json!({"@type":"setAlarm","seconds":60.0,"@extra":["sweep"]}));
+                }
+                self.start_inbox();
+            }
+            "Closed" => self.closed = true,
+            _ => {}
+        }
+        self.events.push(json!({"event":"auth","stage":self.auth,"hint":s(&a["password_hint"]),
+            "method":ty(&a["code_info"]["type"]),"email":s(&a["code_info"]["email_address_pattern"])}));
+    }
+    fn resume_network(&mut self) {
+        self.idle_requested = false;
+        if std::mem::take(&mut self.network_paused) {
+            self.send(json!({"@type":"setNetworkType","type":{"@type":"networkTypeOther"},"@extra":["quiet"]}));
+        }
+    }
+    fn start_inbox(&mut self) {
+        if self.foreground && !self.inbox_started {
+            self.inbox_started = true;
+            self.send(json!({"@type":"getMe","@extra":["me"]}));
+            self.load_list();
+            self.send(json!({"@type":"loadActiveStories","story_list":{"@type":"storyListMain"},"@extra":["quiet"]}));
+        }
+    }
+    fn load_list(&mut self) {
+        if self.loading_list || self.list_end {
+            return;
+        }
+        self.loading_list = true;
+        self.send(json!({"@type":"loadChats","chat_list":{"@type":"chatListMain"},"limit":64,"@extra":["load"]}));
+    }
+    fn history_page(&mut self, from: i64) {
+        if self.history.loading {
+            return;
+        }
+        self.history.loading = true;
+        self.history.page += 1;
+        self.history.deleted.clear();
+        self.send(
+            json!({"@type":"getChatHistory","chat_id":self.chat,"from_message_id":from,
+             "offset":0,"limit":40,"only_local":false,
+             "@extra":["history",self.generation,self.history.page,from]}),
+        );
+    }
+    fn leave(&mut self) {
+        if self.chat != 0 {
+            self.send(json!({"@type":"closeChat","chat_id":self.chat,"@extra":["quiet"]}));
+        }
+        self.cancel_media();
+        self.chat = 0;
+        self.generation += 1;
+        self.history = History::default();
+        self.ads.clear();
+        self.dirty_history = false;
+        self.dirty_list = true;
+    }
+    fn open(&mut self, id: i64) {
+        if !self.chats.contains_key(&id) {
+            self.error("Обновите список чатов");
+            return;
+        }
+        self.leave();
+        self.chat = id;
+        self.send(json!({"@type":"openChat","chat_id":id}));
+        self.history_page(0);
+        if self.chats[&id]["channel"] == true {
+            self.send(json!({"@type":"getChatSponsoredMessages","chat_id":id,"@extra":["ads",self.generation]}));
+        }
+        self.dirty_history = true;
+    }
+
+    fn cancel_media(&mut self) {
+        self.media_token += 1;
+        if self.download != 0 {
+            self.send(json!({"@type":"cancelDownloadFile","file_id":self.download,"only_if_pending":false,"@extra":["quiet"]}));
+            self.download = 0;
+        }
+    }
+
+    fn download(&mut self, mut info: V, source: V) {
+        let file = n(&info["file"]);
+        if file == 0 {
+            self.error("Этот формат пока не поддерживается");
+            return;
+        }
+        let max = match s(&info["kind"]) {
+            "tgs" => 2,
+            "photo" | "webp" => 16,
+            "voice" => 24,
+            "webm" => 2,
+            "document" => 32,
+            _ => 64,
+        } * 1024
+            * 1024;
+        if n(&info["size"]) > max {
+            self.error("Размер файла превышает лимит экономного режима");
+            return;
+        }
+        self.download = file;
+        info["source"] = source;
+        self.send(json!({"@type":"downloadFile","file_id":file,"priority":24,
+            "offset":0,"limit":max,"synchronous":true,"@extra":["download",self.media_token,info]}));
+        self.events.push(json!({"event":"loading"}));
+    }
+
+    // Finish the matching pending action even if the request never reaches TDLib.
+    fn reject_send(&mut self, c: &V) {
+        if matches!(s(&c["cmd"]), "text" | "edit") {
+            self.events
+                .push(json!({"event":"sent","chat":c["chat"],"token":c["token"],"ok":false}));
+        } else if matches!(s(&c["cmd"]), "voice" | "photo" | "file" | "postStory") {
+            self.events
+                .push(json!({"event":"cleanup","path":c["file"]}));
+        }
+    }
+
+    fn compose(&mut self, c: &V) {
+        let id = self.chat;
+        if id == 0 || n(&c["chat"]) != id {
+            self.reject_send(c);
+            return;
+        }
+        let quotes = !self
+            .chats
+            .get(&id)
+            .is_some_and(|chat| n(&chat["secret"]) != 0);
+        let mut extra = json!(["sent", id]);
+        let input = match s(&c["cmd"]) {
+            "voice" => {
+                extra = json!(["upload", id, c["file"]]);
+                json!({"@type":"inputMessageVoiceNote","voice_note":{"@type":"inputVoiceNote",
+                    "voice_note":{"@type":"inputFileLocal","path":c["file"]},"duration":c["duration"],"waveform":""}})
+            }
+            "photo" | "file" => {
+                extra = json!(["upload", id, c["file"]]);
+                let file = json!({"@type":"inputFileLocal","path":c["file"]});
+                let caption = markdown::formatted(s(&c["caption"]), c["markdown"] != false, quotes);
+                if c["cmd"] == "photo" {
+                    json!({"@type":"inputMessagePhoto","photo":{"@type":"inputPhoto","photo":file,
+                        "width":c["width"],"height":c["height"],"added_sticker_file_ids":[]},"caption":caption})
+                } else {
+                    json!({"@type":"inputMessageDocument","document":{"@type":"inputDocument","document":file,
+                        "disable_content_type_detection":true},"caption":caption})
+                }
+            }
+            "sticker" => json!({"@type":"inputMessageSticker","sticker":{"@type":"inputSticker",
+                "sticker":{"@type":"inputFileId","id":c["file"]},"width":c["width"],"height":c["height"]},"emoji":c["emoji"]}),
+            _ => {
+                let text = s(&c["text"]);
+                if text.trim().is_empty() {
+                    self.reject_send(c);
+                    self.error("Введите текст сообщения");
+                    return;
+                }
+                if text.encode_utf16().count() > 4096 {
+                    self.reject_send(c);
+                    self.error("Слишком длинное сообщение");
+                    return;
+                }
+                extra = json!(["text", id, c["token"]]);
+                json!({"@type":"inputMessageText","text":markdown::formatted(text, c["markdown"] != false, quotes),"clear_draft":true})
+            }
+        };
+        let mut req = if c["cmd"] == "edit" {
+            json!({"@type":"editMessageText","chat_id":id,"message_id":c["id"],"input_message_content":input,"@extra":extra})
+        } else {
+            json!({"@type":"sendMessage","chat_id":id,"input_message_content":input,"@extra":extra})
+        };
+        if n(&c["reply"]) != 0 {
+            req["reply_to"] = json!({"@type":"inputMessageReplyToMessage","message_id":c["reply"]});
+        }
+        self.send(req);
+    }
+
+    pub fn command(&mut self, c: &V) {
+        let id = n(&c["id"]);
+        let value = s(&c["value"]);
+        let cmd = s(&c["cmd"]);
+        match cmd {
+            "avatar" => {
+                let file = n(&c["file"]);
+                if self.foreground && self.auth=="Ready" && file > 0 && self.chats.get(&id).is_some_and(|chat| n(&chat["avatarFile"]) == file) {
+                    self.send(json!({"@type":"downloadFile","file_id":file,"priority":3,
+                        "offset":0,"limit":0,"synchronous":true,"@extra":["avatar",id,file,c["token"]]}));
+                } else {
+                    self.events.push(json!({"event":"avatar","id":id,"file":file,"token":c["token"],"path":""}));
+                }
+            }
+            "close" => self.send(json!({"@type":"close"})),
+            "logout" => self.send(json!({"@type":"logOut"})),
+            "idle" if !self.foreground && self.auth=="Ready" => self.idle_requested=true,
+            "foreground" => {
+                if c["active"]==true { self.resume_network(); }
+                if self.chat!=0 && self.foreground!=(c["active"]==true) && self.auth=="Ready" {
+                    self.send(json!({"@type":if c["active"]==true {"openChat"}else{"closeChat"},"chat_id":self.chat,"@extra":["quiet"]}));
+                }
+                self.foreground = c["active"]==true;
+                if self.auth=="Ready" { self.online(); self.start_inbox(); }
+                if !self.foreground {self.cancel_media();}
+            }
+            "auth" => {
+                let mut req=match self.auth.as_str() {
+                    "WaitPhoneNumber" => json!({"@type":"setAuthenticationPhoneNumber","phone_number":value.trim()}),
+                    "WaitCode" => json!({"@type":"checkAuthenticationCode","code":value.trim()}),
+                    "WaitPassword" => json!({"@type":"checkAuthenticationPassword","password":value}),
+                    "WaitEmailAddress" => json!({"@type":"setAuthenticationEmailAddress","email_address":value.trim()}),
+                    "WaitEmailCode" => json!({"@type":"checkAuthenticationEmailCode",
+                        "code":{"@type":"emailAddressAuthenticationCode","code":value.trim()}}),
+                    _ => return,
+                };
+                req["@extra"]=json!(["login"]);
+                self.send(req);
+            }
+            "resend" if self.auth=="WaitCode" => self.send(json!({"@type":"resendAuthenticationCode"})),
+            "proxy" => {
+                let host=s(&c["host"]).trim();
+                let port=n(&c["port"]);
+                let secret=s(&c["secret"]).trim();
+                if host.is_empty() || !(1..=65535).contains(&port) || secret.is_empty() {
+                    self.error("Укажите адрес, порт и секрет прокси"); return;
+                }
+                self.send(json!({"@type":"addProxy","proxy":{"@type":"proxy","server":host,"port":port,
+                    "type":{"@type":"proxyTypeMtproto","secret":secret}},"enable":true,"comment":"Rusticsgram","@extra":["proxy"]}));
+            }
+            "noProxy" => self.send(json!({"@type":"disableProxy","@extra":["noProxy"]})),
+            // Simple Push has no Telegram JSON payload. Reasserting online=false
+            // triggers TDLib's connection liveness check (also done at Ready).
+            "wake" => {
+                self.resume_network();
+                if self.auth=="Ready" && !self.foreground {self.online();}
+            },
+            _ if self.auth!="Ready" => self.reject_send(c),
+            "alerts" => {
+                self.alerts=c["enabled"]==true;
+                self.configure_alerts();
+            }
+            "push" if value.is_empty() || value.starts_with("https://") => {
+                let device = if c["web"]==true {
+                    json!({"@type":"deviceTokenWebPush","endpoint":value,
+                        "p256dh_base64url":s(&c["publicKey"]),"auth_base64url":s(&c["authKey"])})
+                } else {
+                    json!({"@type":"deviceTokenSimplePush","endpoint":value})
+                };
+                self.send(json!({"@type":"registerDevice","device_token":device,
+                    "other_user_ids":[],"@extra":["push",c["token"],c["revision"]]}));
+            }
+            "call" => {
+                let r=&c["request"];
+                if matches!(ty(r),"createCall"|"acceptCall"|"discardCall"|"sendCallSignalingData") {
+                    self.send(r.clone());
+                }
+            }
+            "more" => self.load_list(),
+            "refresh" => { self.list_end=false; self.load_list(); }
+            "find" => {
+                self.query=value.trim().into();
+                self.public_search=false;
+                self.results.clear();
+                self.dirty_list=true;
+                if !self.query.is_empty() {
+                    self.send(json!({"@type":"searchChats","query":self.query,"limit":50,"@extra":["find",self.query]}));
+                }
+            }
+            "public" if self.chat==0 => {
+                let name = value.trim().trim_start_matches('@');
+                if !(1..=32).contains(&name.len()) || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b==b'_') {
+                    self.error("Проверьте имя пользователя"); return;
+                }
+                self.public_search=true;
+                self.query=value.trim().into();
+                self.results.clear();
+                self.dirty_list=true;
+                self.send(json!({"@type":"searchPublicChat","username":name,"@extra":["public",self.query]}));
+            }
+            "open" => self.open(id),
+            "back" => self.leave(),
+            "latest" if self.chat!=0 => self.open(self.chat),
+            "older" if self.history.older && !self.history.loading => {
+                if let Some((&first,_))=self.history.rows.first_key_value() {self.history_page(first);}
+            }
+            "seen" if self.foreground && self.chat!=0 && n(&c["chat"])==self.chat => {
+                let ids:Vec<i64>=array(&c["ids"]).iter().map(n).filter(|k|
+                    self.history.rows.get(k).is_some_and(|m| m["ephemeral"]!=true && m["out"]!=true)
+                    && *k>self.history.read).collect();
+                if let Some(latest)=ids.iter().max() {
+                    self.history.read = *latest;
+                    self.send(json!({"@type":"viewMessages","chat_id":self.chat,"message_ids":ids,
+                        "source":{"@type":"messageSourceChatHistory"},"force_read":true,"@extra":["quiet"]}));
+                }
+            }
+            "typing" if self.chat!=0 => {
+                let action=if c["active"]==true {"chatActionTyping"} else {"chatActionCancel"};
+                self.send(json!({"@type":"sendChatAction","chat_id":self.chat,"action":{"@type":action},"@extra":["quiet"]}));
+            }
+            "text"|"edit"|"voice"|"sticker"|"photo"|"file" => self.compose(c),
+            "checkStory" if self.chat==0 => {
+                if self.me<=0 { self.error("Профиль ещё загружается. Попробуйте через несколько секунд"); return; }
+                self.send(json!({"@type":"createPrivateChat","user_id":self.me,"force":false,
+                    "@extra":["storySelf",self.generation,c["token"]]}));
+            }
+            "postStory" => {
+                if self.chat!=0 || self.me<=0 || self.me!=n(&c["owner"]) {
+                    self.events.push(json!({"event":"cleanup","path":c["file"]}));
+                    self.error("Аккаунт изменился. История не опубликована");
+                    return;
+                }
+                self.send(json!({"@type":"postStory","chat_id":self.me,
+                    "content":{"@type":"inputStoryContentPhoto","photo":{"@type":"inputFileLocal","path":c["file"]},
+                        "added_sticker_file_ids":[]},
+                    "caption":{"@type":"formattedText","text":s(&c["caption"]),"entities":[]},
+                    "privacy_settings":{"@type":"storyPrivacySettingsContacts","except_user_ids":[]},
+                    "active_period":86400,"is_posted_to_chat_page":false,"protect_content":true,
+                    "album_ids":[],"@extra":["posted",self.me,c["file"]]}));
+            }
+            "stickers" => self.send(json!({"@type":"getRecentStickers","is_attached":false,"@extra":["stickers",self.generation]})),
+            "secret" if id>0 => self.send(json!({"@type":"createNewSecretChat","user_id":id,"@extra":["secret",self.generation]})),
+            "timer" if self.chat!=0 && self.chat==n(&c["chat"]) => {
+                let seconds=n(&c["seconds"]);
+                if self.chats.get(&self.chat).is_some_and(|chat|n(&chat["secret"])!=0)
+                    && matches!(seconds,0|10|30|60|3600|86400|604800) {
+                    self.send(json!({"@type":"setChatMessageAutoDeleteTime","chat_id":self.chat,
+                        "message_auto_delete_time":seconds}));
+                }
+            }
+            "copy" if self.foreground && self.chat!=0 && self.chat==n(&c["chat"]) && self.history.rows.contains_key(&id) => {
+                self.send(json!({"@type":"getMessageProperties","chat_id":self.chat,"message_id":id,
+                    "@extra":["copyCheck",self.generation,id]}));
+            }
+            "media" => {
+                self.cancel_media();
+                if let Some(row)=self.history.rows.get(&id) {
+                    if row["media"]["kind"]=="document" {
+                        self.send(json!({"@type":"getMessageProperties","chat_id":self.chat,"message_id":id,
+                            "@extra":["saveCheck",self.media_token,id,row["media"]["file"]]}));
+                    } else {
+                        self.download(row["media"].clone(),json!({"chat":self.chat,"message":id,"caption":row["text"]}));
+                    }
+                }
+            }
+            "export" if self.chat!=0 && self.chat==n(&c["chat"]) && self.foreground => {
+                self.send(json!({"@type":"getMessageProperties","chat_id":self.chat,"message_id":id,
+                    "@extra":["saveCheck",self.media_token,id,c["file"],c["ticket"]]}));
+            }
+            "stories" => {
+                self.dirty_stories=true;
+                self.send(json!({"@type":"loadActiveStories","story_list":{"@type":"storyListMain"},"@extra":["quiet"]}));
+            }
+            "story" => {
+                self.cancel_media();
+                self.send(json!({"@type":"getStory","story_poster_chat_id":id,"story_id":c["story"],
+                    "only_local":false,"@extra":["story",self.media_token]}));
+            }
+            "shown"|"hidden" if n(&c["story"])>0 => {
+                self.send(json!({"@type":if cmd=="shown" {"openStory"}else{"closeStory"},
+                    "story_poster_chat_id":c["chat"],"story_id":c["story"],"@extra":["quiet"]}));
+            }
+            "shown" if n(&c["message"])!=0 && self.chat==n(&c["chat"]) => {
+                self.send(json!({"@type":"openMessageContent","chat_id":self.chat,"message_id":c["message"],"@extra":["quiet"]}));
+            }
+            "cancel" => self.cancel_media(),
+            "adSeen" if self.valid_ad(c) => self.send(json!({"@type":"viewMessages","chat_id":self.chat,
+                "message_ids":[id],"source":{"@type":"messageSourceChatHistory"},"force_read":false,"@extra":["quiet"]})),
+            "adClick" if self.valid_ad(c) => self.send(json!({"@type":"clickChatSponsoredMessage",
+                "chat_id":self.chat,"message_id":id,"is_media_click":c["media"]==true,"from_fullscreen":false,"@extra":["quiet"]})),
+            _ => {}
+        }
+    }
+}
+#[cfg(test)]
+mod markdown_contract_tests {
+    use super::*;
+
+    #[test]
+    fn edit_rejection_error_and_success() {
+        let mut engine = Engine::default();
+        engine.command(&json!({"cmd":"edit","chat":5,"id":7,"text":"x","token":1}));
+        assert_eq!(
+            engine.events.pop().unwrap(),
+            json!({"event":"sent","chat":5,"token":1,"ok":false})
+        );
+        engine.auth = "Ready".into();
+        engine.chat = 5;
+        engine
+            .history
+            .rows
+            .insert(7, json!({"id":7,"text":"old","ephemeral":false}));
+        engine.command(&json!({"cmd":"edit","chat":5,"id":7,"text":"**new**","token":2}));
+        let request = engine.requests.pop().unwrap();
+        assert_eq!(ty(&request), "editMessageText");
+        assert_eq!(request["input_message_content"]["text"]["text"], "new");
+        engine.update(
+            &json!({"@type":"error","code":400,"message":"bad", "@extra":request["@extra"]}),
+        );
+        assert!(engine
+            .events
+            .iter()
+            .any(|e| e["event"] == "sent" && e["token"] == 2 && e["ok"] == false));
+        engine.command(&json!({"cmd":"edit","chat":5,"id":7,"text":"new","token":3}));
+        let extra = engine.requests.pop().unwrap()["@extra"].clone();
+        engine.update(&json!({"@type":"message","id":7,"chat_id":5,"content":{"@type":"messageText","text":{"text":"new"}},"@extra":extra}));
+        assert_eq!(engine.history.rows[&7]["text"], "new");
+        assert!(engine
+            .events
+            .iter()
+            .any(|e| e["event"] == "sent" && e["token"] == 3 && e["ok"] == true));
+    }
+
+    #[test]
+    fn caption_entities_and_secret_quote() {
+        let mut engine = Engine {
+            auth: "Ready".into(),
+            chat: 5,
+            ..Engine::default()
+        };
+        engine.chats.insert(5, json!({"secret":1}));
+        engine.command(&json!({"cmd":"photo","chat":5,"file":"x","caption":"**hi**"}));
+        let req = engine.requests.pop().unwrap();
+        assert_eq!(req["input_message_content"]["caption"]["text"], "hi");
+        assert_eq!(
+            req["input_message_content"]["caption"]["entities"][0]["type"]["@type"],
+            "textEntityTypeBold"
+        );
+        engine.command(&json!({"cmd":"text","chat":5,"text":"> quote","token":1}));
+        let req = engine.requests.pop().unwrap();
+        assert_eq!(req["input_message_content"]["text"]["text"], "> quote");
+        let row = crate::model::message(
+            &json!({"content":{"@type":"messagePhoto","caption":{"text":"😀 caption","entities":[{"offset":3,"length":7,"type":{"@type":"textEntityTypeBold"}}]}}}),
+            "",
+        );
+        assert_eq!(row["entities"][0]["offset"], 8);
+    }
+}

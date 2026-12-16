@@ -1,0 +1,752 @@
+use super::*;
+
+#[test]
+fn avatar_loads_only_on_request_and_rejects_replaced_photo() {
+    let mut e = active();
+    e.update(&json!({"@type":"updateChatPhoto","chat_id":77,"photo":{"small":{"id":12}}}));
+    assert!(e.requests.iter().all(|v| ty(v) != "downloadFile"));
+    e.command(&json!({"cmd":"avatar","id":77,"file":12,"token":7}));
+    let req = e.requests.last().unwrap().clone();
+    assert_eq!(ty(&req), "downloadFile");
+    assert_eq!(req["file_id"], 12);
+    e.update(&json!({"@type":"updateChatPhoto","chat_id":77,"photo":null}));
+    e.update(&json!({"@type":"file","@extra":req["@extra"],"local":{"is_downloading_completed":true,"path":"old.jpg"}}));
+    let event = e.events.iter().find(|v| v["event"] == "avatar").unwrap();
+    assert_eq!(event["path"], "");
+    assert_eq!(event["token"], 7);
+    assert_eq!(e.chats[&77]["avatarFile"], 0);
+}
+
+#[test]
+fn push_sleeps_only_in_background_and_resumes_with_signal_or_window() {
+    let mut e = active();
+    e.command(&json!({"cmd":"idle"}));
+    e.flush();
+    assert!(!e.network_paused);
+    e.command(&json!({"cmd":"foreground","active":false}));
+    e.uploads.insert((77, 1), "pending".into());
+    e.command(&json!({"cmd":"idle"}));
+    e.flush();
+    assert!(!e.network_paused);
+    e.uploads.clear();
+    e.flush();
+    assert!(e.network_paused);
+    assert_eq!(ty(&e.requests.last().unwrap()["type"]), "networkTypeNone");
+    e.command(&json!({"cmd":"wake"}));
+    assert!(e
+        .requests
+        .iter()
+        .any(|r| ty(&r["type"]) == "networkTypeOther"));
+    assert!(!e.network_paused);
+    e.command(&json!({"cmd":"idle"}));
+    e.flush();
+    e.command(&json!({"cmd":"foreground","active":true}));
+    assert!(!e.network_paused);
+}
+#[test]
+fn web_push_registration_and_revocation_use_the_same_type() {
+    let mut e = active();
+    e.command(
+        &json!({"cmd":"push","web":true,"value":"https://host.example/a",
+        "publicKey":"pk","authKey":"auth","token":"m","revision":"r"}),
+    );
+    let r = e.requests.last().unwrap().clone();
+    assert_eq!(ty(&r["device_token"]), "deviceTokenWebPush");
+    assert_eq!(r["device_token"]["p256dh_base64url"], "pk");
+    assert_eq!(r["device_token"]["auth_base64url"], "auth");
+    e.update(&json!({"@type":"pushReceiverId","id":0,"@extra":r["@extra"]}));
+    assert_eq!(e.flush()[0]["revision"], "r");
+    e.command(&json!({"cmd":"push","web":true,"value":""}));
+    let d = &e.requests.last().unwrap()["device_token"];
+    assert_eq!(ty(d), "deviceTokenWebPush");
+    assert_eq!(d["endpoint"], "");
+}
+#[test]
+fn push_before_auth_wakes_once_and_defers_inbox_until_visible() {
+    let mut e = Engine::new(&json!({"background":true,"alerts":true}));
+    e.command(&json!({"cmd":"wake"}));
+    e.command(&json!({"cmd":"wake"}));
+    state(&mut e, "Ready");
+    assert_eq!(
+        e.requests
+            .iter()
+            .filter(|v| v["name"] == "online" && v["value"]["value"] == false)
+            .count(),
+        1
+    );
+    e.command(&json!({"cmd":"wake"}));
+    let wake = e.requests.last().unwrap();
+    assert_eq!(wake["name"], "online");
+    assert_eq!(wake["value"]["value"], false);
+    assert!(!e
+        .requests
+        .iter()
+        .any(|v| matches!(ty(v), "loadChats" | "loadActiveStories")));
+    e.command(&json!({"cmd":"foreground","active":true}));
+    e.command(&json!({"cmd":"foreground","active":true}));
+    assert_eq!(
+        e.requests.iter().filter(|v| ty(v) == "loadChats").count(),
+        1
+    );
+}
+#[test]
+fn hidden_window_defers_snapshots_but_forwards_events() {
+    let mut e = active();
+    e.command(&json!({"cmd":"foreground","active":false}));
+    add(&mut e, 89, 15);
+    e.update(&json!({"@type":"updateCall","call":{"id":12}}));
+    let events = e.flush();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["event"], "call");
+    assert!(e.flush().is_empty());
+    e.command(&json!({"cmd":"foreground","active":true}));
+    assert_eq!(e.flush()[0]["items"].as_array().unwrap().len(), 3);
+    open(&mut e, 77);
+    e.flush();
+    e.command(&json!({"cmd":"foreground","active":false}));
+    post(&mut e, msg(77, 8));
+    assert!(e.flush().is_empty());
+    e.command(&json!({"cmd":"foreground","active":true}));
+    assert_eq!(e.flush()[0]["items"][0]["id"], 8);
+}
+
+fn state(e: &mut Engine, stage: &str) {
+    e.update(&json!({"@type":"updateAuthorizationState","authorization_state":{"@type":format!("authorizationState{stage}")}}));
+}
+fn add(e: &mut Engine, id: i64, order: i64) {
+    e.update(
+        &json!({"@type":"updateNewChat","chat":{"id":id,"title":format!("Чат {id}"),
+          "positions":[{"list":{"@type":"chatListMain"},"order":order.to_string()}],
+          "type":{"@type":"chatTypePrivate","user_id":id}}}),
+    );
+}
+fn active() -> Engine {
+    let mut e = Engine::new(&json!({"dir":"account-1","api":42,"hash":"private","key":"key"}));
+    state(&mut e, "Ready");
+    add(&mut e, 77, 9007199254740993);
+    add(&mut e, 55, 9007199254740992);
+    e.flush();
+    e.requests.clear();
+    e
+}
+fn open(e: &mut Engine, id: i64) -> V {
+    e.command(&json!({"cmd":"open","id":id}));
+    e.requests.last().unwrap()["@extra"].clone()
+}
+fn msg(chat: i64, id: i64) -> V {
+    json!({"@type":"message","id":id,"chat_id":chat,"content":{"@type":"messageText","text":{"text":format!("№ {id} 🦀")}}})
+}
+fn post(e: &mut Engine, m: V) {
+    e.update(&json!({"@type":"updateNewMessage","message":m}));
+}
+
+#[test]
+fn login_steps_and_encrypted_parameters() {
+    let mut e = Engine::new(&json!({"dir":"account-3","api":42,"hash":"private","key":"key"}));
+    state(&mut e, "WaitTdlibParameters");
+    let p = e.requests.last().unwrap();
+    assert_eq!(p["database_directory"], "account-3/db");
+    assert_eq!(p["database_encryption_key"], "key");
+    assert_eq!(p["use_secret_chats"], true);
+    assert!(e.params.is_null());
+    for (stage, method) in [
+        ("WaitPhoneNumber", "setAuthenticationPhoneNumber"),
+        ("WaitCode", "checkAuthenticationCode"),
+        ("WaitEmailAddress", "setAuthenticationEmailAddress"),
+        ("WaitEmailCode", "checkAuthenticationEmailCode"),
+        ("WaitPassword", "checkAuthenticationPassword"),
+    ] {
+        state(&mut e, stage);
+        e.command(&json!({"cmd":"auth","value":" private "}));
+        assert_eq!(ty(e.requests.last().unwrap()), method);
+    }
+    assert_eq!(e.requests.last().unwrap()["password"], " private ");
+    assert!(!json!(e.flush()).to_string().contains("private"));
+    state(&mut e, "Closed");
+    assert!(e.closed);
+}
+#[test]
+fn mtproxy_can_be_set_before_login_and_rejects_bad_ports() {
+    let mut e = Engine::default();
+    e.command(&json!({"cmd":"proxy","host":"test.invalid","secret":"xyz","port":"443"}));
+    assert_eq!(e.requests[0]["proxy"]["type"]["@type"], "proxyTypeMtproto");
+    assert_eq!(e.requests[0]["proxy"]["port"], 443);
+    e.command(&json!({"cmd":"proxy","host":"test.invalid","secret":"xyz","port":"70000"}));
+    assert_eq!(e.requests.len(), 1);
+    assert_eq!(e.flush()[0]["event"], "error");
+}
+#[test]
+fn positions_sort_as_int64_and_archive_removes_row() {
+    let mut e = active();
+    e.command(&json!({"cmd":"find","value":""}));
+    assert_eq!(e.flush()[0]["items"][0]["id"], 77);
+    e.update(&json!({"@type":"updateChatPosition","chat_id":77,"position":{"list":{"@type":"chatListMain"},"order":"0"}}));
+    assert_eq!(e.flush()[0]["items"][0]["id"], 55);
+}
+#[test]
+fn stale_history_and_deleted_messages_do_not_return() {
+    let mut e = active();
+    let old = open(&mut e, 55);
+    let next = open(&mut e, 77);
+    e.update(&json!({"@type":"messages","@extra":old,"messages":[msg(55,1)]}));
+    assert!(e.history.rows.is_empty() && e.history.loading);
+    e.update(
+        &json!({"@type":"updateDeleteMessages","chat_id":77,"message_ids":[3],"from_cache":false}),
+    );
+    e.update(&json!({"@type":"messages","@extra":next,"messages":[msg(77,2),msg(77,3)]}));
+    assert_eq!(e.history.rows.len(), 1);
+    assert_eq!(e.history.rows[&2]["text"], "№ 2 🦀");
+    e.update(&json!({"@type":"updateMessageContent","chat_id":77,"message_id":2,"new_content":{"@type":"messageText","text":{"text":"правка"}}}));
+    assert_eq!(e.history.rows[&2]["text"], "правка");
+}
+#[test]
+fn bounded_timeline_paginates_and_returns_to_live_edge() {
+    let mut e = active();
+    let initial = open(&mut e, 77);
+    let page: Vec<_> = (91..=130).rev().map(|id| msg(77, id)).collect();
+    e.update(&json!({"@type":"messages","@extra":initial,"messages":page}));
+    for id in 131..=220 {
+        post(&mut e, msg(77, id));
+    }
+    assert_eq!(e.history.rows.len(), WINDOW);
+    e.command(&json!({"cmd":"older"}));
+    let req = e.requests.last().unwrap();
+    assert_eq!(req["from_message_id"], 125);
+    let older: Vec<_> = (86..=125).map(|id| msg(77, id)).collect();
+    e.update(&json!({"@type":"messages","@extra":req["@extra"],"messages":older}));
+    assert_eq!(e.history.rows.len(), WINDOW);
+    assert!(e.history.detached);
+    post(&mut e, msg(77, 221));
+    assert_eq!(e.history.rows.first_key_value().unwrap().0, &86);
+    e.command(&json!({"cmd":"latest"}));
+    assert!(!e.history.detached && e.history.loading);
+}
+#[test]
+fn visible_receipts_only_when_active_and_no_self_destruct_download() {
+    let mut e = active();
+    open(&mut e, 77);
+    let mut temp = msg(77, 9);
+    temp["self_destruct_type"] = json!({"@type":"messageSelfDestructTypeImmediately"});
+    temp["content"] = json!({"@type":"messageVoiceNote","voice_note":{"voice":{"id":123}}});
+    post(&mut e, temp);
+    post(&mut e, msg(77, 8));
+    e.command(&json!({"cmd":"media","id":9}));
+    assert!(e.requests.iter().all(|v| ty(v) != "downloadFile"));
+    e.command(&json!({"cmd":"foreground","active":false}));
+    let seen = json!({"cmd":"seen","chat":77,"ids":[8,9,10]});
+    e.command(&seen);
+    assert!(e.requests.iter().all(|v| ty(v) != "viewMessages"));
+    e.command(&json!({"cmd":"foreground","active":true}));
+    e.command(&seen);
+    e.command(&seen);
+    let views: Vec<_> = e
+        .requests
+        .iter()
+        .filter(|v| ty(v) == "viewMessages")
+        .collect();
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0]["message_ids"], json!([8]));
+}
+#[test]
+fn rejected_text_always_releases_the_matching_composer() {
+    let mut e = active();
+    open(&mut e, 77);
+    e.flush();
+    e.requests.clear();
+    for (chat, text) in [
+        (77, "\u{00a0}".into()),
+        (77, "🦀".repeat(2049)),
+        (55, "wrong chat".into()),
+    ] {
+        e.command(&json!({"cmd":"text","chat":chat,"text":text,"token":48}));
+        assert!(e
+            .flush()
+            .contains(&json!({"event":"sent","ok":false,"token":48,"chat":chat})));
+    }
+    assert!(e.requests.is_empty());
+    e.command(&json!({"cmd":"text","chat":77,"text":"Повтор","token":49}));
+    assert_eq!(e.requests[0]["@extra"], json!(["text", 77, 49]));
+    state(&mut e, "Closing");
+    e.flush();
+    e.command(&json!({"cmd":"text","chat":77,"text":"Поздно","token":50}));
+    assert_eq!(
+        e.flush()[0],
+        json!({"event":"sent","ok":false,"token":50,"chat":77})
+    );
+}
+#[test]
+fn send_reply_and_ack_replace_local_id() {
+    let mut e = active();
+    open(&mut e, 77);
+    e.command(&json!({"cmd":"text","chat":77,"text":"Привет!","reply":18,"token":1}));
+    let r = e.requests.last().unwrap();
+    assert_eq!(r["input_message_content"]["text"]["text"], "Привет!");
+    assert_eq!(r["reply_to"]["message_id"], 18);
+    let mut sent = msg(77, 33);
+    sent["@extra"] = r["@extra"].clone();
+    sent["sending_state"] = json!({"@type":"messageSendingStatePending"});
+    e.update(&sent);
+    e.update(
+        &json!({"@type":"updateMessageSendSucceeded","message":msg(77,34),"old_message_id":33}),
+    );
+    assert!(!e.history.rows.contains_key(&33));
+    assert_eq!(e.history.rows[&34]["pending"], false);
+}
+#[test]
+fn document_export_requires_fresh_permission_for_same_file() {
+    let mut e = active();
+    open(&mut e, 77);
+    let mut m = msg(77, 8);
+    m["content"] = json!({"@type":"messageDocument","document":{"document":{"id":12,"size":150},"file_name":"report.pdf"}});
+    post(&mut e, m);
+    e.flush();
+    e.command(&json!({"cmd":"media","id":8}));
+    let check = e.requests.last().unwrap();
+    assert_eq!(ty(check), "getMessageProperties");
+    let tag = check["@extra"].clone();
+    e.update(&json!({"@type":"messageProperties","can_be_saved":false,"@extra":tag}));
+    assert_eq!(e.flush()[0]["event"], "error");
+    assert!(!e.requests.iter().any(|v| ty(v) == "downloadFile"));
+    e.update(&json!({"@type":"messageProperties","can_be_saved":true,"@extra":tag}));
+    let get = e.requests.last().unwrap();
+    assert_eq!(ty(get), "downloadFile");
+    assert_eq!(get["file_id"], 12);
+    assert_eq!(get["limit"], 33554432);
+    e.update(&json!({"@type":"file","@extra":get["@extra"],"local":{"is_downloading_completed":true,"path":"/tmp/test"}}));
+    let event = e.flush().pop().unwrap();
+    assert_eq!(event["source"]["name"], "report.pdf");
+    e.command(&json!({"cmd":"export","id":8,"file":12,"chat":77,"ticket":567}));
+    let second = e.requests.last().unwrap()["@extra"].clone();
+    e.update(&json!({"@type":"messageProperties","can_be_saved":true,"@extra":second}));
+    assert_eq!(e.flush()[0], json!({"event":"export","ticket":567}));
+    e.update(&json!({"@type":"updateDeleteMessages","chat_id":77,"message_ids":[8]}));
+    e.update(&json!({"@type":"messageProperties","can_be_saved":true,"@extra":second}));
+    assert!(!e.flush().iter().any(|v| v["event"] == "export"));
+}
+#[test]
+fn timer_only_targets_selected_secret_chat_and_text_can_be_read() {
+    let mut e = active();
+    open(&mut e, 77);
+    e.command(&json!({"cmd":"timer","chat":77,"seconds":10}));
+    assert!(!e
+        .requests
+        .iter()
+        .any(|v| ty(v) == "setChatMessageAutoDeleteTime"));
+    e.update(&json!({"@type":"updateNewChat","chat":{"id":90,"type":{"@type":"chatTypeSecret","secret_chat_id":4}}}));
+    open(&mut e, 90);
+    e.command(&json!({"cmd":"timer","chat":90,"seconds":10}));
+    assert_eq!(e.requests.last().unwrap()["message_auto_delete_time"], 10);
+    e.update(&json!({"@type":"updateChatMessageAutoDeleteTime","chat_id":90,"message_auto_delete_time":10}));
+    let mut m = msg(90, 23);
+    m["self_destruct_type"] =
+        json!({"@type":"messageSelfDestructTypeTimer","self_destruct_time":10});
+    post(&mut e, m);
+    let screen = e.flush().pop().unwrap();
+    assert_eq!(screen["chat"]["timer"], 10);
+    assert_eq!(screen["items"][0]["text"], "№ 23 🦀");
+    assert_eq!(screen["items"][0]["timed"], true);
+    e.command(&json!({"cmd":"seen","chat":90,"ids":[23]}));
+    assert_eq!(ty(e.requests.last().unwrap()), "viewMessages");
+}
+#[test]
+fn background_start_stays_offline_and_registers_only_selected_endpoint() {
+    let mut e = Engine::new(&json!({"background":true,"alerts":true}));
+    state(&mut e, "Ready");
+    assert!(e
+        .requests
+        .iter()
+        .any(|r| r["name"] == "online" && r["value"]["value"] == false));
+    e.requests.clear();
+    e.command(&json!({"cmd":"push","value":"http://bad","token":"m"}));
+    assert!(e.requests.is_empty());
+    e.command(&json!({"cmd":"push","value":"https://host.example/a","token":"m"}));
+    let req = &e.requests[0];
+    assert_eq!(ty(req), "registerDevice");
+    assert_eq!(ty(&req["device_token"]), "deviceTokenSimplePush");
+    assert_eq!(req["device_token"]["endpoint"], "https://host.example/a");
+    e.update(&json!({"@type":"pushReceiverId","id":123,"@extra":req["@extra"]}));
+    assert!(e
+        .flush()
+        .contains(&json!({"event":"push","ok":true,"token":"m","revision":null})));
+    e.command(&json!({"cmd":"push","value":""}));
+    assert_eq!(e.requests.last().unwrap()["device_token"]["endpoint"], "");
+}
+#[test]
+fn closing_window_releases_open_chat_and_copy_checks_permissions() {
+    let mut e = active();
+    open(&mut e, 77);
+    post(&mut e, msg(77, 8));
+    e.flush();
+    e.command(&json!({"cmd":"copy","id":8,"chat":77}));
+    let req = e.requests.last().unwrap();
+    assert_eq!(ty(req), "getMessageProperties");
+    let tag = req["@extra"].clone();
+    e.update(&json!({"@type":"messageProperties","can_be_copied":false,"@extra":tag}));
+    assert_eq!(e.flush()[0]["event"], "error");
+    e.update(&json!({"@type":"messageProperties","can_be_copied":true,"@extra":tag}));
+    assert_eq!(e.flush()[0]["event"], "copied");
+    e.requests.clear();
+    e.command(&json!({"cmd":"foreground","active":false}));
+    assert_eq!(ty(&e.requests[0]), "closeChat");
+    e.command(&json!({"cmd":"foreground","active":true}));
+    assert!(e.requests.iter().any(|v| ty(v) == "openChat"));
+}
+#[test]
+fn alerts_are_opt_in_background_only_and_never_contain_chat_data() {
+    let mut e = active();
+    let mut item = json!({"@type":"updateNotificationGroup","notification_group_id":12,"chat_id":55,
+      "notification_sound_id":"-1","total_count":2,"type":{"@type":"notificationGroupTypeMessages"},
+      "added_notifications":[{"is_silent":false,"type":{"@type":"notificationTypeNewMessage","message":msg(55,123)}}]});
+    e.command(&json!({"cmd":"foreground","active":false}));
+    e.update(&item);
+    assert!(e.flush().is_empty());
+    e.command(&json!({"cmd":"alerts","enabled":true}));
+    let option = e.requests.last().unwrap();
+    assert_eq!(option["name"], "notification_group_count_max");
+    assert_eq!(option["value"]["value"], 8);
+    e.update(&item);
+    assert_eq!(
+        e.flush(),
+        vec![json!({"event":"alert","group":12,"count":2,"silent":false,"added":true})]
+    );
+    item["added_notifications"][0]["is_silent"] = json!(true);
+    e.update(&item);
+    assert_eq!(e.flush()[0]["silent"], true);
+    item["added_notifications"] = json!([]);
+    item["total_count"] = json!(0);
+    e.update(&item);
+    assert_eq!(e.flush()[0]["count"], 0);
+    e.command(&json!({"cmd":"foreground","active":true}));
+    e.update(&item);
+    assert!(e.flush().is_empty());
+}
+#[test]
+fn restart_rebinds_queued_uploads_and_only_sweeps_unclaimed_old_copies() {
+    let mut e = Engine::new(
+        &json!({"pending":[{"path":"voice.ogg","stale":true},{"path":"doc","stale":false},
+        {"path":"story.jpg","stale":true},{"path":"orphan","stale":true},{"path":"recent","stale":false},
+        {"path":"busy","stale":true}]}),
+    );
+    state(&mut e, "Ready");
+    assert!(e
+        .requests
+        .iter()
+        .any(|r| ty(r) == "setAlarm" && r["seconds"] == 60.0));
+    for (id, content) in [
+        (
+            800,
+            json!({"@type":"messageVoiceNote","voice_note":{"voice":{"local":{"path":"voice.ogg"}}}}),
+        ),
+        (
+            801,
+            json!({"@type":"messageDocument","document":{"document":{"local":{"path":"doc"}}}}),
+        ),
+    ] {
+        post(
+            &mut e,
+            json!({"id":id,"chat_id":77,"content":content,"sending_state":{"@type":"messageSendingStatePending"}}),
+        );
+    }
+    e.update(&json!({"@type":"updateStory","story":{"id":900,"poster_chat_id":9,"is_being_posted":true,
+        "content":{"@type":"storyContentPhoto","photo":{"sizes":[{"photo":{"local":{"path":"story.jpg"}}}]}}}}));
+    e.update(&json!({"@type":"updateFile","file":{"local":{"path":"busy"},"remote":{"is_uploading_active":true}}}));
+    e.flush();
+    e.update(&json!({"@type":"ok","@extra":["sweep"]}));
+    assert_eq!(e.flush(), vec![json!({"event":"cleanup","path":"orphan"})]);
+    e.update(
+        &json!({"@type":"updateMessageSendSucceeded","old_message_id":800,"message":msg(77,10)}),
+    );
+    e.update(&json!({"@type":"updateMessageSendFailed","old_message_id":801,"message":msg(77,11)}));
+    e.update(&json!({"@type":"updateStoryPostSucceeded","old_story_id":900,"story":{"poster_chat_id":9,"id":2}}));
+    let cleaned: Vec<_> = e
+        .flush()
+        .into_iter()
+        .filter(|v| v["event"] == "cleanup")
+        .map(|v| v["path"].clone())
+        .collect();
+    assert_eq!(
+        cleaned,
+        vec![json!("voice.ogg"), json!("doc"), json!("story.jpg")]
+    );
+    assert!(e.uploads.is_empty() && e.story_uploads.is_empty());
+}
+#[test]
+fn voice_file_is_kept_until_terminal_update() {
+    let mut e = active();
+    open(&mut e, 77);
+    e.command(&json!({"cmd":"voice","chat":77,"file":"voice.ogg","duration":5}));
+    let req = e.requests.last().unwrap();
+    assert_eq!(
+        req["input_message_content"]["voice_note"]["voice_note"]["path"],
+        "voice.ogg"
+    );
+    e.update(&json!({"@type":"message","id":5,"chat_id":77,"@extra":req["@extra"],"sending_state":{"@type":"messageSendingStatePending"}}));
+    assert_eq!(e.uploads.len(), 1);
+    e.command(&json!({"cmd":"back"}));
+    e.update(&json!({"@type":"updateMessageSendSucceeded","old_message_id":5,"message":msg(77,9)}));
+    assert!(e.uploads.is_empty());
+    assert!(e.flush().iter().any(|e| e["event"] == "cleanup"));
+}
+#[test]
+fn photo_document_and_legacy_voice_obey_destination_and_cleanup() {
+    let mut e = active();
+    open(&mut e, 77);
+    for (command, expected) in [
+        ("photo", "inputMessagePhoto"),
+        ("file", "inputMessageDocument"),
+        ("voice", "inputMessageVoiceNote"),
+    ] {
+        e.command(
+            &json!({"cmd":command,"chat":77,"file":"local.m4a","height":600,"width":800,
+            "reply":42,"caption":"Снимок","duration":5}),
+        );
+        let req = e.requests.last().unwrap();
+        let content = &req["input_message_content"];
+        assert_eq!(req["chat_id"], 77);
+        assert_eq!(req["reply_to"]["message_id"], 42);
+        assert_eq!(ty(content), expected);
+        if command == "voice" {
+            assert_eq!(content["voice_note"]["voice_note"]["path"], "local.m4a");
+        } else {
+            assert_eq!(content["caption"]["text"], "Снимок");
+            let field = if command == "file" {
+                "document"
+            } else {
+                "photo"
+            };
+            assert_eq!(content[field][field]["path"], "local.m4a");
+        }
+        e.update(&json!({"@type":"error","code":400,"message":"CHAT_WRITE_FORBIDDEN","@extra":req["@extra"]}));
+        assert!(e
+            .flush()
+            .iter()
+            .any(|v| v["event"] == "cleanup" && v["path"] == "local.m4a"));
+    }
+    e.requests.clear();
+    e.command(&json!({"cmd":"photo","chat":55,"file":"wrong.jpg"}));
+    assert!(e.requests.is_empty());
+    assert_eq!(e.flush()[0]["path"], "wrong.jpg");
+}
+#[test]
+fn story_requires_eligibility_and_explicit_post_for_current_user() {
+    let mut e = active();
+    e.update(&json!({"@type":"user","id":9,"@extra":["me"]}));
+    e.command(&json!({"cmd":"checkStory","token":33}));
+    let req = e.requests.last().unwrap();
+    assert_eq!(req["user_id"], 9);
+    e.update(&json!({"@type":"chat","id":9,"@extra":req["@extra"]}));
+    let check = e.requests.last().unwrap();
+    assert_eq!(ty(check), "canPostStory");
+    let tag = check["@extra"].clone();
+    e.update(&json!({"@type":"canPostStoryResultPremiumNeeded","@extra":tag}));
+    assert!(!e.flush().iter().any(|v| v["event"] == "pickStory"));
+    e.update(&json!({"@type":"canPostStoryResultOk","@extra":tag}));
+    assert_eq!(
+        e.flush()[0],
+        json!({"event":"pickStory","owner":9,"token":33})
+    );
+    e.command(&json!({"cmd":"postStory","owner":8,"file":"wrong.jpg"}));
+    assert!(!e.requests.iter().any(|v| ty(v) == "postStory"));
+    assert_eq!(e.flush()[0]["path"], "wrong.jpg");
+    e.command(&json!({"cmd":"postStory","owner":9,"file":"story.jpg","caption":"Кадр"}));
+    let post = e.requests.last().unwrap();
+    assert_eq!(ty(post), "postStory");
+    assert_eq!(post["chat_id"], 9);
+    assert_eq!(post["content"]["photo"]["path"], "story.jpg");
+    assert_eq!(
+        ty(&post["privacy_settings"]),
+        "storyPrivacySettingsContacts"
+    );
+    assert_eq!(post["active_period"], 86400);
+    assert_eq!(post["is_posted_to_chat_page"], false);
+    assert_eq!(post["protect_content"], true);
+    e.update(&json!({"@type":"story","id":41,"poster_chat_id":9,"is_being_posted":true,"@extra":post["@extra"]}));
+    assert!(e.flush().is_empty());
+    e.update(&json!({"@type":"updateStoryPostSucceeded","story":{"id":17,"poster_chat_id":9},"old_story_id":41}));
+    let result = e.flush();
+    assert_eq!(result[0]["path"], "story.jpg");
+    assert_eq!(result[1]["event"], "storyPosted");
+    assert!(e.story_uploads.is_empty());
+}
+#[test]
+fn failed_story_deletes_draft_and_never_reports_success() {
+    let mut e = active();
+    e.update(&json!({"@type":"user","id":9,"@extra":["me"]}));
+    e.command(&json!({"cmd":"postStory","owner":9,"file":"story.jpg"}));
+    let post = e.requests.last().unwrap();
+    e.update(&json!({"@type":"story","id":42,"is_being_posted":true,"@extra":post["@extra"]}));
+    e.flush();
+    e.update(&json!({"@type":"updateStoryPostFailed","story":{"id":42,"poster_chat_id":9}}));
+    assert_eq!(
+        e.flush().iter().map(|v| s(&v["event"])).collect::<Vec<_>>(),
+        ["cleanup", "error"]
+    );
+}
+#[test]
+fn username_search_only_on_explicit_submit_and_ignores_stale_results() {
+    let mut e = active();
+    e.command(&json!({"cmd":"find","value":"@name"}));
+    assert_eq!(ty(e.requests.last().unwrap()), "searchChats");
+    e.command(&json!({"cmd":"public","value":"@name"}));
+    let public = e.requests.last().unwrap();
+    assert_eq!(ty(public), "searchPublicChat");
+    assert_eq!(public["username"], "name");
+    e.update(&json!({"@type":"chat","id":92,"title":"Name","@extra":["public","@name"]}));
+    e.update(&json!({"@type":"chats","chat_ids":[55],"@extra":["find","@name"]}));
+    assert_eq!(e.flush()[0]["items"][0]["id"], 92);
+    e.command(&json!({"cmd":"find","value":"@new"}));
+    e.update(&json!({"@type":"chat","id":92,"@extra":["public","@name"]}));
+    assert!(e.results.is_empty());
+}
+#[test]
+fn sticker_download_is_explicit_and_cancel_ignores_late_completion() {
+    let mut e = active();
+    open(&mut e, 77);
+    let mut m = msg(77, 19);
+    m["content"] = json!({"@type":"messageSticker","sticker":{"format":{"@type":"stickerFormatTgs"},"sticker":{"id":20,"size":65536}}});
+    post(&mut e, m);
+    assert!(e.requests.iter().all(|v| ty(v) != "downloadFile"));
+    e.command(&json!({"cmd":"media","id":19}));
+    let tag = e.requests.last().unwrap()["@extra"].clone();
+    assert_eq!(tag[2]["kind"], "tgs");
+    e.command(&json!({"cmd":"cancel"}));
+    e.update(&json!({"@type":"file","@extra":tag,"local":{"is_downloading_completed":true,"path":"s.tgs"}}));
+    assert!(e.flush().iter().all(|v| v["event"] != "media"));
+}
+#[test]
+fn secret_creation_and_private_preview() {
+    let mut e = active();
+    open(&mut e, 55);
+    e.command(&json!({"cmd":"secret","id":55}));
+    let req = e.requests.last().unwrap();
+    assert_eq!(req["user_id"], 55);
+    e.update(&json!({"@type":"chat","@extra":req["@extra"],"id":91,"type":{"@type":"chatTypeSecret","secret_chat_id":4,"user_id":55},
+        "last_message":msg(91,1)}));
+    assert_eq!(e.chat, 91);
+    assert_eq!(e.chats[&91]["text"], "Секретный чат");
+    e.update(&json!({"@type":"updateSecretChat","secret_chat":{"id":4,
+        "state":{"@type":"secretChatStateReady"},"key_hash":"AAECAw=="}}));
+    let rows = e.flush();
+    assert_eq!(rows[0]["keyHash"], "AAECAw==");
+    e.open(55);
+    assert_eq!(e.flush()[0]["keyHash"], "");
+}
+
+#[test]
+fn stale_search_does_not_replace_current_results() {
+    let mut e = active();
+    for query in ["a", "ab"] {
+        e.command(&json!({"cmd":"find","value":query}));
+    }
+    e.update(&json!({"@type":"chats","@extra":["find","ab"],"chat_ids":[55]}));
+    e.update(&json!({"@type":"chats","@extra":["find","a"],"chat_ids":[77]}));
+    assert_eq!(e.flush()[0]["items"][0]["id"], 55);
+}
+
+#[test]
+fn reject_cross_chat_actions_and_oversized_downloads() {
+    let mut e = active();
+    open(&mut e, 77);
+    e.requests.clear();
+    e.command(&json!({"cmd":"text","chat":55,"text":"oops","token":3}));
+    assert_eq!(
+        e.flush()[0],
+        json!({"event":"sent","chat":55,"token":3,"ok":false})
+    );
+    let mut m = msg(77, 10);
+    m["content"] =
+        json!({"@type":"messageVideo","video":{"video":{"id":7,"expected_size":100_000_000}}});
+    post(&mut e, m);
+    e.command(&json!({"cmd":"media","id":10}));
+    assert!(e.requests.is_empty());
+    assert_eq!(e.flush()[0]["event"], "error");
+}
+#[test]
+fn story_tracking_starts_from_viewer_callback_only() {
+    let mut e = active();
+    e.command(&json!({"cmd":"story","id":77,"story":5}));
+    let tag = e.requests.last().unwrap()["@extra"].clone();
+    e.update(
+        &json!({"@type":"story","poster_chat_id":77,"id":5,"@extra":tag,
+        "content":{"@type":"storyContentVideo","video":{"video":{"id":23,"size":150}}}}),
+    );
+    assert_eq!(ty(e.requests.last().unwrap()), "downloadFile");
+    assert!(e.requests.iter().all(|v| ty(v) != "openStory"));
+    e.command(&json!({"cmd":"shown","chat":77,"story":5}));
+    assert_eq!(ty(e.requests.last().unwrap()), "openStory");
+}
+#[test]
+fn call_signaling_preserves_original_tag_and_blocks_unrelated_methods() {
+    let mut e = active();
+    e.command(&json!({"cmd":"call","request":{"@type":"logOut"}}));
+    assert!(e.requests.is_empty());
+    let tag = "rustics-call-3";
+    e.command(&json!({"cmd":"call","request":{"@type":"createCall","@extra":tag}}));
+    e.update(&json!({"@type":"callId","id":8,"@extra":tag}));
+    assert_eq!(e.flush()[0]["value"]["@extra"], tag);
+}
+#[test]
+fn bounded_chat_cache() {
+    let mut e = active();
+    for id in 1..=700 {
+        add(&mut e, id, id);
+    }
+    assert_eq!(e.chats.len(), CHAT_LIMIT);
+    assert!(e.chats.contains_key(&700));
+}
+
+fn sponsored(e: &mut Engine, between: usize, c: V) {
+    let messages: Vec<_> = (1..=4)
+        .map(|id| {
+            json!({"message_id":100+id,"title":"Sponsor",
+        "content":c,"sponsor":{"url":"https://example.org"}})
+        })
+        .collect();
+    e.update(
+        &json!({"@type":"sponsoredMessages","@extra":["ads",e.generation],
+        "messages_between":between,"messages":messages}),
+    );
+}
+
+#[test]
+fn sponsored_spacing_and_single_trailing_slot() {
+    let mut e = active();
+    open(&mut e, 77);
+    for id in 1..=7 {
+        post(&mut e, msg(77, id));
+    }
+    let c = json!({"@type":"messageText","text":{"text":"ad"}});
+    sponsored(&mut e, 0, c.clone());
+    let rows = e.timeline();
+    assert_eq!(rows.len(), 8);
+    assert_eq!(rows.last().unwrap()["ad"], true);
+    sponsored(&mut e, 3, c);
+    let ids: Vec<_> = e.timeline().iter().map(|r| n(&r["id"])).collect();
+    assert_eq!(ids, vec![1, 103, 2, 3, 4, 102, 5, 6, 7, 101]);
+}
+
+#[test]
+fn incomplete_sponsored_video_is_not_visible_and_old_results_are_ignored() {
+    let mut e = active();
+    open(&mut e, 77);
+    post(&mut e, msg(77, 1));
+    sponsored(
+        &mut e,
+        0,
+        json!({"@type":"messageVideo","video":{"video":{"id":12}}}),
+    );
+    let req = e.requests.last().unwrap().clone();
+    assert_eq!(req["file_id"], 12);
+    assert_eq!(req["limit"], 0);
+    assert_eq!(e.timeline().len(), 1);
+    let mut file =
+        json!({"@type":"file","@extra":req["@extra"],"local":{"is_downloading_completed":false}});
+    e.update(&file);
+    assert_eq!(e.timeline().len(), 1);
+    file["local"] = json!({"is_downloading_completed":true,"path":"local.mp4"});
+    e.update(&file);
+    assert_eq!(e.timeline()[1]["asset"], "local.mp4");
+    open(&mut e, 55);
+    e.update(&file);
+    assert!(e.ads.is_empty());
+}

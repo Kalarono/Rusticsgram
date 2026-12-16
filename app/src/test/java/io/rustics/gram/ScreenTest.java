@@ -1,0 +1,293 @@
+package io.rustics.gram;
+
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.widget.*;
+import java.util.ArrayList;
+import java.util.List;
+import org.json.*;
+import org.junit.*;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.Config;
+import org.robolectric.util.ReflectionHelpers;
+import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowActivity;
+import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.shadows.ShadowLooper;
+import static org.robolectric.util.ReflectionHelpers.ClassParameter.from;
+import static org.junit.Assert.*;
+import static io.rustics.gram.Native.obj;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=34, qualifiers="w360dp-h720dp-mdpi")
+public class ScreenTest {
+    public static class OfflineActivity extends MainActivity {
+        int uploads;
+        JSONObject submitted;
+        @Override void cmd(String command,Object... fields){
+            if(command.equals("file") || command.equals("photo") || command.equals("postStory")){
+                uploads++;
+                submitted=obj(fields);
+            }else super.cmd(command,fields);
+        }
+        @Override void connect(){
+            ReflectionHelpers.setField(client,"started",true);
+            client.attach(this);
+            onEvent(obj("event","auth","stage","WaitPhoneNumber"));
+        }
+    }
+    @Test public void connectionRestoredRetriesVisiblePhotosAfterTimeout(){
+        Portrait view=new Portrait(activity.ui,false);
+        view.bind(obj("id",1,"title","Тест","avatarFile",77));
+        ReflectionHelpers.setField(view,"retried",true);
+        String key=ReflectionHelpers.getField(view,"key");
+        java.util.Map<String,Long> failures=ReflectionHelpers.getStaticField(Portrait.class,"failed");
+        failures.put(key,Long.MAX_VALUE);
+        activity.onEvent(obj("event","connection","state","connectionStateReady"));
+        assertFalse(failures.containsKey(key));
+        assertEquals(Boolean.FALSE,ReflectionHelpers.getField(view,"retried"));
+    }
+    @Test public void recycledAvatarClearsOldFaceAndIgnoresLateResponse(){
+        Portrait view=new Portrait(activity.ui,false);
+        view.bind(obj("id",77,"title","Вера Лис","avatarFile",3));
+        String old=ReflectionHelpers.getField(view,"key");
+        ReflectionHelpers.setField(view,"bitmap",android.graphics.Bitmap.createBitmap(8,8,android.graphics.Bitmap.Config.ARGB_8888));
+        view.bind(obj("id",77,"title","Вера Лис","avatarFile",4));
+        assertNull(ReflectionHelpers.getField(view,"bitmap"));
+        assertNotEquals(old,ReflectionHelpers.getField(view,"key"));
+        view.bind(obj("id",55,"title","Лена","avatarFile",0));
+        Portrait.deliver(obj("id",77,"file",3,"token",0,"path",""));
+        assertEquals("Л",view.getText().toString());
+        assertNull(ReflectionHelpers.getField(view,"bitmap"));
+    }
+    @Test public void partialInboxDoesNotClaimEverythingIsRead(){
+        activity.onEvent(obj("event","auth","stage","Ready"));
+        JSONArray chats=new JSONArray().put(obj("id",9,"title","Никита","unread",0));
+        activity.onEvent(obj("event","chats","items",chats,"query","","more",true));
+        assertTrue(label("Непрочитанные").performClick());
+        assertEquals(View.VISIBLE,label("Среди загруженных чатов нет непрочитанных").getVisibility());
+        View more=ReflectionHelpers.getField(activity,"more");
+        assertEquals(View.VISIBLE,more.getVisibility());
+    }
+    @Test public void narrowRowReservesSpaceForTitleAndMessage(){
+        activity.onEvent(obj("event","auth","stage","Ready"));
+        JSONObject chat=obj("id",9,"title","Никита","text","Привет","date",50,"unread",1200);
+        activity.onEvent(obj("event","chats","items",new JSONArray().put(chat),"query",""));
+        ListView list=first(ListView.class);
+        View row=list.getAdapter().getView(0,null,list);
+        row.measure(View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        TextView title=ReflectionHelpers.getField(row.getTag(),"title");
+        TextView preview=ReflectionHelpers.getField(row.getTag(),"preview");
+        assertTrue(title.getMeasuredWidth()>90);
+        assertTrue(preview.getMeasuredWidth()>90);
+        assertTrue(label("Все").getPaddingLeft()>0);
+    }
+    @Test public void distributorNeedsMatchingTokenAndHttpsEndpoint(){
+        assertFalse(Push.validEndpoint("http://host.example/a"));
+        assertFalse(Push.validEndpoint("https://fake@example.org/test"));
+        assertTrue(Push.validEndpoint("https://host.example/abc"));
+        activity.client.prefs.edit().putString("push.token","selected").apply();
+        new Push().onReceive(activity,new android.content.Intent(Push.CONNECTOR+"NEW_ENDPOINT")
+                .putExtra("token","wrong").putExtra("endpoint","https://example.org/a"));
+        assertFalse(activity.client.prefs.contains("push.endpoint"));
+        activity.client.prefs.edit().remove("push.token").apply();
+    }
+    ActivityController<OfflineActivity> controller;
+    MainActivity activity;
+    @Before public void start(){
+        controller=Robolectric.buildActivity(OfflineActivity.class).setup();
+        activity=controller.get();
+    }
+    @After public void finish(){if(controller!=null)controller.pause().stop().destroy();}
+    private List<View> views(){
+        List<View> views=new ArrayList<>();
+        views.add(activity.findViewById(android.R.id.content));
+        for(int i=0;i<views.size();i++){
+            if(views.get(i) instanceof ViewGroup){
+                ViewGroup group=(ViewGroup)views.get(i);
+                for(int j=0;j<group.getChildCount();j++)views.add(group.getChildAt(j));
+            }
+        }
+        return views;
+    }
+    private TextView label(String name){
+        for(View v:views())if(v instanceof TextView && name.contentEquals(((TextView)v).getText()))return (TextView)v;
+        throw new AssertionError("Missing "+name);
+    }
+    private <T> T first(Class<T> type){
+        for(View v:views())if(type.isInstance(v))return type.cast(v);
+        throw new AssertionError("Missing "+type);
+    }
+    private boolean secure(){
+        return (activity.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE)!=0;
+    }
+    @Test public void phoneIsTheOnlySignInField(){
+        assertTrue(secure());
+        assertNotNull(label("Номер телефона"));
+        int fields=0;
+        for(View v:views())if(v instanceof EditText)fields++;
+        assertEquals(1,fields);
+        assertTrue(label("Получить код").performClick());
+        assertNotNull(label("Заполните поле"));
+        first(EditText.class).setText("123");
+        assertTrue(label("Получить код").performClick());
+        assertNotNull(label("Проверьте номер и код страны"));
+        assertEquals("+79991234567",MainActivity.phone("8 (999) 123-45-67"));
+        assertEquals("+442071234567",MainActivity.phone("0044 20 7123 4567"));
+        assertEquals("",MainActivity.phone("0"));
+        assertFalse(activity.client.prefs.contains("api"));
+    }
+    @Test public void passwordAndProxyAvailableBeforeLogin(){
+        activity.onEvent(obj("event","auth","stage","WaitPhoneNumber"));
+        assertNotNull(label("Настроить MTProto-прокси"));
+        activity.onEvent(obj("event","auth","stage","WaitPassword","hint","test"));
+        assertNotNull(label("Облачный пароль"));
+        assertFalse(first(EditText.class).isSaveEnabled());
+        assertTrue(secure());
+    }
+    @Test public void acceptedMessageWhileDetachedCannotBeSentAgain(){
+        JSONObject chat=obj("id",7,"title","Диалог","user",42,"write",true);
+        activity.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",1));
+        EditText draft=first(EditText.class);
+        draft.setText("проверка");
+        Conversation room=ReflectionHelpers.getField(activity,"conversation");
+        ImageButton send=ReflectionHelpers.getField(room,"action");
+        send.performClick();
+        long token=ReflectionHelpers.getField(room,"token");
+        assertFalse(send.isEnabled());
+        room.pause();
+        activity.client.detach(activity);
+        assertFalse(send.isEnabled());
+        JSONObject sent=obj("event","sent","chat",7,"token",token,"ok",true);
+        ReflectionHelpers.callInstanceMethod(activity.client,"deliver",from(JSONObject.class,sent),from(int.class,0));
+        assertEquals("проверка",draft.getText().toString());
+        activity.client.attach(activity);
+        assertEquals("",draft.getText().toString());
+        assertTrue(send.isEnabled());
+    }
+
+    @Test public void localRejectionKeepsTheDraftAndEnablesRetry(){
+        JSONObject chat=obj("id",7,"title","Диалог","user",42,"write",true);
+        activity.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",1));
+        EditText draft=first(EditText.class);
+        Conversation room=ReflectionHelpers.getField(activity,"conversation");
+        ImageButton send=ReflectionHelpers.getField(room,"action");
+        draft.setText("\u00a0");
+        send.performClick();
+        long token=ReflectionHelpers.getField(room,"token");
+        assertFalse(send.isEnabled());
+        activity.onEvent(obj("event","sent","chat",7,"token",token,"ok",false));
+        assertTrue(send.isEnabled());
+        assertEquals("\u00a0",draft.getText().toString());
+        draft.setText("Исправлено");
+        send.performClick();
+        assertFalse(send.isEnabled());
+        long retry=ReflectionHelpers.getField(room,"token");
+        activity.onEvent(obj("event","sent","chat",7,"token",retry,"ok",true));
+        assertTrue(send.isEnabled());
+        assertEquals("",draft.getText().toString());
+    }
+
+    @Test public void partialSponsoredTextDoesNotCount(){
+        FrameLayout root=new FrameLayout(activity);
+        TextView text=new TextView(activity);
+        text.setText("Объявление");
+        root.addView(text,150,90);
+        activity.setContentView(root);
+        root.measure(View.MeasureSpec.makeMeasureSpec(300,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(200,View.MeasureSpec.EXACTLY));
+        root.layout(0,0,300,200);
+        text.layout(0,-10,150,80);
+        assertFalse(Sponsored.visible(text));
+        text.layout(0,5,150,95);
+        assertTrue(Sponsored.visible(text));
+    }
+    @Test public void documentPickerRequiresConfirmationAndCannotSendToAnotherChat(){
+        OfflineActivity host=controller.get();
+        JSONObject chat=obj("id",7,"title","Диалог","user",42,"write",true);
+        host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",1));
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        Attachments files=host.attachments;
+        files.offer(room);
+        Shadow.<ShadowAlertDialog>extract(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(1);
+        ShadowActivity.IntentForResult picker=Shadow.<ShadowActivity>extract(host).getNextStartedActivityForResult();
+        assertEquals(android.content.Intent.ACTION_OPEN_DOCUMENT,picker.intent.getAction());
+        assertEquals("*/*",picker.intent.getType());
+        files.pause();
+        int ticket=ReflectionHelpers.getField(files,"generation");
+        UploadFile upload=ReflectionHelpers.callConstructor(UploadFile.class,
+            from(java.io.File.class,new java.io.File(host.getCacheDir(),"example.txt")),from(int.class,0),from(int.class,0));
+        ReflectionHelpers.callInstanceMethod(files,"confirm",from(int.class,ticket),from(UploadFile.class,upload),
+            from(android.graphics.Bitmap.class,null),from(String.class,"1 КБ"));
+        android.app.AlertDialog prompt=ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(prompt.isShowing());
+        assertEquals(0,host.uploads);
+        host.onEvent(obj("event","chats","items",new JSONArray(),"query",""));
+        prompt.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertEquals(0,host.uploads);
+    }
+    @Test public void storyRequiresCurrentEligibilityAndPositiveConfirmation(){
+        OfflineActivity host=controller.get();
+        host.onEvent(obj("event","auth","stage","Ready"));
+        Attachments files=host.attachments;
+        files.checkStory();
+        long token=ReflectionHelpers.getField(files,"checkToken");
+        ShadowActivity shadow=Shadow.extract(host);
+        host.onEvent(obj("event","pickStory","token",token+1,"owner",42));
+        assertNull(shadow.getNextStartedActivityForResult());
+        host.onEvent(obj("event","pickStory","token",token,"owner",42));
+        ShadowActivity.IntentForResult picker=shadow.getNextStartedActivityForResult();
+        assertEquals("image/*",picker.intent.getType());
+        files.pause();
+        int ticket=ReflectionHelpers.getField(files,"generation");
+        UploadFile upload=ReflectionHelpers.callConstructor(UploadFile.class,
+            from(java.io.File.class,new java.io.File(host.getCacheDir(),"photo.jpg")),from(int.class,1080),from(int.class,1920));
+        ReflectionHelpers.callInstanceMethod(files,"confirm",from(int.class,ticket),from(UploadFile.class,upload),
+            from(android.graphics.Bitmap.class,null),from(String.class,"1 КБ"));
+        android.app.AlertDialog prompt=ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals(0,host.uploads);
+        assertEquals("Опубликовать",prompt.getButton(android.app.AlertDialog.BUTTON_POSITIVE).getText().toString());
+        prompt.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertEquals(1,host.uploads);
+        assertEquals(42,host.submitted.optLong("owner"));
+    }
+    @Test public void rowsAreRecycledAndSecretChatIsProtected() throws Exception {
+        activity.onEvent(obj("event","auth","stage","Ready"));
+        JSONObject chat=obj("id",7,"title","Лена","user",42,"write",true,"secret",1);
+        JSONArray chats=new JSONArray().put(chat).put(obj("id",9,"title","Никита","unread",4));
+        activity.onEvent(obj("event","chats","items",chats,"query",""));
+        ListView list=first(ListView.class);
+        View row=list.getAdapter().getView(0,null,list);
+        assertSame(row,list.getAdapter().getView(1,row,list));
+        JSONArray messages=new JSONArray().put(obj("id",16,"text","Привет","date",50));
+        activity.onEvent(obj("event","history","chat",chat,"secretState","secretChatStateReady",
+                "items",messages,"ads",new JSONArray(),"generation",1));
+        assertTrue(secure());
+        assertNotNull(label("Секретный чат"));
+        first(EditText.class).setText("ответ");
+        boolean send=false;
+        for(View v:views())if("Отправить".contentEquals(String.valueOf(v.getContentDescription())))send=true;
+        assertTrue(send);
+        ListView history=first(ListView.class);
+        assertNotNull(history.getAdapter().getView(1,null,history));
+        activity.onEvent(obj("event","chats","items",chats,"query",""));
+        assertFalse(secure());
+    }
+    @Test @Config(qualifiers="w320dp-h568dp-night-mdpi")
+    public void narrowNightLayoutKeepsTheFormReachable(){
+        assertTrue(activity.ui.dark);
+        ScrollView scroll=first(ScrollView.class);
+        scroll.measure(View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(520, View.MeasureSpec.EXACTLY));
+        scroll.layout(0,0,320,520);
+        assertTrue(label("Получить код").getHeight()>=48);
+        assertTrue(first(EditText.class).getWidth()<=320);
+    }
+}

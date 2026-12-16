@@ -1,0 +1,254 @@
+use serde_json::{json, Value as V};
+use std::collections::BTreeMap;
+
+pub const WINDOW: usize = 96;
+pub const CHAT_LIMIT: usize = 512;
+
+pub fn s(v: &V) -> &str {
+    v.as_str().unwrap_or_default()
+}
+pub fn ty(v: &V) -> &str {
+    s(&v["@type"])
+}
+pub fn n(v: &V) -> i64 {
+    v.as_i64().or_else(|| s(v).parse().ok()).unwrap_or_default()
+}
+pub fn array(v: &V) -> &[V] {
+    v.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+pub fn clip(value: &str, count: usize) -> String {
+    if let Some((i, _)) = value.char_indices().nth(count) {
+        format!("{}…", &value[..i])
+    } else {
+        value.to_owned()
+    }
+}
+
+pub fn main_order(positions: &V) -> i64 {
+    array(positions)
+        .iter()
+        .find(|p| ty(&p["list"]) == "chatListMain")
+        .map_or(0, |p| n(&p["order"]))
+}
+
+pub fn photo(photo: &V) -> &V {
+    // Prefer a display-sized image even when Telegram offers the camera original.
+    let sizes = array(&photo["sizes"]);
+    sizes
+        .iter()
+        .min_by_key(|p| {
+            let span = n(&p["width"]).max(n(&p["height"]));
+            if span <= 1280 {
+                1280 - span
+            } else {
+                span
+            }
+        })
+        .map(|p| &p["photo"])
+        .unwrap_or(&V::Null)
+}
+
+pub fn file_info(kind: &str, file: &V) -> V {
+    let size = n(&file["size"]).max(n(&file["expected_size"]));
+    json!({"kind":kind,"file":n(&file["id"]),"size":size})
+}
+
+pub fn media(c: &V) -> V {
+    let sticker = &c["sticker"];
+    match ty(c) {
+        "messagePhoto" | "storyContentPhoto" => file_info("photo", photo(&c["photo"])),
+        "messageDocument" => {
+            let mut info = file_info("document", &c["document"]["document"]);
+            info["name"] = json!(clip(s(&c["document"]["file_name"]), 128));
+            info
+        }
+        "messageVoiceNote" => file_info("voice", &c["voice_note"]["voice"]),
+        "storyContentVideo" | "messageVideo" => file_info("video", &c["video"]["video"]),
+        "messageSticker" => match ty(&sticker["format"]) {
+            "stickerFormatTgs" => file_info("tgs", &sticker["sticker"]),
+            "stickerFormatWebp" => file_info("webp", &sticker["sticker"]),
+            "stickerFormatWebm" => file_info("webm", &sticker["sticker"]),
+            _ => V::Null,
+        },
+        _ => V::Null,
+    }
+}
+
+pub fn description(c: &V) -> String {
+    let label = match ty(c) {
+        "messageText" => return clip(s(&c["text"]["text"]), 8192),
+        "messagePhoto" => "Фото".into(),
+        "messageVideo" => "Видео".into(),
+        "messageAnimation" => "GIF".into(),
+        "messageVideoNote" => "Видеосообщение".into(),
+        "messageVoiceNote" => format!("Голосовое · {} с", n(&c["voice_note"]["duration"])),
+        "messageSticker" => format!("{} Стикер", s(&c["sticker"]["emoji"])),
+        "messageDocument" => format!("Файл · {}", s(&c["document"]["file_name"])),
+        "messageAudio" => format!("Аудио · {}", s(&c["audio"]["title"])),
+        "messagePoll" => format!("Опрос · {}", s(&c["poll"]["question"]["text"])),
+        "messageCall" => "Звонок".into(),
+        "messageContact" => "Контакт".into(),
+        "messageLocation" => "Геопозиция".into(),
+        "messagePinMessage" => "Закреплено сообщение".into(),
+        "messageChatSetMessageAutoDeleteTime" => "Изменён таймер удаления".into(),
+        "messageExpiredPhoto"
+        | "messageExpiredVideo"
+        | "messageExpiredVoiceNote"
+        | "messageExpiredVideoNote" => "Срок просмотра истёк".into(),
+        "" => return String::new(),
+        _ => "Сообщение другого типа".into(),
+    };
+    let caption = s(&c["caption"]["text"]);
+    if caption.is_empty() {
+        label
+    } else {
+        format!("{}\n{}", label, clip(caption, 4096))
+    }
+}
+
+fn has_spoiler(formatted: &V) -> bool {
+    array(&formatted["entities"])
+        .iter()
+        .any(|e| ty(&e["type"]) == "textEntityTypeSpoiler")
+}
+
+pub fn preview(m: &V) -> String {
+    if !m["self_destruct_type"].is_null() {
+        return "Исчезающее сообщение".into();
+    }
+    let content = &m["content"];
+    if has_spoiler(&content["text"]) || has_spoiler(&content["caption"]) {
+        return "Спойлер".into();
+    }
+    clip(&description(&m["content"]), 100).replace(['\n', '\r'], " ")
+}
+
+pub fn chat(c: &V) -> V {
+    let t = &c["type"];
+    let secret = ty(t) == "chatTypeSecret";
+    let last = &c["last_message"];
+    json!({
+        "avatar": s(&c["photo"]["minithumbnail"]["data"]),
+        "avatarFile": n(&c["photo"]["small"]["id"]),
+        "outbox": n(&c["last_read_outbox_message_id"]),
+        "id": n(&c["id"]), "title": clip(s(&c["title"]), 128),
+        "user": n(&t["user_id"]), "secret": n(&t["secret_chat_id"]),
+        "timer": n(&c["message_auto_delete_time"]),
+        "channel": t["is_channel"] == true, "unread": n(&c["unread_count"]),
+        "order": main_order(&c["positions"]), "date": n(&last["date"]),
+        "text": if secret { "Секретный чат".into() } else { preview(last) },
+        "write": c["permissions"]["can_send_basic_messages"] != false && t["is_channel"] != true
+    })
+}
+
+pub fn content(row: &mut V, c: &V) {
+    // Ephemeral media must never go through the ordinary download/viewer path.
+    if row["ephemeral"] == true || c["is_secret"] == true {
+        row["text"] = json!("Исчезающее сообщение · просмотр пока недоступен");
+        row["media"] = V::Null;
+        row["thumb"] = json!("");
+        row["spoiler"] = json!(false);
+        row["entities"] = json!([]);
+    } else {
+        row["text"] = json!(description(c));
+        row["media"] = media(c);
+        let formatted = if ty(c) == "messageText" {
+            &c["text"]
+        } else {
+            &c["caption"]
+        };
+        let spoiler = has_spoiler(formatted);
+        row["spoiler"] = json!(spoiler || c["has_spoiler"] == true);
+        let thumb = if c["has_spoiler"] == true || c["is_secret"] == true {
+            ""
+        } else {
+            match ty(c) {
+                "messagePhoto" => s(&c["photo"]["minithumbnail"]["data"]),
+                "messageVideo" => s(&c["video"]["minithumbnail"]["data"]),
+                _ => "",
+            }
+        };
+        row["thumb"] = json!(thumb);
+        let source = s(&formatted["text"]);
+        let rendered = s(&row["text"]);
+        let prefix = if ty(c) == "messageText" {
+            Some(0)
+        } else {
+            rendered
+                .find('\n')
+                .map(|i| rendered[..i + 1].encode_utf16().count())
+        };
+        let visible = if ty(c) == "messageText" {
+            rendered
+        } else {
+            rendered.split_once('\n').map_or("", |(_, t)| t)
+        };
+        let visible_len = visible.encode_utf16().count();
+        let source_len = source.encode_utf16().count();
+        row["entities"] = json!(array(&formatted["entities"])
+            .iter()
+            .filter_map(|e| {
+                let start = e["offset"].as_u64()? as usize;
+                let len = e["length"].as_u64()? as usize;
+                let limit = if visible.ends_with('…') && source_len > visible_len {
+                    visible_len.saturating_sub(1)
+                } else {
+                    visible_len
+                };
+                if start.checked_add(len)? > limit {
+                    return None;
+                }
+                let mut entity = e.clone();
+                entity["offset"] = json!(start + prefix?);
+                Some(entity)
+            })
+            .collect::<Vec<_>>());
+    }
+}
+
+pub fn message(m: &V, sender: &str) -> V {
+    let timed_text = ty(&m["self_destruct_type"]) == "messageSelfDestructTypeTimer"
+        && ty(&m["content"]) == "messageText";
+    let mut row = json!({
+        "id": n(&m["id"]), "date": n(&m["date"]), "out": m["is_outgoing"] == true,
+        "sender": clip(sender,80), "edited": n(&m["edit_date"]) > 0,
+        "pending": !m["sending_state"].is_null(),
+        "failed": ty(&m["sending_state"]) == "messageSendingStateFailed",
+        "timed": timed_text,
+        "editable": m["is_outgoing"] == true && ty(&m["content"]) == "messageText" && m["sending_state"].is_null() && m["self_destruct_type"].is_null() && m["ephemeral_content"].is_null(),
+        "ephemeral": (!m["self_destruct_type"].is_null() && !timed_text) || !m["ephemeral_content"].is_null()
+    });
+    content(&mut row, &m["content"]);
+    row
+}
+
+#[derive(Default)]
+pub struct History {
+    pub rows: BTreeMap<i64, V>,
+    pub loading: bool,
+    pub older: bool,
+    pub detached: bool,
+    pub page: u64,
+    pub read: i64,
+    pub deleted: Vec<i64>,
+}
+
+impl History {
+    pub fn trim(&mut self, prepend: bool) {
+        while self.rows.len() > WINDOW {
+            if prepend {
+                self.rows.pop_last();
+                self.detached = true;
+            } else {
+                self.rows.pop_first();
+                self.older = true;
+            }
+        }
+    }
+    pub fn remove(&mut self, id: i64) {
+        self.rows.remove(&id);
+        if self.loading {
+            self.deleted.push(id);
+        }
+    }
+}

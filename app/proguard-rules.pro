@@ -1,0 +1,3 @@
+-keepclasseswithmembernames,includedescriptorclasses class * { native <methods>; }
+-keep class io.rustics.gram.Native { *; }
+-keep class io.github.pytgcalls.** { *; }

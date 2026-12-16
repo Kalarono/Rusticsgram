@@ -1,0 +1,278 @@
+package io.rustics.gram;
+
+import android.app.Activity;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.text.InputFilter;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.*;
+import java.util.Locale;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import org.json.*;
+
+class Ui {
+    final Activity ctx;
+    final int surface, panel, ink, muted, accent, tint, divider, bubble, warning;
+    final boolean dark;
+    static final int FILL = -1, WRAP = -2;
+    Ui(Activity context) {
+        ctx = context;
+        dark = (ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        surface = dark ? 0xFF101A22 : Color.WHITE;
+        panel = dark ? 0xFF202F3A : Color.WHITE;
+        ink = dark ? 0xFFF0F6FA : 0xFF152630;
+        muted = dark ? 0xFFA3B6C2 : 0xFF566D79;
+        accent = dark ? 0xFF67DFCA : 0xFF007766;
+        tint = dark ? 0xFF1F3E40 : 0xFFE0F4EF;
+        divider = dark ? 0xFF253641 : 0xFFE9EFF0;
+        bubble = dark ? 0xFF145549 : 0xFFC9F4DF;
+        warning = dark ? 0xFFFFB693 : 0xFFA4351A;
+    }
+    int dp(int n) { return Math.round(n * ctx.getResources().getDisplayMetrics().density); }
+    LinearLayout box(int direction) {
+        LinearLayout l = new LinearLayout(ctx);
+        l.setOrientation(direction);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        return l;
+    }
+    LinearLayout col() { return box(LinearLayout.VERTICAL); }
+    LinearLayout row() { return box(LinearLayout.HORIZONTAL); }
+    void pad(View v, int x, int y) { v.setPadding(dp(x),dp(y),dp(x),dp(y)); }
+    void gap(LinearLayout p, int height) { p.addView(new View(ctx), FILL, dp(height)); }
+    void flex(LinearLayout p, View v) {
+        p.addView(v, p.getOrientation()==LinearLayout.HORIZONTAL ?
+                new LinearLayout.LayoutParams(0, WRAP, 1) : new LinearLayout.LayoutParams(FILL, 0, 1));
+    }
+    GradientDrawable rounded(int color, int radius) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(color);
+        bg.setCornerRadius(dp(radius));
+        return bg;
+    }
+    void touch(View v, int color, int radius) {
+        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x302E73FA), rounded(color,radius), rounded(Color.WHITE,radius)));
+    }
+    TextView text(String value, int size, int color, boolean bold) {
+        TextView t = new TextView(ctx);
+        t.setText(value);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        return t;
+    }
+    void line(TextView t) { t.setSingleLine(true); t.setEllipsize(TextUtils.TruncateAt.END); }
+    Button button(String label, boolean primary, Runnable click) {
+        Button b = new Button(ctx, null, android.R.attr.borderlessButtonStyle);
+        b.setText(label);
+        b.setTextSize(16);
+        b.setAllCaps(false);
+        b.setMinHeight(dp(50));
+        b.setMinimumHeight(dp(50));
+        b.setTextColor(primary ? Color.WHITE : accent);
+        touch(b,primary ? 0xFF007766 : Color.TRANSPARENT,16);
+        pad(b,12,8);
+        b.setOnClickListener(v -> click.run());
+        return b;
+    }
+    ImageButton icon(int resource, String desc, Runnable click) {
+        ImageButton v = new ImageButton(ctx);
+        v.setImageResource(resource);
+        v.setContentDescription(desc);
+        v.setMinimumWidth(dp(48));
+        v.setMinimumHeight(dp(48));
+        v.setColorFilter(ink);
+        touch(v, Color.TRANSPARENT,24);
+        pad(v,12,12);
+        v.setOnClickListener(b -> click.run());
+        return v;
+    }
+    EditText field(String hint, int input, int limit) {
+        EditText v = new EditText(ctx);
+        v.setHint(hint);
+        v.setContentDescription(hint);
+        v.setTextColor(ink);
+        v.setHintTextColor(muted);
+        v.setSingleLine(true);
+        v.setInputType(input);
+        v.setTextSize(16);
+        v.setFilters(new InputFilter[] { new InputFilter.LengthFilter(limit) });
+        v.setMinHeight(dp(50));
+        v.setBackground(rounded(dark ? panel : 0xFFF0F4F5, 15));
+        pad(v,14,10);
+        v.setSaveEnabled(false);
+        if (android.os.Build.VERSION.SDK_INT >= 26) v.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        return v;
+    }
+    ListView list() {
+        ListView list = new ListView(ctx);
+        list.setDivider(new android.graphics.drawable.InsetDrawable(new ColorDrawable(divider),dp(82),0,0,0));
+        list.setDividerHeight(1);
+        list.setCacheColorHint(Color.TRANSPARENT);
+        list.setScrollingCacheEnabled(false);
+        list.setClipToPadding(false);
+        return list;
+    }
+
+    final class Rows extends BaseAdapter {
+        private final boolean messages;
+        private JSONArray data = new JSONArray();
+        private final SimpleDateFormat hour = new SimpleDateFormat("HH:mm",Locale.getDefault());
+        private final SimpleDateFormat day = new SimpleDateFormat("dd.MM",Locale.getDefault());
+        private final SimpleDateFormat dayLabel = new SimpleDateFormat("d MMMM",Locale.getDefault());
+        private final Runnable ready;
+        long readOutbox;
+        float tapX=-1,tapY=-1;
+        void captureTap(android.view.MotionEvent e){
+            if(e.getActionMasked()==android.view.MotionEvent.ACTION_UP){tapX=e.getRawX();tapY=e.getRawY();}
+            else if(e.getActionMasked()==android.view.MotionEvent.ACTION_DOWN)tapX=tapY=-1;
+        }
+        boolean tap(View row){
+            if(!(row.getTag() instanceof Holder) || tapX<0)return false;
+            TextView target=((Holder)row.getTag()).preview;
+            int[] at=new int[2];target.getLocationOnScreen(at);
+            float x=tapX-at[0],y=tapY-at[1];tapX=tapY=-1;
+            return RichText.tap(target,x,y);
+        }
+        Rows(boolean messages) { this(messages,()->{}); }
+        Rows(boolean messages,Runnable ready) { this.messages = messages;this.ready=ready; }
+        @Override public int getViewTypeCount(){return messages?2:1;}
+        @Override public int getItemViewType(int pos){return getItem(pos).optBoolean("ad")?1:0;}
+        void set(JSONArray rows) { data=rows; notifyDataSetChanged(); }
+        @Override public int getCount() {return data.length();}
+        @Override public JSONObject getItem(int i) {return data.optJSONObject(i);}
+        @Override public long getItemId(int i) {return getItem(i).optLong("id");}
+        @Override public boolean hasStableIds() {return true;}
+        int index(long id) {
+            for(int i=0;i<getCount();i++) if(getItemId(i)==id) return i;
+            return -1;
+        }
+        private final class Holder {
+            final LinearLayout outer=messages?col():row(),body=col();
+            final TextView title,preview,time,count,dateChip;
+            final Portrait portrait;
+            final GradientDrawable messageBg;
+            final float[] corners=new float[8];
+            Holder(){
+                outer.setTag(this);
+                title=text("",messages?13:17,messages?accent:ink,true);
+                line(title);
+                preview=text("",messages?16:15,messages?ink:muted,false);
+                time=text("",12,muted,false);
+                portrait=new Portrait(Ui.this,messages);
+                if(messages){
+                    count=null;
+                    dateChip=text("",12,dark?ink:0xff35564f,true);
+                    dateChip.setBackground(rounded(dark?0xeb263e48:0xe6ffffff,18));
+                    pad(dateChip,12,4);
+                    LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(WRAP,WRAP);
+                    cp.gravity=Gravity.CENTER_HORIZONTAL;
+                    cp.setMargins(0,dp(9),0,dp(10));
+                    outer.addView(dateChip,cp);
+                    messageBg=rounded(panel,17);
+                    body.setBackground(messageBg);
+                    pad(body,12,6);
+                    int width=Math.min(dp(430),Math.round(ctx.getResources().getDisplayMetrics().widthPixels*.74f));
+                    preview.setMaxWidth(width);
+                    title.setMaxWidth(width);
+                    preview.setLineSpacing(0,1.05f);
+                    body.addView(title);
+                    body.addView(portrait,Math.min(width,dp(218)),dp(138));
+                    body.addView(preview);
+                    time.setGravity(Gravity.END);
+                    body.addView(time,FILL,WRAP);
+                    outer.addView(body,WRAP,WRAP);
+                }else{
+                    dateChip=null;
+                    messageBg=null;
+                    pad(outer,14,9);
+                    outer.setMinimumHeight(dp(76));
+                    outer.addView(portrait,dp(54),dp(54));
+                    body.setPadding(dp(13),0,dp(8),0);
+                    body.addView(title);
+                    gap(body,4);
+                    line(preview);
+                    body.addView(preview);
+                    flex(outer,body);
+                    LinearLayout right=col();
+                    right.setGravity(Gravity.END);
+                    right.addView(time,WRAP,WRAP);
+                    count=text("",13,Color.WHITE,true);
+                    count.setMinWidth(dp(23));
+                    count.setGravity(Gravity.CENTER);
+                    pad(count,6,2);
+                    count.setBackground(rounded(0xFF008574,18));
+                    right.addView(new View(ctx),1,dp(5));
+                    right.addView(count,WRAP,WRAP);
+                    outer.addView(right,WRAP,WRAP);
+                }
+            }
+        }
+        @Override public View getView(int pos, View convert, ViewGroup parent) {
+            if(getItemViewType(pos)==1){
+                Sponsored ad=convert instanceof Sponsored?(Sponsored)convert:new Sponsored((MainActivity)ctx,ready);
+                ad.bind(getItem(pos));
+                return ad;
+            }
+            Holder h=convert==null?new Holder():(Holder)convert.getTag();
+            JSONObject item=getItem(pos);
+            long millis=item.optLong("date")*1000;
+            Date date=new Date(millis);
+            String label=item.optString("title");
+            String body=item.optString("text");
+            if (messages) {
+                boolean mine=item.optBoolean("out");
+                JSONObject previous=pos>0?getItem(pos-1):null;
+                boolean newDay=millis>0 && (previous==null || !day.format(date).equals(day.format(new Date(previous.optLong("date")*1000))));
+                boolean grouped=!newDay && previous!=null && !previous.optBoolean("ad") &&
+                    mine==previous.optBoolean("out") && item.optString("sender").equals(previous.optString("sender")) &&
+                    item.optLong("date")-previous.optLong("date")<=300;
+                h.outer.setPadding(dp(10),dp(grouped?1:6),dp(10),dp(1));
+                h.dateChip.setVisibility(newDay?View.VISIBLE:View.GONE);
+                if(newDay)h.dateChip.setText(android.text.format.DateUtils.isToday(millis)?"Сегодня":dayLabel.format(date));
+                h.outer.setGravity((mine?Gravity.END:Gravity.START)|Gravity.CENTER_VERTICAL);
+                java.util.Arrays.fill(h.corners,dp(17));
+                int end=mine?4:6;
+                h.corners[end]=h.corners[end+1]=dp(5);
+                h.messageBg.setCornerRadii(h.corners);
+                h.messageBg.setColor(mine?bubble:panel);
+                String sender=item.optString("sender");
+                h.title.setVisibility(sender.isEmpty()||grouped?View.GONE:View.VISIBLE);
+                h.title.setText(sender);
+                boolean photo=!item.optString("thumb").isEmpty() && !item.optBoolean("spoiler");
+                h.portrait.setVisibility(photo?View.VISIBLE:View.GONE);
+                if(photo)h.portrait.bind(item);
+                h.preview.setTextColor(item.optJSONObject("media")!=null ? accent : ink);
+                JSONArray entities=item.optJSONArray("entities");
+                if(entities!=null && entities.length()!=0)RichText.bind(h.preview,item,Ui.this);
+                else {h.preview.setContentDescription(null);h.preview.setText(body);}
+                String state=item.optBoolean("failed")?"Не отправлено · ":item.optBoolean("pending")?"Отправка · ":
+                        item.optBoolean("edited")?"изм. · ":"";
+                h.time.setTextColor(item.optBoolean("failed")?warning:mine?(dark?0xffabdfd3:0xff326e60):muted);
+                String check=mine && !item.optBoolean("pending")?(readOutbox>=item.optLong("id")?"  ✓✓":"  ✓"):"";
+                h.time.setText(state+hour.format(date)+check);
+            } else {
+                h.portrait.bind(item);
+                boolean secret=item.optInt("secret")!=0;
+                h.title.setTextColor(secret?accent:ink);
+                h.title.setText(label);
+                h.preview.setText(body.isEmpty()?"Нет сообщений":body);
+                h.time.setText(millis==0?"":android.text.format.DateUtils.isToday(millis)?hour.format(date):day.format(date));
+                int unread=item.optInt("unread");
+                h.time.setTextColor(unread>0?accent:muted);
+                h.count.setVisibility(unread>0?View.VISIBLE:View.INVISIBLE);
+                h.count.setText(unread>999?"999+":Integer.toString(unread));
+            }
+            return h.outer;
+        }
+    }
+}
