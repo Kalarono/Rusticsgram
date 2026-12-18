@@ -1,0 +1,215 @@
+package io.rustics.gram;
+
+import android.app.Dialog;
+import android.os.SystemClock;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.TextView;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import static io.rustics.gram.Ui.FILL;
+import static io.rustics.gram.Ui.WRAP;
+
+final class Comments {
+    private final MainActivity host;
+    private final Ui ui;
+    private final long token=SystemClock.elapsedRealtimeNanos();
+    private final Dialog dialog;
+    private final Ui.Rows rows;
+    private final ListView list;
+    private final Button earlier, latest, send;
+    private final TextView status, reply;
+    private final EditText draft;
+    private final LinearLayout compose;
+    private long replyId;
+    private boolean sending;
+    private boolean received;
+    private boolean loading=true;
+    private boolean retryLatest;
+    private String sentText;
+
+    Comments(MainActivity host,long chat,long post){
+        this.host=host;
+        ui=host.ui;
+        dialog=new Dialog(host);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout page=ui.col();
+        page.setBackgroundColor(ui.surface);
+        LinearLayout header=ui.row();
+        header.addView(ui.icon(R.drawable.ic_back,"Закрыть комментарии",this::close));
+        ui.flex(header,ui.text("Комментарии",20,ui.ink,true));
+        page.addView(header,FILL,WRAP);
+        status=ui.text("Загружаем обсуждение…",15,ui.muted,false);
+        status.setGravity(Gravity.CENTER);
+        ui.pad(status,16,16);
+        page.addView(status,FILL,WRAP);
+        latest=ui.button("К новым комментариям",false,()->{
+            retryLatest=false;
+            request("commentLatest");
+        });
+        latest.setVisibility(View.GONE);
+        page.addView(latest,FILL,WRAP);
+        list=ui.list();
+        list.setStackFromBottom(true);
+        list.setDivider(null);
+        earlier=ui.button("Предыдущие комментарии",false,()->request("commentMore"));
+        earlier.setVisibility(View.GONE);
+        list.addHeaderView(earlier,null,false);
+        rows=ui.new Rows(true);
+        list.setAdapter(rows);
+        list.setOnTouchListener((v,e)->{rows.captureTap(e);return false;});
+        list.setOnItemClickListener((parent,view,pos,key)->rows.tap(view));
+        list.setOnItemLongClickListener((parent,view,pos,key)->{
+            JSONObject item=rows.getItem(pos-1);
+            if(item==null || item.optBoolean("pending") || !canReply())return false;
+            replyTo(item);
+            return true;
+        });
+        ui.flex(page,list);
+        reply=ui.text("",14,ui.accent,true);
+        ui.line(reply);
+        ui.pad(reply,14,10);
+        reply.setVisibility(View.GONE);
+        reply.setOnClickListener(v->clearReply());
+        page.addView(reply,FILL,WRAP);
+        compose=ui.row();
+        ui.pad(compose,8,6);
+        draft=ui.field("Комментарий",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|
+                InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,4096);
+        draft.setSingleLine(false);
+        draft.setMaxLines(5);
+        draft.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        ui.flex(compose,draft);
+        send=ui.button("Отправить",true,this::submit);
+        compose.addView(send,WRAP,WRAP);
+        compose.setVisibility(View.GONE);
+        page.addView(compose,FILL,WRAP);
+        dialog.setContentView(page);
+        dialog.setOnDismissListener(ignored->host.cmd("commentClose","token",token));
+        Window window=dialog.getWindow();
+        if(window!=null){
+            window.setBackgroundDrawableResource(android.R.color.transparent);
+            window.setLayout(FILL,FILL);
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                    | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        }
+        dialog.show();
+        if(window!=null)window.setLayout(FILL,FILL);
+        host.cmd("commentOpen","chat",chat,"id",post,"token",token);
+    }
+
+    private boolean canReply(){
+        return compose.getVisibility()==View.VISIBLE && !sending;
+    }
+
+    private void replyTo(JSONObject item){
+        replyId=item.optLong("id");
+        reply.setText("Ответ: "+item.optString("sender","Участник")+"  ×");
+        reply.setContentDescription("Отменить ответ");
+        reply.setVisibility(View.VISIBLE);
+        draft.requestFocus();
+    }
+
+    private void clearReply(){
+        replyId=0;
+        reply.setVisibility(View.GONE);
+    }
+
+    private void request(String command){
+        if(loading)return;
+        loading=true;
+        earlier.setEnabled(false);
+        latest.setEnabled(false);
+        host.cmd(command,"token",token);
+    }
+
+    private void submit(){
+        if(!canReply())return;
+        String text=draft.getText().toString();
+        if(text.trim().isEmpty())return;
+        sentText=text;
+        sending=true;
+        send.setEnabled(false);
+        host.cmd("commentSend","token",token,"reply",replyId,"text",text,"markdown",host.markdown());
+    }
+
+    void close(){
+        dialog.dismiss();
+    }
+
+    void event(JSONObject event){
+        if(event.optLong("token")!=token || !dialog.isShowing())return;
+        switch(event.optString("event")){
+            case "commentError":
+                status.setText(event.optString("text"));
+                status.setVisibility(View.VISIBLE);
+                break;
+            case "commentPageError":
+                if(event.optBoolean("retry")){
+                    retryLatest=true;
+                    status.setText("Не удалось загрузить комментарии");
+                    status.setVisibility(View.VISIBLE);
+                }else {
+                    android.widget.Toast.makeText(host,"Не удалось загрузить предыдущие комментарии",android.widget.Toast.LENGTH_SHORT).show();
+                }
+                break;
+            case "commentSent":
+                sending=false;
+                send.setEnabled(true);
+                if(event.optBoolean("ok")){
+                    if(draft.getText().toString().equals(sentText))draft.setText("");
+                    clearReply();
+                    if(rows.getCount()>0)list.setSelection(rows.getCount());
+                }else {
+                    android.widget.Toast.makeText(host,"Не удалось отправить комментарий",android.widget.Toast.LENGTH_SHORT).show();
+                }
+                sentText=null;
+                break;
+            case "commentThread":
+                render(event);
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void render(JSONObject event){
+        JSONArray values=event.optJSONArray("items");
+        if(values==null)return;
+        int first=list.getFirstVisiblePosition();
+        JSONObject top=rows.getItem(first-1);
+        View child=list.getChildAt(0);
+        int topOffset=child==null?0:child.getTop();
+        boolean atEnd=list.getLastVisiblePosition()>=rows.getCount();
+        rows.set(values);
+        loading=event.optBoolean("loading");
+        boolean detached=event.optBoolean("detached");
+        boolean write=event.optBoolean("write");
+        earlier.setVisibility(event.optBoolean("older")?View.VISIBLE:View.GONE);
+        earlier.setEnabled(!loading);
+        latest.setText(retryLatest?"Повторить загрузку":"К новым комментариям");
+        latest.setVisibility(detached || retryLatest?View.VISIBLE:View.GONE);
+        latest.setEnabled(!loading);
+        compose.setVisibility(write?View.VISIBLE:View.GONE);
+        if(!write)clearReply();
+        if(rows.getCount()==0){
+            status.setVisibility(View.VISIBLE);
+            status.setText(loading?"Загружаем обсуждение…":retryLatest?"Не удалось загрузить комментарии":"Комментариев пока нет");
+        }else status.setVisibility(View.GONE);
+        if(!received || (atEnd && !detached))list.setSelection(rows.getCount());
+        else if(top!=null){
+            int restored=rows.index(top.optLong("id"));
+            if(restored>=0)list.setSelectionFromTop(restored+1,topOffset);
+        }
+        if(!loading)received=true;
+    }
+}

@@ -26,11 +26,27 @@ public final class UploadFile {
     final File file;
     final int width;
     final int height;
+    int duration;
 
     private UploadFile(File file, int width, int height) {
         this.file = file;
         this.width = width;
         this.height = height;
+    }
+
+    static UploadFile videoNote(File file) throws IOException {
+        android.media.MediaMetadataRetriever retriever=new android.media.MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(file.getAbsolutePath());
+            int width=Integer.parseInt(retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
+            int height=Integer.parseInt(retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
+            long ms=Long.parseLong(retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION));
+            if(width<=0 || width>640 || width!=height || ms<=0 || ms>60000 || file.length()==0 || file.length()>LIMIT)throw new IOException();
+            UploadFile result=new UploadFile(file,width,height);
+            result.duration=(int)((ms+999)/1000);
+            return result;
+        } catch(RuntimeException e) { throw new IOException(e); }
+        finally { retriever.release(); }
     }
 
     static File newDirectory(Context context) throws IOException {

@@ -1,7 +1,9 @@
 use crate::model::*;
 use serde_json::{json, Value as V};
 use std::collections::HashMap;
+mod comments;
 mod markdown;
+mod profile;
 mod sponsored;
 #[cfg(test)]
 mod tests;
@@ -29,6 +31,7 @@ pub struct Engine {
     // Match only paths staged and marked for this account before the process stopped.
     recovering: HashMap<String, bool>,
     chat: i64,
+    comments: Option<comments::Thread>,
     history: History,
     ads: Vec<V>,
     ad_interval: usize,
@@ -37,6 +40,11 @@ pub struct Engine {
     dirty_stories: bool,
     list_end: bool,
     loading_list: bool,
+    folder_id: i64,
+    folders: V,
+    folder_main_position: usize,
+    folder_counts: HashMap<i64, i64>,
+    list_generation: u64,
     query: String,
     public_search: bool,
     results: Vec<i64>,
@@ -74,6 +82,16 @@ impl Engine {
 
     fn send(&mut self, req: V) {
         self.requests.push(req);
+    }
+    fn folder_editor(&mut self, id: i64, folder: V) {
+        let mut chats: Vec<_> = self
+            .chats
+            .values()
+            .map(|c| json!({"id":c["id"],"title":c["title"]}))
+            .collect();
+        chats.sort_by(|a, b| s(&a["title"]).cmp(s(&b["title"])));
+        self.events
+            .push(json!({"event":"folderEditor","id":id,"folder":folder,"chats":chats}));
     }
     fn error(&mut self, msg: &str) {
         self.events.push(json!({"event":"error","text":msg}));
@@ -135,7 +153,12 @@ impl Engine {
             return;
         }
         self.loading_list = true;
-        self.send(json!({"@type":"loadChats","chat_list":{"@type":"chatListMain"},"limit":64,"@extra":["load"]}));
+        let list = match self.folder_id {
+            -1 => json!({"@type":"chatListArchive"}),
+            0 => json!({"@type":"chatListMain"}),
+            id => json!({"@type":"chatListFolder","chat_folder_id":id}),
+        };
+        self.send(json!({"@type":"loadChats","chat_list":list,"limit":64,"@extra":["load",self.list_generation]}));
     }
     fn history_page(&mut self, from: i64) {
         if self.history.loading {
@@ -151,6 +174,7 @@ impl Engine {
         );
     }
     fn leave(&mut self) {
+        self.comments = None;
         if self.chat != 0 {
             self.send(json!({"@type":"closeChat","chat_id":self.chat,"@extra":["quiet"]}));
         }
@@ -216,7 +240,10 @@ impl Engine {
         if matches!(s(&c["cmd"]), "text" | "edit") {
             self.events
                 .push(json!({"event":"sent","chat":c["chat"],"token":c["token"],"ok":false}));
-        } else if matches!(s(&c["cmd"]), "voice" | "photo" | "file" | "postStory") {
+        } else if matches!(
+            s(&c["cmd"]),
+            "voice" | "videoNote" | "photo" | "file" | "postStory"
+        ) {
             self.events
                 .push(json!({"event":"cleanup","path":c["file"]}));
         }
@@ -234,6 +261,16 @@ impl Engine {
             .is_some_and(|chat| n(&chat["secret"]) != 0);
         let mut extra = json!(["sent", id]);
         let input = match s(&c["cmd"]) {
+            "videoNote" => {
+                if !(1..=60).contains(&n(&c["duration"])) || !(1..=640).contains(&n(&c["length"])) {
+                    self.reject_send(c);
+                    self.error("Некорректный видеокружок");
+                    return;
+                }
+                extra = json!(["upload", id, c["file"]]);
+                json!({"@type":"inputMessageVideoNote","video_note":{"@type":"inputVideoNote",
+                    "video_note":{"@type":"inputFileLocal","path":c["file"]},"duration":c["duration"],"length":c["length"]}})
+            }
             "voice" => {
                 extra = json!(["upload", id, c["file"]]);
                 json!({"@type":"inputMessageVoiceNote","voice_note":{"@type":"inputVoiceNote",
@@ -284,7 +321,15 @@ impl Engine {
         let id = n(&c["id"]);
         let value = s(&c["value"]);
         let cmd = s(&c["cmd"]);
+        if cmd.starts_with("comment") {
+            if self.auth == "Ready" && self.foreground {
+                self.comment_command(c);
+            }
+            return;
+        }
         match cmd {
+            "profile" if self.auth == "Ready" && self.foreground && self.chat==n(&c["chat"]) =>
+                self.profile_open(n(&c["token"])),
             "avatar" => {
                 let file = n(&c["file"]);
                 if self.foreground && self.auth=="Ready" && file > 0 && self.chats.get(&id).is_some_and(|chat| n(&chat["avatarFile"]) == file) {
@@ -358,6 +403,46 @@ impl Engine {
                     self.send(r.clone());
                 }
             }
+            "folderNew" => self.folder_editor(0,json!({
+                "@type":"chatFolder","name":{"@type":"chatFolderName","text":{"@type":"formattedText","text":"","entities":[]},"animate_custom_emoji":false},
+                "icon":{"@type":"chatFolderIcon","name":""},"color_id":-1,"is_shareable":false,
+                "pinned_chat_ids":[],"included_chat_ids":[],"excluded_chat_ids":[],
+                "exclude_muted":false,"exclude_read":false,"exclude_archived":false,
+                "include_contacts":false,"include_non_contacts":false,"include_bots":false,
+                "include_groups":false,"include_channels":false
+            })),
+            "folderEdit" => {
+                let id=n(&c["id"]);
+                if id>0 { self.send(json!({"@type":"getChatFolder","chat_folder_id":id,"@extra":["folderEditor",id]})); }
+            }
+            "folderSave" => {
+                let id=n(&c["id"]);
+                let folder=&c["folder"];
+                let name=s(&folder["name"]["text"]["text"]);
+                if ty(folder)!="chatFolder" || name.trim().is_empty() || name.chars().count()>12 || name.contains(['\n','\r']) {
+                    self.error("Название папки должно содержать до 12 символов в одну строку");
+                } else if id>0 {
+                    self.send(json!({"@type":"editChatFolder","chat_folder_id":id,"folder":folder,"@extra":["folderSave"]}));
+                } else {
+                    self.send(json!({"@type":"createChatFolder","folder":folder,"@extra":["folderSave"]}));
+                }
+            }
+            "folderDelete" => {
+                let id=n(&c["id"]);
+                if id>0 { self.send(json!({"@type":"deleteChatFolder","chat_folder_id":id,"leave_chat_ids":[],"@extra":["folderDelete"]})); }
+            }
+            "folder" => {
+                let id=n(&c["id"]);
+                if id < -1 || (id > 0 && !array(&self.folders).iter().any(|folder| n(&folder["id"]) == id)) {
+                    return;
+                }
+                self.folder_id=id;
+                self.list_generation+=1;
+                self.loading_list=false;
+                self.list_end=false;
+                self.dirty_list=true;
+                self.load_list();
+            }
             "more" => self.load_list(),
             "refresh" => { self.list_end=false; self.load_list(); }
             "find" => {
@@ -400,7 +485,7 @@ impl Engine {
                 let action=if c["active"]==true {"chatActionTyping"} else {"chatActionCancel"};
                 self.send(json!({"@type":"sendChatAction","chat_id":self.chat,"action":{"@type":action},"@extra":["quiet"]}));
             }
-            "text"|"edit"|"voice"|"sticker"|"photo"|"file" => self.compose(c),
+            "text"|"edit"|"voice"|"videoNote"|"sticker"|"photo"|"file" => self.compose(c),
             "checkStory" if self.chat==0 => {
                 if self.me<=0 { self.error("Профиль ещё загружается. Попробуйте через несколько секунд"); return; }
                 self.send(json!({"@type":"createPrivateChat","user_id":self.me,"force":false,
@@ -430,9 +515,46 @@ impl Engine {
                         "message_auto_delete_time":seconds}));
                 }
             }
+            "reactionChoices" if self.foreground && self.chat!=0 && self.chat==n(&c["chat"]) && self.history.rows.contains_key(&id) => {
+                self.send(json!({"@type":"getMessageAvailableReactions","chat_id":self.chat,"message_id":id,"row_size":8,"@extra":["reactionChoices",self.generation,id,c["token"]]}));
+            }
+            "reactionPeople" if self.foreground && self.chat!=0 && self.chat==n(&c["chat"])
+                && self.history.rows.get(&id).is_some_and(|row| row["canViewReactors"]==true) => {
+                let offset=s(&c["offset"]);
+                if offset.len()<=1024 {
+                    self.send(json!({"@type":"getMessageAddedReactions","chat_id":self.chat,
+                        "message_id":id,"offset":offset,"limit":40,
+                        "@extra":["reactionPeople",self.generation,id,c["token"]]}));
+                }
+            }
+            "reaction" if self.foreground && self.chat!=0 && self.chat==n(&c["chat"]) && self.generation as i64==n(&c["generation"]) && self.history.rows.contains_key(&id) => {
+                let reaction=&c["reaction"];
+                if matches!(ty(reaction),"reactionTypeEmoji" | "reactionTypeCustomEmoji") {
+                    let mut request=json!({"@type":if c["remove"]==true {"removeMessageReaction"} else {"addMessageReaction"},"chat_id":self.chat,"message_id":id,"reaction_type":reaction,"@extra":["reactionResult",self.generation,id]});
+                    if c["remove"]!=true { request["is_big"]=json!(false); request["update_recent_reactions"]=json!(true); }
+                    self.send(request);
+                }
+            }
             "copy" if self.foreground && self.chat!=0 && self.chat==n(&c["chat"]) && self.history.rows.contains_key(&id) => {
                 self.send(json!({"@type":"getMessageProperties","chat_id":self.chat,"message_id":id,
                     "@extra":["copyCheck",self.generation,id]}));
+            }
+            "forwardList" if self.foreground && self.chat!=0 && self.chat==n(&c["chat"]) && self.history.rows.contains_key(&id) => {
+                if self.chats.get(&self.chat).is_some_and(|chat| n(&chat["secret"])!=0) { self.error("Пересылка из секретного чата недоступна"); return; }
+                let mut items: Vec<_> = self.chats.values().filter(|chat| n(&chat["order"])>0 && n(&chat["secret"])==0 && chat["write"]==true).cloned().collect();
+                items.sort_by(|a,b| n(&b["order"]).cmp(&n(&a["order"])));
+                self.events.push(json!({"event":"forwardChoices","chat":self.chat,"message":id,"generation":self.generation,"items":items}));
+            }
+            "forward" if self.foreground && self.chat!=0 && self.chat==n(&c["chat"]) && self.generation as i64==n(&c["generation"]) && self.history.rows.contains_key(&id) => {
+                let target=n(&c["target"]);
+                let source_ok=self.chats.get(&self.chat).is_some_and(|chat|n(&chat["secret"])==0);
+                let target_ok=self.chats.get(&target).is_some_and(|chat|n(&chat["secret"])==0 && chat["write"]==true && n(&chat["order"])>0);
+                let row=&self.history.rows[&id];
+                if !source_ok || !target_ok || row["timed"]==true || row["ephemeral"]==true || row["pending"]==true {
+                    self.error("Пересылка недоступна"); return;
+                }
+                self.send(json!({"@type":"getMessageProperties","chat_id":self.chat,"message_id":id,
+                    "@extra":["forwardCheck",self.generation,id,target,self.chat]}));
             }
             "media" => {
                 self.cancel_media();

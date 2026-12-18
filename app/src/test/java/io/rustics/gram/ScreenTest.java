@@ -28,10 +28,13 @@ public class ScreenTest {
     public static class OfflineActivity extends MainActivity {
         int uploads;
         JSONObject submitted;
+        JSONObject lastComment;
         @Override void cmd(String command,Object... fields){
             if(command.equals("file") || command.equals("photo") || command.equals("postStory")){
                 uploads++;
                 submitted=obj(fields);
+            }else if(command.startsWith("comment")){
+                lastComment=obj(fields);
             }else super.cmd(command,fields);
         }
         @Override void connect(){
@@ -68,7 +71,9 @@ public class ScreenTest {
         activity.onEvent(obj("event","auth","stage","Ready"));
         JSONArray chats=new JSONArray().put(obj("id",9,"title","Никита","unread",0));
         activity.onEvent(obj("event","chats","items",chats,"query","","more",true));
-        assertTrue(label("Непрочитанные").performClick());
+        activity.chooseChatFilter();
+        android.app.AlertDialog filter=ShadowAlertDialog.getLatestAlertDialog();
+        filter.getListView().performItemClick(null,1,1);
         assertEquals(View.VISIBLE,label("Среди загруженных чатов нет непрочитанных").getVisibility());
         View more=ReflectionHelpers.getField(activity,"more");
         assertEquals(View.VISIBLE,more.getVisibility());
@@ -86,6 +91,40 @@ public class ScreenTest {
         assertTrue(title.getMeasuredWidth()>90);
         assertTrue(preview.getMeasuredWidth()>90);
         assertTrue(label("Все").getPaddingLeft()>0);
+    }
+
+    @Test public void channelCommentButtonUsesPostAndIgnoresUnrelatedThread(){
+        activity.onEvent(obj("event","auth","stage","Ready"));
+        JSONObject post=obj("id",88,"text","Публикация","comments",4);
+        JSONObject chat=obj("id",-100,"title","Канал","channel",true,"write",false);
+        activity.onEvent(obj("event","history","chat",chat,"items",new JSONArray().put(post),"generation",3));
+        ListView list=first(ListView.class);
+        View row=list.getAdapter().getView(1,null,list);
+        TextView link=ReflectionHelpers.getField(row.getTag(),"commentLink");
+        assertEquals("Комментарии · 4",link.getText().toString());
+        assertTrue(link.performClick());
+        long token=controller.get().lastComment.optLong("token");
+        assertEquals(88,controller.get().lastComment.optLong("id"));
+        assertEquals(-100,controller.get().lastComment.optLong("chat"));
+        Comments comments=ReflectionHelpers.getField(activity,"comments");
+        TextView status=ReflectionHelpers.getField(comments,"status");
+        activity.onEvent(obj("event","commentError","token",token+1,"text","Чужой ответ"));
+        assertEquals("Загружаем обсуждение…",status.getText().toString());
+        activity.onEvent(obj("event","commentError","token",token,"text","Комментарии недоступны"));
+        assertEquals("Комментарии недоступны",status.getText().toString());
+    }
+
+    @Test public void folderTabsShowServerOrderAndUnreadCount(){
+        activity.onEvent(obj("event","auth","stage","Ready"));
+        JSONObject folder=obj("id",7,"name",obj("text",obj("text","Работа")));
+        activity.onEvent(obj("event","chats","items",new JSONArray(),"folders",new JSONArray().put(folder),
+                "folder",7,"mainPosition",1,"folderCounts",obj("7",3)));
+        TextView work=label("Работа  3");
+        LinearLayout tabs=(LinearLayout)work.getParent();
+        assertSame(work,tabs.getChildAt(0));
+        assertTrue(work.isSelected());
+        assertEquals("Все",((TextView)tabs.getChildAt(1)).getText().toString());
+        assertNotNull(label("Архив"));
     }
     @Test public void distributorNeedsMatchingTokenAndHttpsEndpoint(){
         assertFalse(Push.validEndpoint("http://host.example/a"));
@@ -126,6 +165,19 @@ public class ScreenTest {
     private boolean secure(){
         return (activity.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE)!=0;
     }
+    @Test public void chatPreferencesControlRenderedTextSize(){
+        AppSettings.preferences(activity).edit().putInt("chat.textSize",2).apply();
+        Ui.Rows rows=activity.ui.new Rows(true);
+        rows.set(new JSONArray().put(obj("id",1,"text","Сообщение")));
+        ListView parent=new ListView(activity);
+        View row=rows.getView(0,null,parent);
+        TextView text=ReflectionHelpers.getField(row.getTag(),"preview");
+        float expected=android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,19,
+                activity.getResources().getDisplayMetrics());
+        assertEquals(expected,text.getTextSize(),.01f);
+        AppSettings.preferences(activity).edit().remove("chat.textSize").apply();
+    }
+
     @Test public void phoneIsTheOnlySignInField(){
         assertTrue(secure());
         assertNotNull(label("Номер телефона"));

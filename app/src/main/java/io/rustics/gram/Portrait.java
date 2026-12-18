@@ -61,6 +61,10 @@ final class Portrait extends TextView {
         return letters.toUpperCase(Locale.ROOT);
     }
     void bind(JSONObject model){
+        if(photo){
+            JSONObject media=model.optJSONObject("media");
+            bg.setCornerRadius(media!=null && "videoNote".equals(media.optString("kind")) ? 10000 : getResources().getDisplayMetrics().density*12);
+        }
         long id=model.optLong("id");
         bg.setColors(PAIRS[(int)((id^(id>>>32))&7)]);
         setText(photo?"":initials(model.optString("title")));

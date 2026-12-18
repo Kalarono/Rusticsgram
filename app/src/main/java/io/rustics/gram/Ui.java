@@ -131,6 +131,8 @@ class Ui {
         private final SimpleDateFormat dayLabel = new SimpleDateFormat("d MMMM",Locale.getDefault());
         private final Runnable ready;
         long readOutbox;
+        OpenComments openComments;
+        OpenComments openReactions;
         float tapX=-1,tapY=-1;
         void captureTap(android.view.MotionEvent e){
             if(e.getActionMasked()==android.view.MotionEvent.ACTION_UP){tapX=e.getRawX();tapY=e.getRawY();}
@@ -158,7 +160,7 @@ class Ui {
         }
         private final class Holder {
             final LinearLayout outer=messages?col():row(),body=col();
-            final TextView title,preview,time,count,dateChip;
+            final TextView title,preview,time,count,dateChip,reactionText,commentLink;
             final Portrait portrait;
             final GradientDrawable messageBg;
             final float[] corners=new float[8];
@@ -166,11 +168,12 @@ class Ui {
                 outer.setTag(this);
                 title=text("",messages?13:17,messages?accent:ink,true);
                 line(title);
-                preview=text("",messages?16:15,messages?ink:muted,false);
+                preview=text("",messages?AppSettings.messageSize(ctx):15,messages?ink:muted,false);
                 time=text("",12,muted,false);
                 portrait=new Portrait(Ui.this,messages);
                 if(messages){
                     count=null;
+                    reactionText=text("",14,accent,false);
                     dateChip=text("",12,dark?ink:0xff35564f,true);
                     dateChip.setBackground(rounded(dark?0xeb263e48:0xe6ffffff,18));
                     pad(dateChip,12,4);
@@ -188,10 +191,19 @@ class Ui {
                     body.addView(title);
                     body.addView(portrait,Math.min(width,dp(218)),dp(138));
                     body.addView(preview);
+                    body.addView(reactionText);
                     time.setGravity(Gravity.END);
                     body.addView(time,FILL,WRAP);
+                    commentLink=text("",14,accent,true);
+                    commentLink.setGravity(Gravity.CENTER_VERTICAL);
+                    commentLink.setMinimumHeight(dp(44));
+                    commentLink.setFocusable(false);
+                    touch(commentLink,Color.TRANSPARENT,12);
+                    body.addView(commentLink,FILL,WRAP);
                     outer.addView(body,WRAP,WRAP);
                 }else{
+                    reactionText=null;
+                    commentLink=null;
                     dateChip=null;
                     messageBg=null;
                     pad(outer,14,9);
@@ -246,8 +258,10 @@ class Ui {
                 h.messageBg.setCornerRadii(h.corners);
                 h.messageBg.setColor(mine?bubble:panel);
                 String sender=item.optString("sender");
-                h.title.setVisibility(sender.isEmpty()||grouped?View.GONE:View.VISIBLE);
-                h.title.setText(sender);
+                String forward=item.optString("forward");
+                String heading=forward.isEmpty()?sender:(sender.isEmpty()?"":sender+"\n")+"Переслано от "+forward;
+                h.title.setVisibility(heading.isEmpty() || (grouped && forward.isEmpty())?View.GONE:View.VISIBLE);
+                h.title.setText(heading);
                 boolean photo=!item.optString("thumb").isEmpty() && !item.optBoolean("spoiler");
                 h.portrait.setVisibility(photo?View.VISIBLE:View.GONE);
                 if(photo)h.portrait.bind(item);
@@ -260,6 +274,19 @@ class Ui {
                 h.time.setTextColor(item.optBoolean("failed")?warning:mine?(dark?0xffabdfd3:0xff326e60):muted);
                 String check=mine && !item.optBoolean("pending")?(readOutbox>=item.optLong("id")?"  ✓✓":"  ✓"):"";
                 h.time.setText(state+hour.format(date)+check);
+                boolean canDiscuss=openComments!=null && !item.isNull("comments");
+                h.commentLink.setVisibility(canDiscuss?View.VISIBLE:View.GONE);
+                if(canDiscuss){
+                    int count=item.optInt("comments");
+                    h.commentLink.setText(count>0?"Комментарии · "+count:"Комментарии");
+                    h.commentLink.setOnClickListener(v->openComments.accept(item.optLong("id")));
+                }else h.commentLink.setOnClickListener(null);
+                String reactions=Reactions.summary(item.optJSONArray("reactions"));
+                h.reactionText.setText(reactions);
+                h.reactionText.setVisibility(reactions.isEmpty()?View.GONE:View.VISIBLE);
+                h.reactionText.setOnClickListener(openReactions==null || reactions.isEmpty()?null:
+                        v->openReactions.accept(item.optLong("id")));
+                h.reactionText.setMinimumHeight(openReactions==null?0:dp(44));
             } else {
                 h.portrait.bind(item);
                 boolean secret=item.optInt("secret")!=0;
@@ -274,5 +301,9 @@ class Ui {
             }
             return h.outer;
         }
+    }
+
+    interface OpenComments {
+        void accept(long messageId);
     }
 }

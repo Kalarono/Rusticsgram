@@ -141,6 +141,134 @@ fn post(e: &mut Engine, m: V) {
 }
 
 #[test]
+fn folders_use_their_own_positions_and_ignore_stale_loads() {
+    let mut e = active();
+    e.update(&json!({"@type":"updateChatFolders","chat_folders":[{"id":7,"name":{"text":{"text":"Работа"}}}],"main_chat_list_position":1}));
+    e.update(&json!({"@type":"updateChatPosition","chat_id":55,"position":{"list":{"@type":"chatListFolder","chat_folder_id":7},"order":"20"}}));
+    e.update(&json!({"@type":"updateChatPosition","chat_id":77,"position":{"list":{"@type":"chatListFolder","chat_folder_id":7},"order":"10"}}));
+    e.command(&json!({"cmd":"folder","id":7}));
+    let event = e
+        .flush()
+        .into_iter()
+        .find(|v| v["event"] == "chats")
+        .unwrap();
+    assert_eq!(event["items"][0]["id"], 55);
+    assert_eq!(event["items"][1]["id"], 77);
+    e.command(&json!({"cmd":"folder","id":-1}));
+    e.update(&json!({"@type":"error","code":404,"@extra":["load",1]}));
+    assert!(!e.list_end);
+    assert!(e.loading_list);
+    e.update(&json!({"@type":"error","code":404,"@extra":["load",2]}));
+    assert!(e.list_end);
+    assert!(!e.loading_list);
+}
+
+#[test]
+fn folder_edit_round_trips_unexposed_settings() {
+    let mut e = active();
+    e.command(&json!({"cmd":"folderEdit","id":7}));
+    assert_eq!(e.requests.last().unwrap()["@type"], "getChatFolder");
+    let folder = json!({"@type":"chatFolder","name":{"@type":"chatFolderName","text":{"@type":"formattedText","text":"Work","entities":[]},"animate_custom_emoji":true},
+        "icon":{"@type":"chatFolderIcon","name":"Work"},"color_id":3,"is_shareable":false,
+        "pinned_chat_ids":[11],"included_chat_ids":[22],"excluded_chat_ids":[33],"exclude_muted":true});
+    let mut response = folder.clone();
+    response["@extra"] = json!(["folderEditor", 7]);
+    e.update(&response);
+    let event = e
+        .flush()
+        .into_iter()
+        .find(|v| v["event"] == "folderEditor")
+        .unwrap();
+    assert_eq!(event["folder"]["pinned_chat_ids"], json!([11]));
+    e.command(&json!({"cmd":"folderSave","id":7,"folder":folder}));
+    let request = e.requests.last().unwrap();
+    assert_eq!(request["@type"], "editChatFolder");
+    assert_eq!(request["folder"]["excluded_chat_ids"], json!([33]));
+    assert_eq!(request["folder"]["color_id"], 3);
+}
+
+#[test]
+fn chat_cache_keeps_positions_from_other_lists() {
+    let mut e = active();
+    e.update(&json!({"@type":"updateChatFolders","chat_folders":[{"id":7}]}));
+    add(&mut e, 77, 1);
+    e.update(&json!({"@type":"updateChatPosition","chat_id":77,"position":{"list":{"@type":"chatListFolder","chat_folder_id":7},"order":"20"}}));
+    for id in 1000..(1000 + CHAT_LIMIT as i64 + 1) {
+        add(&mut e, id, id);
+    }
+    assert!(e.chats.contains_key(&77));
+    e.command(&json!({"cmd":"folder","id":7}));
+    let event = e
+        .flush()
+        .into_iter()
+        .find(|v| v["event"] == "chats")
+        .unwrap();
+    assert_eq!(event["items"][0]["id"], 77);
+    assert_eq!(event["more"], false); // A load is currently in flight.
+}
+
+#[test]
+fn forward_origin_is_displayed_for_hidden_users_and_chats() {
+    let mut e = active();
+    open(&mut e, 77);
+    for (id, origin, expected) in [
+        (
+            1,
+            json!({"@type":"messageOriginHiddenUser","sender_name":"Скрытый автор"}),
+            "Скрытый автор",
+        ),
+        (
+            2,
+            json!({"@type":"messageOriginChannel","chat_id":55}),
+            "Чат 55",
+        ),
+        (
+            3,
+            json!({"@type":"messageOriginUser","sender_user_id":999}),
+            "Пользователь",
+        ),
+    ] {
+        let mut m = msg(77, id);
+        m["forward_info"] = json!({"origin":origin});
+        post(&mut e, m);
+        assert_eq!(e.history.rows[&id]["forward"], expected);
+    }
+}
+
+#[test]
+fn forwarding_checks_properties_and_ignores_stale_and_null_results() {
+    let mut e = active();
+    open(&mut e, 77);
+    post(&mut e, msg(77, 1));
+    let generation = e.generation;
+    e.command(&json!({"cmd":"forward","chat":77,"id":1,"target":55,"generation":generation}));
+    let check = e.requests.last().unwrap().clone();
+    assert_eq!(ty(&check), "getMessageProperties");
+    e.update(
+        &json!({"@type":"messageProperties","can_be_forwarded":false,"@extra":check["@extra"]}),
+    );
+    assert!(!e.requests.iter().any(|r| ty(r) == "forwardMessages"));
+    e.command(&json!({"cmd":"forward","chat":77,"id":1,"target":55,"generation":generation}));
+    let check = e.requests.last().unwrap().clone();
+    e.update(
+        &json!({"@type":"messageProperties","can_be_forwarded":true,"@extra":check["@extra"]}),
+    );
+    let request = e.requests.last().unwrap().clone();
+    assert_eq!(ty(&request), "forwardMessages");
+    e.update(&json!({"@type":"messages","messages":[null],"@extra":request["@extra"]}));
+    assert!(e
+        .events
+        .iter()
+        .any(|v| v["event"] == "forwardResult" && v["ok"] == false));
+    open(&mut e, 55);
+    let count = e.requests.len();
+    e.update(
+        &json!({"@type":"messageProperties","can_be_forwarded":true,"@extra":check["@extra"]}),
+    );
+    assert_eq!(e.requests.len(), count);
+}
+
+#[test]
 fn login_steps_and_encrypted_parameters() {
     let mut e = Engine::new(&json!({"dir":"account-3","api":42,"hash":"private","key":"key"}));
     state(&mut e, "WaitTdlibParameters");
@@ -486,6 +614,30 @@ fn voice_file_is_kept_until_terminal_update() {
     e.update(&json!({"@type":"updateMessageSendSucceeded","old_message_id":5,"message":msg(77,9)}));
     assert!(e.uploads.is_empty());
     assert!(e.flush().iter().any(|e| e["event"] == "cleanup"));
+}
+#[test]
+fn video_note_request_and_validation() {
+    let mut e = active();
+    open(&mut e, 77);
+    e.command(&json!({"cmd":"videoNote","chat":77,"file":"note.mp4","duration":60,"length":640,"reply":42}));
+    let req = e.requests.last().unwrap();
+    let note = &req["input_message_content"];
+    assert_eq!(ty(note), "inputMessageVideoNote");
+    assert_eq!(note["video_note"]["video_note"]["path"], "note.mp4");
+    assert_eq!(note["video_note"]["duration"], 60);
+    assert_eq!(note["video_note"]["length"], 640);
+    assert_eq!(req["reply_to"]["message_id"], 42);
+    e.requests.clear();
+    e.command(&json!({"cmd":"videoNote","chat":77,"file":"bad.mp4","duration":61,"length":640}));
+    assert!(e.requests.is_empty());
+    assert!(e
+        .flush()
+        .iter()
+        .any(|v| v["event"] == "cleanup" && v["path"] == "bad.mp4"));
+    let info =
+        crate::model::media(&json!({"@type":"messageVideoNote","video_note":{"video":{"id":123}}}));
+    assert_eq!(info["kind"], "videoNote");
+    assert_eq!(info["file"], 123);
 }
 #[test]
 fn photo_document_and_legacy_voice_obey_destination_and_cleanup() {

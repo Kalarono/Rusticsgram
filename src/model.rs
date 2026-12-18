@@ -31,6 +31,15 @@ pub fn main_order(positions: &V) -> i64 {
         .map_or(0, |p| n(&p["order"]))
 }
 
+pub fn chat_list_key(list: &V) -> Option<i64> {
+    match ty(list) {
+        "chatListMain" => Some(0),
+        "chatListArchive" => Some(-1),
+        "chatListFolder" if n(&list["chat_folder_id"]) > 0 => Some(n(&list["chat_folder_id"])),
+        _ => None,
+    }
+}
+
 pub fn photo(photo: &V) -> &V {
     // Prefer a display-sized image even when Telegram offers the camera original.
     let sizes = array(&photo["sizes"]);
@@ -63,6 +72,7 @@ pub fn media(c: &V) -> V {
             info
         }
         "messageVoiceNote" => file_info("voice", &c["voice_note"]["voice"]),
+        "messageVideoNote" => file_info("videoNote", &c["video_note"]["video"]),
         "storyContentVideo" | "messageVideo" => file_info("video", &c["video"]["video"]),
         "messageSticker" => match ty(&sticker["format"]) {
             "stickerFormatTgs" => file_info("tgs", &sticker["sticker"]),
@@ -135,7 +145,7 @@ pub fn chat(c: &V) -> V {
         "user": n(&t["user_id"]), "secret": n(&t["secret_chat_id"]),
         "timer": n(&c["message_auto_delete_time"]),
         "channel": t["is_channel"] == true, "unread": n(&c["unread_count"]),
-        "order": main_order(&c["positions"]), "date": n(&last["date"]),
+        "order": main_order(&c["positions"]), "positions": c["positions"], "date": n(&last["date"]),
         "text": if secret { "Секретный чат".into() } else { preview(last) },
         "write": c["permissions"]["can_send_basic_messages"] != false && t["is_channel"] != true
     })
@@ -165,6 +175,7 @@ pub fn content(row: &mut V, c: &V) {
             match ty(c) {
                 "messagePhoto" => s(&c["photo"]["minithumbnail"]["data"]),
                 "messageVideo" => s(&c["video"]["minithumbnail"]["data"]),
+                "messageVideoNote" => s(&c["video_note"]["minithumbnail"]["data"]),
                 _ => "",
             }
         };
@@ -215,11 +226,20 @@ pub fn message(m: &V, sender: &str) -> V {
         "pending": !m["sending_state"].is_null(),
         "failed": ty(&m["sending_state"]) == "messageSendingStateFailed",
         "timed": timed_text,
+        "comments": comment_count(&m["interaction_info"]),
         "editable": m["is_outgoing"] == true && ty(&m["content"]) == "messageText" && m["sending_state"].is_null() && m["self_destruct_type"].is_null() && m["ephemeral_content"].is_null(),
         "ephemeral": (!m["self_destruct_type"].is_null() && !timed_text) || !m["ephemeral_content"].is_null()
     });
     content(&mut row, &m["content"]);
+    row["reactions"] = m["interaction_info"]["reactions"]["reactions"].clone();
+    row["canViewReactors"] =
+        json!(m["interaction_info"]["reactions"]["can_get_added_reactions"] == true);
     row
+}
+
+pub fn comment_count(interaction: &V) -> Option<i64> {
+    let reply = &interaction["reply_info"];
+    (!reply.is_null()).then(|| n(&reply["reply_count"]).max(0))
 }
 
 #[derive(Default)]

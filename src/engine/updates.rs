@@ -15,15 +15,47 @@ impl Engine {
             let victim = self
                 .chats
                 .iter()
-                .filter(|(&key, _)| key != self.chat && key != id && !self.results.contains(&key))
+                .filter(|(&key, v)| {
+                    key != self.chat
+                        && key != id
+                        && !self.results.contains(&key)
+                        && !array(&v["positions"]).iter().any(|p| n(&p["order"]) > 0)
+                })
                 .min_by_key(|(_, v)| n(&v["order"]))
                 .map(|(k, _)| *k);
             if let Some(key) = victim {
                 self.chats.remove(&key);
+            } else {
+                self.prune_chat_lists();
             }
         }
         self.dirty_list = true;
         self.dirty_history |= self.chat == id;
+    }
+
+    fn prune_chat_lists(&mut self) {
+        use std::{cmp::Reverse, collections::HashSet};
+        let mut positions = HashMap::<i64, Vec<(i64, i64)>>::new();
+        for (&id, chat) in &self.chats {
+            for position in array(&chat["positions"]) {
+                let order = n(&position["order"]);
+                if let (Some(key), true) = (chat_list_key(&position["list"]), order > 0) {
+                    positions.entry(key).or_default().push((order, id));
+                }
+            }
+        }
+        let mut keep = HashSet::new();
+        for list in positions.values_mut() {
+            if list.len() > CHAT_LIMIT {
+                list.select_nth_unstable_by_key(CHAT_LIMIT, |row| Reverse(*row));
+                list.truncate(CHAT_LIMIT);
+            }
+            keep.extend(list.iter().map(|(_, id)| *id));
+        }
+        let current = self.chat;
+        let search = &self.results;
+        self.chats
+            .retain(|id, _| *id == current || keep.contains(id) || search.contains(id));
     }
     fn put_message(&mut self, m: &V, history: bool) {
         let id = n(&m["id"]);
@@ -57,7 +89,35 @@ impl Engine {
                 .get(&n(&sender["user_id"]))
                 .map_or("Участник", String::as_str)
         };
-        self.history.rows.insert(id, message(m, name));
+        let origin = &m["forward_info"]["origin"];
+        let forward = match ty(origin) {
+            "messageOriginHiddenUser" => s(&origin["sender_name"]),
+            "messageOriginUser" => self
+                .users
+                .get(&n(&origin["sender_user_id"]))
+                .map_or("Пользователь", String::as_str),
+            "messageOriginChat" => self
+                .chats
+                .get(&n(&origin["sender_chat_id"]))
+                .map_or("Чат", |c| s(&c["title"])),
+            "messageOriginChannel" => self
+                .chats
+                .get(&n(&origin["chat_id"]))
+                .map_or("Канал", |c| s(&c["title"])),
+            _ => "",
+        };
+        let mut row = message(m, name);
+        if !m["forward_info"].is_null() {
+            row["forward"] = json!(clip(
+                if forward.is_empty() {
+                    "Неизвестный автор"
+                } else {
+                    forward
+                },
+                80
+            ));
+        }
+        self.history.rows.insert(id, row);
         if !history {
             self.history.trim(false);
         }
@@ -129,6 +189,17 @@ impl Engine {
         let extra = &u["@extra"];
         let tag = s(&extra[0]);
         let key = n(&extra[1]);
+        if tag == "load" && key != self.list_generation as i64 {
+            return;
+        }
+        if tag.starts_with("comment") {
+            self.comment_response(u);
+            return;
+        }
+        if tag.starts_with("profile") {
+            self.profile_response(u);
+            return;
+        }
         if tag == "avatar" {
             let file = n(&extra[2]);
             let current = self
@@ -151,7 +222,16 @@ impl Engine {
         }
         if matches!(
             tag,
-            "history" | "ads" | "adFile" | "secret" | "stickers" | "storySelf" | "canPost"
+            "history"
+                | "ads"
+                | "adFile"
+                | "secret"
+                | "stickers"
+                | "storySelf"
+                | "canPost"
+                | "reactionChoices"
+                | "reactionResult"
+                | "reactionPeople"
         ) && key != self.generation as i64
         {
             return;
@@ -187,10 +267,57 @@ impl Engine {
             return;
         }
         if ty(u) == "error" {
+            if matches!(tag, "forwardCheck" | "forwardResult")
+                && (!self.foreground
+                    || key != self.generation as i64
+                    || self.chat != n(&extra[if tag == "forwardCheck" { 4 } else { 2 }]))
+            {
+                return;
+            }
             self.td_error(u, tag);
             return;
         }
+        if tag == "folderEditor" && ty(u) == "chatFolder" {
+            self.folder_editor(key, u.clone());
+            return;
+        }
         match tag {
+            "reactionPeople"
+                if self.foreground
+                    && ty(u) == "addedReactions"
+                    && self
+                        .history
+                        .rows
+                        .get(&n(&extra[2]))
+                        .is_some_and(|row| row["canViewReactors"] == true) =>
+            {
+                let reactions: Vec<_> = array(&u["reactions"])
+                    .iter()
+                    .map(|r| {
+                        let sender = &r["sender_id"];
+                        let name = match ty(sender) {
+                            "messageSenderChat" => self
+                                .chats
+                                .get(&n(&sender["chat_id"]))
+                                .map(|c| s(&c["title"]))
+                                .unwrap_or("Канал"),
+                            _ => self
+                                .users
+                                .get(&n(&sender["user_id"]))
+                                .map(String::as_str)
+                                .unwrap_or("Пользователь"),
+                        };
+                        json!({"name":name,"type":r["type"]})
+                    })
+                    .collect();
+                self.events.push(json!({"event":"reactionPeople","chat":self.chat,"message":extra[2],
+                    "token":extra[3],"generation":self.generation,"items":reactions,"next":s(&u["next_offset"])}));
+            }
+            "reactionChoices"
+                if self.foreground && self.history.rows.contains_key(&n(&extra[2])) =>
+            {
+                self.events.push(json!({"event":"reactionChoices","chat":self.chat,"message":extra[2],"token":extra[3],"generation":self.generation,"available":u}));
+            }
             "sweep" if self.auth == "Ready" => {
                 // Only old, unclaimed copies. Live sends are already rebound to their new IDs.
                 self.recovering.retain(|path, stale| {
@@ -289,6 +416,41 @@ impl Engine {
                     }
                 }
             }
+            "forwardCheck"
+                if self.foreground
+                    && key == self.generation as i64
+                    && self.chat == n(&extra[4]) =>
+            {
+                let mid = n(&extra[2]);
+                let target = n(&extra[3]);
+                let allowed = self.history.rows.get(&mid).is_some_and(|row| {
+                    row["timed"] != true && row["ephemeral"] != true && row["pending"] != true
+                }) && self
+                    .chats
+                    .get(&self.chat)
+                    .is_some_and(|chat| n(&chat["secret"]) == 0)
+                    && self.chats.get(&target).is_some_and(|chat| {
+                        n(&chat["secret"]) == 0 && chat["write"] == true && n(&chat["order"]) > 0
+                    });
+                if u["can_be_forwarded"] == true && allowed {
+                    self.send(
+                        json!({"@type":"forwardMessages","chat_id":target,"from_chat_id":self.chat,
+                        "message_ids":[mid],"send_copy":false,"remove_caption":false,
+                        "@extra":["forwardResult",self.generation,self.chat]}),
+                    );
+                } else {
+                    self.error("Пересылка этого сообщения недоступна");
+                }
+            }
+            "forwardResult"
+                if self.foreground
+                    && key == self.generation as i64
+                    && self.chat == n(&extra[2]) =>
+            {
+                let ok = array(&u["messages"]).first().is_some_and(|m| !m.is_null());
+                self.events
+                    .push(json!({"event":"forwardResult","chat":self.chat,"ok":ok}));
+            }
             "saveCheck" => {
                 let mid = n(&extra[2]);
                 let info = self.history.rows.get(&mid).map(|row| &row["media"]);
@@ -339,6 +501,7 @@ impl Engine {
     }
     pub fn update(&mut self, u: &V) {
         let kind = ty(u);
+        self.comment_update(u);
         let id = n(&u["chat_id"]);
         if s(&u["@extra"]).starts_with("rustics-call-")
             || matches!(kind, "updateCall" | "updateNewCallSignalingData")
@@ -359,6 +522,30 @@ impl Engine {
         }
         match kind {
             "error" => self.td_error(u, ""),
+            "updateUnreadChatCount" => {
+                if let Some(id) = chat_list_key(&u["chat_list"]) {
+                    let count = n(&u["unread_count"]).max(0);
+                    if self.folder_counts.insert(id, count) != Some(count) {
+                        self.dirty_list = true;
+                    }
+                }
+            }
+            "updateChatFolders" => {
+                self.folders = u["chat_folders"].clone();
+                self.folder_main_position = n(&u["main_chat_list_position"]).max(0) as usize;
+                if self.folder_id > 0
+                    && !array(&self.folders)
+                        .iter()
+                        .any(|f| n(&f["id"]) == self.folder_id)
+                {
+                    self.folder_id = 0;
+                    self.list_generation += 1;
+                    self.loading_list = false;
+                    self.list_end = false;
+                    self.load_list();
+                }
+                self.dirty_list = true;
+            }
             "updateAuthorizationState" => self.authorize(&u["authorization_state"]),
             "updateNotificationGroup"
                 if self.alerts
@@ -417,10 +604,18 @@ impl Engine {
             | "updateChatPermissions" => {
                 if let Some(c) = self.chats.get_mut(&id) {
                     match kind {
-                        "updateChatPosition" if ty(&u["position"]["list"]) == "chatListMain" => {
-                            c["order"] = json!(n(&u["position"]["order"]))
+                        "updateChatPosition" => {
+                            let position = &u["position"];
+                            let mut positions = array(&c["positions"]).to_vec();
+                            positions.retain(|p| p["list"] != position["list"]);
+                            if n(&position["order"]) != 0 {
+                                positions.push(position.clone());
+                            }
+                            c["positions"] = json!(positions);
+                            c["order"] = json!(main_order(&c["positions"]));
                         }
                         "updateChatLastMessage" => {
+                            c["positions"] = u["positions"].clone();
                             c["order"] = json!(main_order(&u["positions"]));
                             c["date"] = json!(n(&u["last_message"]["date"]));
                             if n(&c["secret"]) == 0 {
@@ -439,7 +634,10 @@ impl Engine {
                         "updateChatMessageAutoDeleteTime" => {
                             c["timer"] = json!(n(&u["message_auto_delete_time"]))
                         }
-                        "updateChatDraftMessage" => c["order"] = json!(main_order(&u["positions"])),
+                        "updateChatDraftMessage" => {
+                            c["positions"] = u["positions"].clone();
+                            c["order"] = json!(main_order(&u["positions"]));
+                        }
                         "updateChatPermissions" => {
                             c["write"] = json!(
                                 u["permissions"]["can_send_basic_messages"] == true
@@ -458,10 +656,7 @@ impl Engine {
                                 | "updateChatPermissions"
                                 | "updateChatMessageAutoDeleteTime"
                         );
-                } else if kind == "updateChatPosition"
-                    && n(&u["position"]["order"]) > 0
-                    && ty(&u["position"]["list"]) == "chatListMain"
-                {
+                } else if kind == "updateChatPosition" && n(&u["position"]["order"]) > 0 {
                     self.send(json!({"@type":"getChat","chat_id":id,"@extra":["lookup"]}));
                 }
             }
@@ -529,6 +724,15 @@ impl Engine {
                     self.error("Не удалось отправить сообщение");
                 }
             }
+            "updateMessageInteractionInfo" if id == self.chat => {
+                if let Some(row) = self.history.rows.get_mut(&n(&u["message_id"])) {
+                    row["reactions"] = u["interaction_info"]["reactions"]["reactions"].clone();
+                    row["canViewReactors"] = json!(
+                        u["interaction_info"]["reactions"]["can_get_added_reactions"] == true
+                    );
+                    self.dirty_history = true;
+                }
+            }
             "updateMessageContent" | "updateMessageEdited" if id == self.chat => {
                 if let Some(row) = self.history.rows.get_mut(&n(&u["message_id"])) {
                     if kind == "updateMessageContent" {
@@ -564,11 +768,26 @@ impl Engine {
         if !self.foreground {
             return std::mem::take(&mut self.events);
         }
+        self.flush_comments();
         if self.dirty_list && self.chat == 0 && self.auth == "Ready" {
             let mut list: Vec<&V>;
             if self.query.is_empty() {
-                list = self.chats.values().filter(|c| n(&c["order"]) > 0).collect();
-                list.sort_unstable_by_key(|c| std::cmp::Reverse((n(&c["order"]), n(&c["id"]))));
+                let order = |c: &V| {
+                    array(&c["positions"])
+                        .iter()
+                        .find(|p| match self.folder_id {
+                            -1 => ty(&p["list"]) == "chatListArchive",
+                            0 => ty(&p["list"]) == "chatListMain",
+                            id => {
+                                ty(&p["list"]) == "chatListFolder"
+                                    && n(&p["list"]["chat_folder_id"]) == id
+                            }
+                        })
+                        .map_or(0, |p| n(&p["order"]))
+                };
+                list = self.chats.values().filter(|c| order(c) > 0).collect();
+                list.sort_unstable_by_key(|c| std::cmp::Reverse((order(c), n(&c["id"]))));
+                list.truncate(CHAT_LIMIT);
             } else {
                 list = self
                     .results
@@ -577,6 +796,7 @@ impl Engine {
                     .collect();
             }
             self.events.push(json!({"event":"chats","items":list,"query":self.query,
+                "folders":self.folders,"folder":self.folder_id,"mainPosition":self.folder_main_position,"folderCounts":self.folder_counts,
                 "more":!self.list_end && !self.loading_list && self.query.is_empty() && list.len()<CHAT_LIMIT,
                 "loading":self.loading_list}));
             self.dirty_list = false;

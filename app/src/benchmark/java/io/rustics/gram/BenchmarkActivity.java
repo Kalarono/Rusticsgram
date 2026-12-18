@@ -21,6 +21,10 @@ public final class BenchmarkActivity extends MainActivity {
         super.onStart();
         if(began || Build.VERSION.SDK_INT<24)return;
         began=true;
+        if(getIntent().getBooleanExtra("videoNote",false)){
+            probeVideoNote();
+            return;
+        }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         new Thread(()->{
             long begin=SystemClock.elapsedRealtime();
@@ -50,6 +54,22 @@ public final class BenchmarkActivity extends MainActivity {
             }
             runOnUiThread(this::inboxBench);
         },"bench-td").start();
+    }
+    private void probeVideoNote(){
+        java.io.File directory=getExternalFilesDir(null);
+        java.io.File input=new java.io.File(directory,"video-note-input.mp4");
+        java.io.File output=new java.io.File(directory,"video-note-output.mp4");
+        if(!input.isFile()){
+            Log.i(TAG,"Video note probe waiting for fixture");
+            return;
+        }
+        VideoNoteEncoder.encode(this,input,output,ok->{
+            if(!ok){Log.e(TAG,"Video note export failed");return;}
+            try{
+                UploadFile check=UploadFile.videoNote(output);
+                Log.i(TAG,"Video note export "+output.length()+" bytes");
+            }catch(Exception error){Log.e(TAG,"Video note output rejected",error);}
+        });
     }
     private boolean awaitStage(JSONObject command,String stage) throws JSONException {
         long end=SystemClock.elapsedRealtime()+5000;

@@ -10,6 +10,11 @@ import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewTreeObserver;
+import android.view.TextureView;
+import android.view.Surface;
+import android.view.ViewOutlineProvider;
+import android.graphics.Outline;
+import android.graphics.SurfaceTexture;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -65,7 +70,8 @@ public final class Media {
         String name = file.getName().toLowerCase(java.util.Locale.ROOT);
         boolean photo = "photo".equals(kind);
         boolean webm = "webm".equals(kind);
-        boolean movie = "video".equals(kind) || webm;
+        boolean note = "videoNote".equals(kind);
+        boolean movie = "video".equals(kind) || webm || note;
         boolean voice = "voice".equals(kind);
         boolean sticker = "sticker".equals(kind);
         boolean tgs = "tgs".equals(kind) || sticker && name.endsWith(".tgs");
@@ -106,6 +112,34 @@ public final class Media {
             animation.setCacheComposition(false);
             animation.setFailureListener(error -> fail(token));
             frame.addView(animation, new FrameLayout.LayoutParams(-1, -1));
+        } else if (note) {
+            int side = Math.min(height, activity.getResources().getDisplayMetrics().widthPixels - dp(80));
+            TextureView texture = new TextureView(activity);
+            texture.setOutlineProvider(new ViewOutlineProvider() {
+                @Override public void getOutline(View view, Outline outline) {
+                    outline.setOval(0, 0, view.getWidth(), view.getHeight());
+                }
+            });
+            texture.setClipToOutline(true);
+            frame.addView(texture, new FrameLayout.LayoutParams(side, side, Gravity.CENTER));
+            texture.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+                public void onSurfaceTextureAvailable(SurfaceTexture surface, int w, int h) {
+                    if (token != generation) return;
+                    try {
+                        player = new MediaPlayer();
+                        Surface target = new Surface(surface);
+                        player.setSurface(target);
+                        target.release();
+                        player.setDataSource(file.getAbsolutePath());
+                        player.setOnPreparedListener(mp -> { if(token == generation) { mp.start(); count.run(); } });
+                        player.setOnErrorListener((mp, what, extra) -> { fail(token); return true; });
+                        player.prepareAsync();
+                    } catch (Exception e) { fail(token); }
+                }
+                public void onSurfaceTextureSizeChanged(SurfaceTexture s, int w, int h) { }
+                public boolean onSurfaceTextureDestroyed(SurfaceTexture s) { return true; }
+                public void onSurfaceTextureUpdated(SurfaceTexture s) { }
+            });
         } else if (movie) {
             video = new VideoView(activity);
             frame.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
@@ -171,6 +205,8 @@ public final class Media {
                         main.post(() -> fail(token));
                     }
                 });
+            } else if (note) {
+                // Playback starts after the texture surface becomes available.
             } else if (movie) {
                 if(webm)video.setOnPreparedListener(mp->{mp.setVolume(0,0);mp.setLooping(true);});
                 video.setOnInfoListener((mp, what, extra) -> {

@@ -26,9 +26,10 @@ final class Conversation {
     private final ListView list;
     private final long user;
     private final boolean secret;
+    private final boolean channel;
     private final HashSet<Long> adViews = new HashSet<>();
     private boolean typing, detached;
-    private long typedAt, generation, replyId, token;
+    private long typedAt, generation, replyId, token, reactionToken;
     private String pending, subtitle, keyHash="";
     private int timer;
     private long editId;
@@ -44,6 +45,7 @@ final class Conversation {
         id=chat.optLong("id");
         user=chat.optLong("user");
         secret=chat.optInt("secret")!=0;
+        channel=chat.optBoolean("channel");
         LinearLayout bar=ui.row();
         ui.pad(bar,4,4);
         bar.addView(ui.icon(R.drawable.ic_back,"Назад",host::back));
@@ -61,6 +63,11 @@ final class Conversation {
         heading.addView(status);
         endTyping=()->status.setText(subtitle);
         ui.flex(bar,heading);
+        heading.setMinimumHeight(ui.dp(48));
+        heading.setFocusable(true);
+        heading.setContentDescription("Открыть профиль · "+chat.optString("title"));
+        heading.setOnClickListener(v->host.profile(chat));
+        portrait.setOnClickListener(v->host.profile(chat));
         if(secret)bar.addView(ui.icon(R.drawable.ic_more,"Настройки секретного чата",this::secretMenu));
         if(user>0 && Calls.available()){
             bar.addView(ui.icon(R.drawable.ic_call,"Голосовой звонок",()->
@@ -78,13 +85,15 @@ final class Conversation {
         list.setDividerHeight(0);
         list.setSelector(android.R.color.transparent);
         list.setStackFromBottom(true);
-        list.setBackground(ChatPaper.make(ui));
+        if(AppSettings.preferences(host).getBoolean("chat.pattern",true))list.setBackground(ChatPaper.make(ui));
         list.setClipToPadding(false);
         list.setPadding(0,ui.dp(3),0,ui.dp(7));
         older=ui.button("Предыдущие сообщения",false,()->host.cmd("older"));
         older.setVisibility(View.GONE);
         list.addHeaderView(older,null,false);
         rows=ui.new Rows(true,this::scheduleRead);
+        if(!secret)rows.openReactions=this::chooseReaction;
+        if(channel)rows.openComments=post->host.comments(id,post);
         list.setAdapter(rows);
         list.setOnTouchListener((v,e)->{rows.captureTap(e);return false;});
         list.setOnItemClickListener((parent,v,pos,key)->{
@@ -193,15 +202,23 @@ final class Conversation {
     }
     private void actions(JSONObject item){
         java.util.ArrayList<String> labels=new java.util.ArrayList<>();
+        if(channel && !item.optBoolean("pending"))labels.add("Комментарии");
+        if(!secret && item.optBoolean("canViewReactors"))labels.add("Кто отреагировал");
+        if(!secret && !item.optBoolean("pending"))labels.add("Реакция");
         if(!composeHidden() && pending==null)labels.add("Ответить");
         if(!composeHidden() && pending==null && item.optBoolean("editable") && !item.optBoolean("spoiler") && !secret)
             labels.add("Изменить");
         if(!secret && !item.optBoolean("spoiler"))labels.add("Копировать");
+        if(!secret && !item.optBoolean("pending") && !item.optBoolean("timed") && !item.optBoolean("ephemeral"))labels.add("Переслать");
         if(labels.isEmpty())return;
         new AlertDialog.Builder(host).setItems(labels.toArray(new String[0]),(d,i)->{
             switch(labels.get(i)){
+                case "Комментарии":host.comments(id,item.optLong("id"));break;
+                case "Реакция":chooseReaction(item.optLong("id"));break;
+                case "Кто отреагировал":reactionPeople(item.optLong("id"),"");break;
                 case "Ответить":quote(item);break;
                 case "Копировать":host.cmd("copy","id",item.optLong("id"),"chat",id);break;
+                case "Переслать":host.cmd("forwardList","id",item.optLong("id"),"chat",id);break;
                 case "Изменить":
                     clearReply();
                     editId=item.optLong("id");
@@ -211,6 +228,73 @@ final class Conversation {
                     reply.setVisibility(View.VISIBLE);draft.requestFocus();break;
             }
         }).show();
+    }
+    private void chooseReaction(long message){
+        host.cmd("reactionChoices","chat",id,"id",message,"token",++reactionToken);
+    }
+
+    private void reactionPeople(long message,String offset){
+        host.cmd("reactionPeople","chat",id,"id",message,"offset",offset,"token",++reactionToken);
+    }
+
+    private void showReactionPeople(JSONObject event){
+        long message=event.optLong("message");
+        if(event.optLong("token")!=reactionToken || event.optLong("generation")!=generation || rows.index(message)<0)return;
+        JSONArray people=event.optJSONArray("items");
+        if(people==null || people.length()==0){
+            host.notice("Нет доступных реакций");
+            return;
+        }
+        String[] labels=new String[people.length()];
+        for(int i=0;i<people.length();i++){
+            JSONObject item=people.optJSONObject(i);
+            labels[i]=Reactions.label(item.optJSONObject("type"))+"  "+item.optString("name");
+        }
+        String next=event.optString("next");
+        AlertDialog.Builder list=new AlertDialog.Builder(host).setTitle("Кто отреагировал")
+                .setItems(labels,null).setNegativeButton("Закрыть",null);
+        if(!next.isEmpty())list.setPositiveButton("Ещё",(dialog,choice)->reactionPeople(message,next));
+        list.show();
+    }
+
+    private void forwardChoices(JSONObject e){
+        JSONArray items=e.optJSONArray("items");
+        if(items==null || items.length()==0){host.notice("Нет доступных чатов");return;}
+        android.widget.LinearLayout box=new android.widget.LinearLayout(host);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        android.widget.EditText search=new android.widget.EditText(host);
+        search.setHint("Поиск чата");box.addView(search);
+        android.widget.ListView choices=new android.widget.ListView(host);box.addView(choices);
+        java.util.ArrayList<JSONObject> visible=new java.util.ArrayList<>();
+        java.util.ArrayList<String> names=new java.util.ArrayList<>();
+        android.widget.ArrayAdapter<String> adapter=new android.widget.ArrayAdapter<>(host,android.R.layout.simple_list_item_1,names);
+        choices.setAdapter(adapter);
+        Runnable filter=()->{
+            visible.clear();names.clear();String q=search.getText().toString().toLowerCase(java.util.Locale.ROOT);
+            for(int i=0;i<items.length();i++){
+                JSONObject chat=items.optJSONObject(i);
+                if(chat!=null && chat.optString("title").toLowerCase(java.util.Locale.ROOT).contains(q)){
+                    visible.add(chat);names.add(chat.optString("title"));
+                }
+            }
+            adapter.notifyDataSetChanged();
+        };
+        search.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){filter.run();}
+            public void afterTextChanged(android.text.Editable s){}
+        });
+        filter.run();
+        AlertDialog dialog=new AlertDialog.Builder(host).setTitle("Переслать в чат").setView(box).setNegativeButton("Отмена",null).create();
+        choices.setOnItemClickListener((parent,view,position,rowId)->{
+            JSONObject target=visible.get(position);dialog.dismiss();
+            new AlertDialog.Builder(host).setTitle("Переслать сообщение?")
+                .setMessage("Получатель: "+target.optString("title"))
+                .setNegativeButton("Отмена",null)
+                .setPositiveButton("Переслать",(d,w)->host.cmd("forward","chat",id,"id",e.optLong("message"),
+                    "generation",e.optLong("generation"),"target",target.optLong("id"))).show();
+        });
+        dialog.show();
     }
     private void format(){
         int a=Math.max(0,Math.min(draft.getSelectionStart(),draft.getSelectionEnd()));
@@ -251,6 +335,11 @@ final class Conversation {
         if(detached)host.cmd("latest");
         host.cmd(upload.width>0?"photo":"file","chat",id,"file",upload.file.getAbsolutePath(),
             "width",upload.width,"height",upload.height,"caption",caption,"reply",replyId);
+        clearReply();
+    }
+    void sendVideoNote(UploadFile upload){
+        if(detached)host.cmd("latest");
+        host.cmd("videoNote","chat",id,"file",upload.file.getAbsolutePath(),"duration",upload.duration,"length",upload.width,"reply",replyId);
         clearReply();
     }
     private void clearReply(){
@@ -336,7 +425,9 @@ final class Conversation {
         int offset=anchorView==null?0:anchorView.getTop();
         boolean bottom=rows.getCount()==0 || generation!=e.optLong("generation") ||
                 (!detached && list.getLastVisiblePosition()>=rows.getCount() && start>0);
-        generation=e.optLong("generation");
+        long updatedGeneration=e.optLong("generation");
+        if(generation!=updatedGeneration)reactionToken++;
+        generation=updatedGeneration;
         detached=e.optBoolean("detached");
         older.setVisibility(e.optBoolean("older")&&!e.optBoolean("loading")?View.VISIBLE:View.GONE);
         latest.setVisibility(detached?View.VISIBLE:View.GONE);
@@ -349,6 +440,18 @@ final class Conversation {
 
     void event(JSONObject e){
         switch(e.optString("event")){
+            case "reactionPeople":showReactionPeople(e);break;
+            case "reactionChoices":
+                if(e.optLong("token")!=reactionToken || e.optLong("generation")!=generation)return;
+                int reactionIndex=rows.index(e.optLong("message"));
+                if(reactionIndex<0)return;
+                long reactionMessage=e.optLong("message"), reactionGeneration=generation, requestToken=reactionToken;
+                Reactions.show(host,e.optJSONObject("available"),rows.getItem(reactionIndex).optJSONArray("reactions"),(type,remove)->{
+                    if(requestToken!=reactionToken || reactionGeneration!=generation || rows.index(reactionMessage)<0)return;
+                    host.cmd("reaction","chat",id,"id",reactionMessage,"generation",reactionGeneration,"reaction",type,"remove",remove);
+                });break;
+            case "forwardChoices":forwardChoices(e);break;
+            case "forwardResult":host.notice(e.optBoolean("ok")?"Сообщение отправлено на пересылку":"Не удалось переслать сообщение");break;
             case "copied":
                 host.getSystemService(android.content.ClipboardManager.class).setPrimaryClip(
                     android.content.ClipData.newPlainText("Rusticsgram",e.optString("text")));

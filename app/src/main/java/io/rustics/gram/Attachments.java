@@ -21,7 +21,7 @@ import static io.rustics.gram.Ui.*;
 
 /** A selection belongs to one screen and account. A picker result never sends anything. */
 final class Attachments {
-    private static final int PHOTO=101, FILE=102, STORY=103, SAVE=104;
+    private static final int PHOTO=101, FILE=102, STORY=103, SAVE=104, VIDEO=105, CAMERA=106;
     private final MainActivity host;
     private final Context app;
     private final Ui ui;
@@ -32,6 +32,8 @@ final class Attachments {
     private JSONObject document;
     private Uri destination;
     private long exportTicket;
+    private Runnable cancelVideo;
+    private File videoInput, videoOutput;
     Attachments(MainActivity host){
         this.host=host;
         app=host.getApplicationContext();
@@ -40,9 +42,9 @@ final class Attachments {
     void offer(Conversation target){
         if(!host.canAttach(target))return;
         new AlertDialog.Builder(host).setTitle("Вложение до 32 МиБ")
-                .setItems(new String[]{"Фото со сжатием","Файл без изменений","Недавние стикеры"},(d,i)->{
+                .setItems(new String[]{"Фото со сжатием","Файл без изменений","Недавние стикеры","Выбрать видеокружок","Записать видеокружок"},(d,i)->{
                     if(!host.canAttach(target))return;
-                    if(i==2)host.cmd("stickers");else choose(i==0?PHOTO:FILE,target,0);
+                    if(i==2)host.cmd("stickers");else choose(i==0?PHOTO:i==1?FILE:i==3?VIDEO:CAMERA,target,0);
                 }).show();
     }
     void checkStory(){
@@ -61,8 +63,11 @@ final class Attachments {
         owner=author;
         epoch=host.client.epoch();
         picker=code;
-        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType(code==FILE?"*/*":"image/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        Intent intent=code==CAMERA ? new Intent(android.provider.MediaStore.ACTION_VIDEO_CAPTURE)
+                .putExtra(android.provider.MediaStore.EXTRA_DURATION_LIMIT,60)
+                .putExtra(android.provider.MediaStore.EXTRA_SIZE_LIMIT,32L*1024*1024)
+                : new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(code==FILE?"*/*":code==VIDEO?"video/*":"image/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try {host.startActivityForResult(intent,code);}
         catch(android.content.ActivityNotFoundException | SecurityException ex){
             reset();
@@ -76,6 +81,9 @@ final class Attachments {
     }
     void reset(){
         generation++;
+        if(cancelVideo!=null){cancelVideo.run();cancelVideo=null;}
+        if(videoInput!=null){discardFile(videoInput);videoInput=null;}
+        if(videoOutput!=null){discardFile(videoOutput);videoOutput=null;}
         room=null;
         owner=checkToken=0;
         picker=0;
@@ -101,13 +109,23 @@ final class Attachments {
                 "file",src.optLong("file"),"ticket",exportTicket);
             return;
         }
-        if(uri==null || !valid(ticket)){reset();return;}
+        if(uri==null || !valid(ticket)){
+            boolean camera=code==CAMERA && uri==null;
+            reset();
+            if(camera)host.notice("Запись отменена или камера не вернула видео");
+            return;
+        }
         dialog=new AlertDialog.Builder(host).setMessage("Подготовка вложения…")
                 .setNegativeButton("Отмена",(d,w)->reset()).setOnCancelListener(d->reset()).show();
         Media.DECODER.execute(()->{
             UploadFile upload=null;
             try {
-                upload=UploadFile.prepare(app,uri,code!=FILE,code==STORY);
+                upload=UploadFile.prepare(app,uri,code!=FILE && code!=VIDEO && code!=CAMERA,code==STORY);
+                if(code==VIDEO || code==CAMERA){
+                    UploadFile input=upload;
+                    host.main.post(()->encodeVideo(ticket,input));
+                    return;
+                }
                 Bitmap preview=null;
                 if(code!=FILE){
                     BitmapFactory.Options opts=new BitmapFactory.Options();
@@ -170,6 +188,37 @@ final class Attachments {
     private void discard(UploadFile upload){
         Media.DECODER.execute(()->UploadFile.cleanup(app,upload.file));
     }
+    private void discardFile(File file){ Media.DECODER.execute(()->UploadFile.cleanup(app,file)); }
+    private void encodeVideo(int ticket,UploadFile input){
+        if(!valid(ticket)){discard(input);return;}
+        try {
+            videoInput=input.file;
+            videoOutput=new File(UploadFile.newDirectory(app),"video-note.mp4");
+            File output=videoOutput;
+            cancelVideo=VideoNoteEncoder.encode(app,input.file,output,ok->{
+                if(ticket==generation)cancelVideo=null;
+                if(videoInput==input.file)videoInput=null;
+                discard(input);
+                if(!valid(ticket) || !ok){
+                    if(videoOutput==output)videoOutput=null;
+                    discardFile(output);
+                    if(ticket==generation){reset();host.notice("Не удалось подготовить видеокружок (до 60 секунд и 32 МиБ)");}
+                    return;
+                }
+                Media.DECODER.execute(()->{
+                    try {
+                        UploadFile prepared=UploadFile.videoNote(output);
+                        android.media.MediaMetadataRetriever r=new android.media.MediaMetadataRetriever();
+                        Bitmap preview;
+                        try {r.setDataSource(output.getPath());preview=r.getFrameAtTime(0);}
+                        finally {r.release();}
+                        Bitmap image=preview;
+                        host.main.post(()->{ if(videoOutput==output)videoOutput=null; confirm(ticket,prepared,image,Formatter.formatFileSize(app,output.length())); });
+                    } catch(Exception e){host.main.post(()->{if(videoOutput==output)videoOutput=null;discardFile(output);if(ticket==generation){reset();host.notice("Не удалось подготовить видеокружок");}});}
+                });
+            });
+        } catch(IOException | RuntimeException e){reset();host.notice("Не удалось подготовить видеокружок");}
+    }
     private void confirm(int ticket,UploadFile upload,Bitmap preview,String size){
         if(!valid(ticket)){
             if(ticket==generation)reset();
@@ -188,14 +237,24 @@ final class Attachments {
         if(preview!=null){
             ImageView image=new ImageView(host);
             image.setImageBitmap(preview);
-            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            form.addView(image,FILL,ui.dp(story?260:180));
+            image.setScaleType(upload.duration>0?ImageView.ScaleType.CENTER_CROP:ImageView.ScaleType.FIT_CENTER);
+            if(upload.duration>0){
+                image.setOutlineProvider(new android.view.ViewOutlineProvider(){
+                    @Override public void getOutline(android.view.View view,android.graphics.Outline outline){outline.setOval(0,0,view.getWidth(),view.getHeight());}
+                });
+                image.setClipToOutline(true);
+                LinearLayout.LayoutParams circle=new LinearLayout.LayoutParams(ui.dp(180),ui.dp(180));
+                circle.gravity=android.view.Gravity.CENTER_HORIZONTAL;
+                form.addView(image,circle);
+            } else form.addView(image,FILL,ui.dp(story?260:180));
         }
-        form.addView(ui.text((preview==null?upload.file.getName():"Фото")+" · "+size,14,ui.muted,false));
+        form.addView(ui.text((upload.duration>0?"Видеокружок · "+upload.duration+" с":preview==null?upload.file.getName():"Фото")+" · "+size,14,ui.muted,false));
+        if(upload.duration>0)form.addView(ui.text("Центр кадра обрезан до круга; использованы первые 60 секунд.",13,ui.muted,false));
         ui.gap(form,12);
         EditText caption=ui.field("Подпись",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,story?200:1024);
         caption.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING|EditorInfo.IME_ACTION_DONE);
         form.addView(caption,FILL,WRAP);
+        if(upload.duration>0)caption.setVisibility(android.view.View.GONE);
         boolean[] submitted={false};
         dialog=new AlertDialog.Builder(host).setTitle(story?"Новая история":"Отправить вложение?")
                 .setView(scroll).setNegativeButton("Отмена",null)
@@ -204,6 +263,7 @@ final class Attachments {
                     submitted[0]=true;
                     String text=caption.getText().toString();
                     if(story)host.cmd("postStory","owner",owner,"file",upload.file.getPath(),"caption",text);
+                    else if(upload.duration>0)room.sendVideoNote(upload);
                     else room.sendFile(upload,text);
                 }).create();
         dialog.setOnDismissListener(d->{

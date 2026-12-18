@@ -34,6 +34,8 @@ public class MainActivity extends Activity implements Native.Listener {
     private Ui.Rows rows;
     private ListView chatList;
     private Conversation conversation;
+    private Comments comments;
+    private Profile profile;
     private boolean started, wantStories;
     private boolean openNotificationSettings;
     private long callTarget;
@@ -41,6 +43,7 @@ public class MainActivity extends Activity implements Native.Listener {
     private int firstChat, firstOffset, filter;
     private JSONObject lastList;
     private LinearLayout tabs;
+    private String folderTabState="";
     private final String[] categories={"Все","Непрочитанные","Личные","Группы","Каналы"};
     private String lastQuery = "";
     private final Runnable find = () -> {
@@ -49,6 +52,17 @@ public class MainActivity extends Activity implements Native.Listener {
             cmd("find","value",lastQuery);
         }
     };
+
+    @Override protected void attachBaseContext(android.content.Context base) {
+        String mode=AppSettings.preferences(base).getString("theme","system");
+        if("light".equals(mode) || "dark".equals(mode)){
+            android.content.res.Configuration config=new android.content.res.Configuration();
+            config.uiMode="dark".equals(mode) ? android.content.res.Configuration.UI_MODE_NIGHT_YES
+                    : android.content.res.Configuration.UI_MODE_NIGHT_NO;
+            applyOverrideConfiguration(config);
+        }
+        super.attachBaseContext(base);
+    }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -113,6 +127,8 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     @Override protected void onStop(){
         started=false;
+        closeComments();
+        closeProfile();
         Portrait.scrolling(true);
         calls.background(true);
         attachments.pause();
@@ -161,6 +177,8 @@ public class MainActivity extends Activity implements Native.Listener {
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(),0);
     }
     private void reset(String name,boolean secure){
+        closeComments();
+        closeProfile();
         attachments.reset();
         lastList=null;
         main.removeCallbacks(find);
@@ -311,27 +329,53 @@ public class MainActivity extends Activity implements Native.Listener {
         ArrayList<String> entries=new ArrayList<>();
         for(int i=1;i<=3;i++)entries.add((i==client.slot()?"✓  ":"     ")+"Аккаунт "+i+
                 (i==client.slot()&&!currentName.isEmpty()?" · "+currentName:""));
-        entries.add("MTProto-прокси");
+        entries.add("Настройки");
         if(screen.equals("list")){
-            entries.add("Уведомления и звонки");
-            entries.add(markdown()?"Markdown · включён":"Markdown · выключен");
+            entries.add("Мой профиль");
+            entries.add("Папки");
+            entries.add("Фильтр чатов");
             entries.add("Выйти из аккаунта");
         }
         new AlertDialog.Builder(this).setTitle("Rusticsgram").setItems(entries.toArray(new String[0]),(d,i)->{
             if(i<3) {
                 if(i+1!=client.slot()) switchTo(i+1,false);
-            } else if(i==3)proxy();
-            else if(i==4)toggleAlerts();
-            else if(i==5){boolean next=!markdown();client.prefs.edit().putBoolean("markdown",next).apply();
-                notice(next?"Markdown включён":"Разметка будет отправлена как обычный текст");}
+            } else if(i==3)new AppSettings(this).show(screen.equals("list"));
+            else if(i==4)profile(obj("id",0,"title",currentName.isEmpty()?"Мой профиль":currentName));
+            else if(i==5)manageFolders();
+            else if(i==6)chooseChatFilter();
             else new AlertDialog.Builder(this).setTitle("Выйти из аккаунта?")
                 .setMessage("Секретные чаты этого аккаунта на устройстве будут потеряны.")
                 .setNegativeButton("Отмена",null).setPositiveButton("Выйти",(dd,w)->switchTo(client.slot(),true)).show();
         }).show();
     }
     boolean markdown(){return client.prefs.getBoolean("markdown",true);}
+    void comments(long chat,long post){
+        if(!started || conversation==null || conversation.id!=chat)return;
+        closeComments();
+        comments=new Comments(this,chat,post);
+    }
+
+    private void closeComments(){
+        if(comments!=null){
+            comments.close();
+            comments=null;
+        }
+    }
+
+    void profile(JSONObject chat){
+        if(!started)return;
+        closeProfile();
+        profile=new Profile(this,chat);
+    }
+
+    private void closeProfile(){
+        if(profile!=null){
+            profile.close();
+            profile=null;
+        }
+    }
     private String pendingProvider;
-    private void toggleAlerts(){
+    void toggleAlerts(){
         ArrayList<String> providers=Push.providers(this);
         String mode=Delivery.direct(this)?"Прямое подключение":client.alertsEnabled()?"Пока приложение запущено":"Выключены";
         String state=client.prefs.getString("push.status",mode);
@@ -375,7 +419,7 @@ public class MainActivity extends Activity implements Native.Listener {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},96);
         }else client.delivery(provider);
     }
-    private void proxy(){
+    void proxy(){
         LinearLayout form=ui.col();
         ui.pad(form,22,10);
         EditText host=ui.field("Сервер",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI,255);
@@ -435,22 +479,10 @@ public class MainActivity extends Activity implements Native.Listener {
         HorizontalScrollView strip=new HorizontalScrollView(this);
         strip.setHorizontalScrollBarEnabled(false);
         tabs=ui.row();
+        folderTabState="";
         ui.pad(tabs,7,0);
         strip.addView(tabs,WRAP,WRAP);
-        for(int i=0;i<categories.length;i++){
-            int index=i;
-            TextView tab=ui.text(categories[i],15,ui.muted,true);
-            ui.pad(tab,13,0);tab.setGravity(Gravity.CENTER);
-            tab.setOnClickListener(v->{
-                filter=index;
-                firstChat=firstOffset=0;
-                redrawTabs();
-                if(lastList!=null)list(lastList);
-                chatList.setSelection(0);
-            });
-            tabs.addView(tab,WRAP,ui.dp(46));
-        }
-        redrawTabs();
+        folderTabs(lastList);
         page.addView(strip,FILL,WRAP);
         View rule=new View(this);rule.setBackgroundColor(ui.divider);
         page.addView(rule,FILL,1);
@@ -480,16 +512,80 @@ public class MainActivity extends Activity implements Native.Listener {
         });
         ui.flex(page,chatList);
     }
-    private void redrawTabs(){
-        for(int i=0;i<tabs.getChildCount();i++){
-            TextView tab=(TextView)tabs.getChildAt(i);
-            boolean selected=filter==i;
-            tab.setSelected(selected);
-            tab.setTextColor(selected?ui.accent:ui.muted);
-            android.graphics.drawable.GradientDrawable line=ui.rounded(selected?ui.accent:0,3);
+    private void folderTab(String title,long id,long selected,JSONObject counts){
+        long unread=counts==null?0:counts.optLong(Long.toString(id));
+        String label=unread==0?title:title+"  "+(unread>999?"999+":Long.toString(unread));
+        TextView tab=ui.text(label,15,id==selected?ui.accent:ui.muted,true);
+        if(unread>0)tab.setContentDescription(title+", непрочитанных чатов "+unread);
+        ui.pad(tab,13,0);tab.setGravity(Gravity.CENTER);
+        tab.setSelected(id==selected);
+        if(id==selected){
+            android.graphics.drawable.GradientDrawable line=ui.rounded(ui.accent,3);
             tab.setBackground(new android.graphics.drawable.InsetDrawable(line,ui.dp(10),ui.dp(43),ui.dp(10),0));
             ui.pad(tab,13,0);
         }
+        tab.setOnClickListener(v->{
+            if(id==selected)return;
+            firstChat=firstOffset=0;
+            cmd("folder","id",id);
+        });
+        if(id>0)tab.setOnLongClickListener(v->{cmd("folderEdit","id",id);return true;});
+        tabs.addView(tab,WRAP,ui.dp(46));
+        if(id==selected)tab.post(()->tab.requestRectangleOnScreen(
+                new android.graphics.Rect(0,0,tab.getWidth(),tab.getHeight()),false));
+    }
+    private void folderTabs(JSONObject e){
+        long selected=e==null?0:e.optLong("folder");
+        JSONArray folders=e==null?null:e.optJSONArray("folders");
+        JSONObject counts=e==null?null:e.optJSONObject("folderCounts");
+        int count=folders==null?0:folders.length();
+        int main=e==null?0:Math.min(count,Math.max(0,e.optInt("mainPosition")));
+        String state=selected+"/"+main+"/"+String.valueOf(folders)+"/"+String.valueOf(counts);
+        if(folderTabState.equals(state))return;
+        folderTabState=state;
+        tabs.removeAllViews();
+        for(int i=0;i<=count;i++){
+            if(i==main)folderTab("Все",0,selected,counts);
+            if(i<count){
+                JSONObject folder=folders.optJSONObject(i);
+                if(folder==null)continue;
+                folderTab(folderName(folder),folder.optLong("id"),selected,counts);
+            }
+        }
+        folderTab("Архив",-1,selected,counts);
+    }
+    private static String folderName(JSONObject folder){
+        JSONObject name=folder.optJSONObject("name");
+        JSONObject formatted=name==null?null:name.optJSONObject("text");
+        return formatted==null?"Папка":formatted.optString("text","Папка");
+    }
+
+    private void manageFolders(){
+        JSONArray folders=lastList==null?null:lastList.optJSONArray("folders");
+        ArrayList<String> labels=new ArrayList<>();
+        ArrayList<Long> ids=new ArrayList<>();
+        labels.add("Новая папка");
+        if(folders!=null)for(int i=0;i<folders.length();i++){
+            JSONObject folder=folders.optJSONObject(i);
+            if(folder==null || folder.optLong("id")<=0)continue;
+            labels.add(folderName(folder));
+            ids.add(folder.optLong("id"));
+        }
+        new AlertDialog.Builder(this).setTitle("Папки Telegram").setItems(labels.toArray(new String[0]),(dialog,index)->{
+            if(index==0)cmd("folderNew");
+            else cmd("folderEdit","id",ids.get(index-1));
+        }).setNegativeButton("Закрыть",null).show();
+    }
+
+    void chooseChatFilter(){
+        new AlertDialog.Builder(this).setTitle("Фильтр чатов")
+                .setSingleChoiceItems(categories,filter,(dialog,index)->{
+                    filter=index;
+                    firstChat=firstOffset=0;
+                    if(lastList!=null)list(lastList);
+                    chatList.setSelection(0);
+                    dialog.dismiss();
+                }).setNegativeButton("Отмена",null).show();
     }
     static boolean matches(JSONObject item,int category){
         switch(category){
@@ -513,6 +609,7 @@ public class MainActivity extends Activity implements Native.Listener {
             return;
         }
         lastList=e;
+        folderTabs(e);
         JSONArray items=e.optJSONArray("items");
         if(filter==0)rows.set(items);
         else {
@@ -638,8 +735,18 @@ public class MainActivity extends Activity implements Native.Listener {
                     conversation=new Conversation(this,page,chat);
                 }
                 conversation.render(e);break;
-            case "sent":case "typing":case "stickers":case "copied":
+            case "sent":case "typing":case "stickers":case "copied":case "forwardChoices":case "forwardResult":
+            case "reactionChoices":case "reactionPeople":
                 if(conversation!=null && conversation.id==e.optLong("chat"))conversation.event(e);
+                break;
+            case "profile":
+                if(profile!=null)profile.update(e);
+                break;
+            case "commentThread":case "commentError":case "commentSent":case "commentPageError":
+                if(comments!=null)comments.event(e);
+                break;
+            case "folderEditor":
+                if(screen.equals("list"))FolderEditor.show(this,e);
                 break;
             case "call":calls.update(e.optJSONObject("value"));break;
             case "pickStory":attachments.storyAllowed(e);break;
