@@ -61,7 +61,9 @@ impl Engine {
         let id = n(&m["id"]);
         if id == 0
             || self.chat == 0
+            || self.checking_forum
             || n(&m["chat_id"]) != self.chat
+            || !self.matches_topic(&m["topic_id"])
             || self.history.deleted.contains(&id)
         {
             return;
@@ -200,6 +202,10 @@ impl Engine {
             self.profile_response(u);
             return;
         }
+        if matches!(tag, "forumCheck" | "forumPage" | "forumCount") {
+            self.forum_response(u);
+            return;
+        }
         if tag == "avatar" {
             let file = n(&extra[2]);
             let current = self
@@ -303,25 +309,30 @@ impl Engine {
                 let sticker = array(&u["stickers"])
                     .iter()
                     .find(|st| n(&st["full_type"]["custom_emoji_id"]) == n(&extra[2]));
-                let file = sticker.and_then(|st| {
+                let candidate = sticker.and_then(|st| {
                     let thumb = &st["thumbnail"];
                     if matches!(
                         ty(&thumb["format"]),
-                        "thumbnailFormatWebp" | "thumbnailFormatJpeg"
+                        "thumbnailFormatWebp" | "thumbnailFormatJpeg" | "thumbnailFormatPng"
                     ) && n(&thumb["file"]["id"]) != 0
+                        && n(&thumb["file"]["size"]) <= 131072
+                        && n(&thumb["file"]["expected_size"]) <= 131072
                     {
-                        Some(&thumb["file"])
-                    } else if ty(&st["format"]) == "stickerFormatWebp" {
-                        Some(&st["sticker"])
+                        Some((&thumb["file"], "image"))
+                    } else if matches!(
+                        ty(&st["format"]),
+                        "stickerFormatWebp" | "stickerFormatTgs" | "stickerFormatWebm"
+                    ) {
+                        Some((&st["sticker"], ty(&st["format"])))
                     } else {
                         None
                     }
                 });
-                if let Some(file) = file.filter(|f| {
+                if let Some((file, format)) = candidate.filter(|(f, _)| {
                     n(&f["id"]) != 0 && n(&f["size"]) <= 131072 && n(&f["expected_size"]) <= 131072
                 }) {
                     self.send(json!({"@type":"downloadFile","file_id":file["id"],"priority":1,"offset":0,"limit":131072,"synchronous":true,
-                        "@extra":["emojiThumbFile",extra[1],extra[2]]}));
+                        "@extra":["emojiThumbFile",extra[1],extra[2],format]}));
                 } else {
                     self.events.push(
                         json!({"event":"emojiThumb","token":extra[1],"emoji":extra[2],"path":""}),
@@ -336,7 +347,7 @@ impl Engine {
                         ""
                     };
                 self.events.push(
-                    json!({"event":"emojiThumb","token":extra[1],"emoji":extra[2],"path":path}),
+                    json!({"event":"emojiThumb","token":extra[1],"emoji":extra[2],"path":path,"format":extra[3]}),
                 );
             }
             "reactionPeople"
@@ -762,7 +773,13 @@ impl Engine {
                     self.send(json!({"@type":"getChat","chat_id":id,"@extra":["lookup"]}));
                 }
             }
-            "updateChatAction" if self.chat == id => {
+            "updateForumTopic" | "updateForumTopicInfo" => self.update_forum(u),
+            "updateSupergroup" => self.update_forum_member(&u["supergroup"]),
+            "updateChatAction"
+                if self.chat == id
+                    && !self.checking_forum
+                    && self.matches_topic(&u["topic_id"]) =>
+            {
                 self.events.push(json!({"event":"typing","chat":id,"active":ty(&u["action"])=="chatActionTyping"}));
             }
             "updateFile"
@@ -809,6 +826,7 @@ impl Engine {
             }
             "updateNewMessage" => {
                 let m = &u["message"];
+                self.forum_message(m);
                 if ty(&m["sending_state"]) == "messageSendingStatePending" {
                     self.restore_upload(m, false);
                 }
@@ -816,6 +834,9 @@ impl Engine {
             }
             "updateMessageSendSucceeded" | "updateMessageSendFailed" => {
                 let m = &u["message"];
+                if kind == "updateMessageSendSucceeded" {
+                    self.forum_message(m);
+                }
                 let old = n(&u["old_message_id"]);
                 self.done_upload(n(&m["chat_id"]), old);
                 if n(&m["chat_id"]) == self.chat {
@@ -871,6 +892,7 @@ impl Engine {
             return std::mem::take(&mut self.events);
         }
         self.flush_comments();
+        self.flush_forum();
         if self.dirty_list && self.chat == 0 && self.auth == "Ready" {
             let mut list: Vec<&V>;
             if self.query.is_empty() {
@@ -921,8 +943,20 @@ impl Engine {
             self.events.push(json!({"event":"stories","items":items}));
             self.dirty_stories = false;
         }
-        if self.dirty_history && self.chat != 0 {
+        if self.dirty_history
+            && self.chat != 0
+            && !self.checking_forum
+            && (self.forum.is_none() || self.topic_id() != 0)
+        {
             if let Some(chat) = self.chats.get(&self.chat) {
+                let mut chat = chat.clone();
+                if let Some(topic) = self.topic_snapshot() {
+                    chat["title"] = topic["title"].clone();
+                    chat["outbox"] = topic["outbox"].clone();
+                    if self.topic_read_only(topic) {
+                        chat["write"] = json!(false);
+                    }
+                }
                 let rows = self.timeline();
                 let (state, fingerprint) = self
                     .secret
@@ -932,7 +966,7 @@ impl Engine {
                 self.events.push(
                     json!({"event":"history","chat":chat,"secretState":state,"keyHash":fingerprint,
                     "items":rows,"older":self.history.older,"loading":self.history.loading,
-                    "detached":self.history.detached,"generation":self.generation}),
+                    "detached":self.history.detached,"generation":self.generation,"topic":self.topic_id()}),
                 );
             }
             self.dirty_history = false;

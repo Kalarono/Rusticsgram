@@ -34,6 +34,8 @@ public class MainActivity extends Activity implements Native.Listener {
     private Ui.Rows rows;
     private ListView chatList;
     private Conversation conversation;
+    private ForumTopics forum;
+    private long roomTopic;
     private Comments comments;
     private Profile profile;
     private boolean started, wantStories;
@@ -151,9 +153,11 @@ public class MainActivity extends Activity implements Native.Listener {
     @Override public void onBackPressed(){back();}
     void back(){
         if(conversation!=null){
-            media.close();
+            pauseMedia();
             conversation.pause();
             hideKeyboard();
+            cmd("back");
+        } else if(forum!=null){
             cmd("back");
         } else if(screen.equals("list") && search!=null && search.length()>0){
             search.setText("");
@@ -165,7 +169,9 @@ public class MainActivity extends Activity implements Native.Listener {
         JSONObject data = obj(fields);
         try {data.put("cmd",command);
             if(command.equals("text") || command.equals("edit") || command.equals("file") || command.equals("photo"))
-                data.put("markdown",markdown());} catch(JSONException e){throw new AssertionError(e);}
+                data.put("markdown",markdown());
+            if(roomTopic!=0)data.put("topic",roomTopic);
+        } catch(JSONException e){throw new AssertionError(e);}
         client.submit(data);
     }
     void notice(String t) {
@@ -184,6 +190,8 @@ public class MainActivity extends Activity implements Native.Listener {
         main.removeCallbacks(find);
         if (conversation!=null) conversation.pause();
         conversation=null;
+        forum=null;
+        roomTopic=0;
         if (secure) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
         error=null;
@@ -490,6 +498,38 @@ public class MainActivity extends Activity implements Native.Listener {
         ui.pad(empty,16,30);
         page.addView(empty,FILL,WRAP);
         chatList=ui.list();
+        chatList.setOnTouchListener(new View.OnTouchListener(){
+            float x,y;
+            boolean horizontal,vertical;
+            @Override public boolean onTouch(View view,android.view.MotionEvent event){
+                switch(event.getActionMasked()){
+                    case android.view.MotionEvent.ACTION_DOWN:
+                        x=event.getX();y=event.getY();horizontal=vertical=false;return false;
+                    case android.view.MotionEvent.ACTION_MOVE:
+                        float dx=event.getX()-x,dy=event.getY()-y;
+                        int slop=android.view.ViewConfiguration.get(MainActivity.this).getScaledTouchSlop();
+                        if(!horizontal && !vertical && Math.max(Math.abs(dx),Math.abs(dy))>slop){
+                            if(Math.abs(dx)>Math.abs(dy)*1.5f){
+                                horizontal=true;
+                                android.view.MotionEvent cancel=android.view.MotionEvent.obtain(event);
+                                cancel.setAction(android.view.MotionEvent.ACTION_CANCEL);
+                                chatList.onTouchEvent(cancel);cancel.recycle();
+                            }else vertical=true;
+                        }
+                        return horizontal;
+                    case android.view.MotionEvent.ACTION_UP:
+                        if(horizontal){
+                            float distance=event.getX()-x;
+                            if(Math.abs(distance)>ui.dp(72))swipeFolder(distance<0?1:-1);
+                            horizontal=false;return true;
+                        }
+                        return false;
+                    case android.view.MotionEvent.ACTION_CANCEL:
+                        boolean consumed=horizontal;horizontal=false;return consumed;
+                    default:return horizontal;
+                }
+            }
+        });
         rows=ui.new Rows(false);
         more=ui.button("Загрузить ещё",false,()->cmd("more"));
         more.setVisibility(View.GONE);
@@ -518,6 +558,7 @@ public class MainActivity extends Activity implements Native.Listener {
         if(unread>0)tab.setContentDescription(title+", непрочитанных чатов "+unread);
         ui.pad(tab,13,0);tab.setGravity(Gravity.CENTER);
         tab.setSelected(id==selected);
+        tab.setTag(id);
         if(id==selected){
             android.graphics.drawable.GradientDrawable line=ui.rounded(ui.accent,3);
             tab.setBackground(new android.graphics.drawable.InsetDrawable(line,ui.dp(10),ui.dp(43),ui.dp(10),0));
@@ -532,6 +573,18 @@ public class MainActivity extends Activity implements Native.Listener {
         tabs.addView(tab,WRAP,ui.dp(46));
         if(id==selected)tab.post(()->tab.requestRectangleOnScreen(
                 new android.graphics.Rect(0,0,tab.getWidth(),tab.getHeight()),false));
+    }
+    private void swipeFolder(int direction){
+        if(lastList==null || !lastQuery.isEmpty())return;
+        long selected=lastList.optLong("folder");
+        for(int i=0;i<tabs.getChildCount();i++){
+            View tab=tabs.getChildAt(i);
+            if(tab.getTag() instanceof Long && ((Long)tab.getTag())==selected){
+                int next=i+direction;
+                if(next>=0 && next<tabs.getChildCount())tabs.getChildAt(next).performClick();
+                return;
+            }
+        }
     }
     private void folderTabs(JSONObject e){
         long selected=e==null?0:e.optLong("folder");
@@ -658,6 +711,10 @@ public class MainActivity extends Activity implements Native.Listener {
         return started && !isFinishing() && !isDestroyed() && conversation==room &&
                 (room==null ? screen.equals("list") : room.canAttach());
     }
+
+    boolean showsForum(ForumTopics pane){
+        return started && forum==pane && !isFinishing();
+    }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
         attachments.result(requestCode,resultCode==RESULT_OK && data!=null ? data.getData() : null);
@@ -727,10 +784,20 @@ public class MainActivity extends Activity implements Native.Listener {
             case "me":currentName=e.optString("name");break;
             case "proxy":Toast.makeText(this,e.optBoolean("active")?"Прокси включён":"Прокси отключён",Toast.LENGTH_SHORT).show();break;
             case "chats":list(e);break;
+            case "forum":
+                long forumChat=e.optLong("chat");
+                if(forum==null || forum.chat!=forumChat){
+                    if(conversation!=null)pauseMedia();
+                    reset("forum",false);
+                    forum=new ForumTopics(this,page,forumChat);
+                }
+                forum.render(e);break;
             case "history":
                 JSONObject chat=e.optJSONObject("chat");
-                if(conversation==null || conversation.id!=chat.optLong("id")){
+                long topic=e.optLong("topic");
+                if(conversation==null || conversation.id!=chat.optLong("id") || roomTopic!=topic){
                     reset("room",chat.optInt("secret")!=0);
+                    roomTopic=topic;
                     conversation=new Conversation(this,page,chat);
                 }
                 conversation.render(e);break;

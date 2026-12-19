@@ -16,6 +16,11 @@ if (!sample && (!(apiId ==~ /[1-9][0-9]{0,9}/) || apiId.toLong() > Integer.MAX_V
 // Never ship this pair in a public release.
 def testId = '17349'
 def testHash = '344583e45741c457fe1862106095a5eb'
+def releaseStore = System.getenv('RUSTICSGRAM_KEYSTORE') ?: local.getProperty('release.storeFile', '')
+def releaseStorePassword = System.getenv('RUSTICSGRAM_STORE_PASSWORD')
+def releaseKeyAlias = System.getenv('RUSTICSGRAM_KEY_ALIAS') ?: local.getProperty('release.keyAlias', '')
+def releaseKeyPassword = System.getenv('RUSTICSGRAM_KEY_PASSWORD')
+def releaseSigningReady = releaseStore && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
 android {
     namespace 'io.rustics.gram'
     compileSdk 37
@@ -26,8 +31,8 @@ android {
         applicationId 'io.rustics.gram'
         minSdk 23
         targetSdk 36
-        versionCode 4
-        versionName '0.4.0'
+        versionCode 5
+        versionName '0.5.0-alpha.1'
         buildConfigField 'int', 'TELEGRAM_API_ID', sample ? testId : apiId
         buildConfigField 'String', 'TELEGRAM_API_HASH', '"' + (sample ? testHash : apiHash) + '"'
         buildConfigField 'boolean', 'SAMPLE_API', sample.toString()
@@ -49,10 +54,21 @@ android {
             universalApk false
         }
     }
+    signingConfigs {
+        if (releaseSigningReady) {
+            publicRelease {
+                storeFile rootProject.file(releaseStore)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled true
             shrinkResources true
+            if (releaseSigningReady) signingConfig signingConfigs.publicRelease
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
         preview {
@@ -107,6 +123,9 @@ tasks.matching { it.name ==~ /pre(Lite|Calls)ReleaseBuild/ }.configureEach {
     doFirst {
         if (sample || apiId == testId || apiHash.equalsIgnoreCase(testHash)) {
             throw new GradleException('Public release requires your own Telegram application credentials')
+        }
+        if (!releaseSigningReady || !rootProject.file(releaseStore).isFile()) {
+            throw new GradleException('Public release requires a stable release keystore')
         }
     }
 }

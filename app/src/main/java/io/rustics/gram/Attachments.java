@@ -68,6 +68,12 @@ final class Attachments {
                 .putExtra(android.provider.MediaStore.EXTRA_SIZE_LIMIT,32L*1024*1024)
                 : new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                 .setType(code==FILE?"*/*":code==VIDEO?"video/*":"image/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if(code==PHOTO || code==STORY){
+            Intent photoPicker=new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType("image/*")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            try {host.startActivityForResult(photoPicker,code);return;}
+            catch(android.content.ActivityNotFoundException | SecurityException ignored){}
+        }
         try {host.startActivityForResult(intent,code);}
         catch(android.content.ActivityNotFoundException | SecurityException ex){
             reset();

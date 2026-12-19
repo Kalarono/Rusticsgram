@@ -38,9 +38,16 @@ final class Conversation {
     private final Runnable stopTyping = () -> typing(false);
     private final Runnable endTyping;
     private final Runnable checkVisible = this::visible;
-    private static final class CustomEmoji extends android.text.style.BackgroundColorSpan {
-        final String id, fallback;
-        CustomEmoji(String id,String fallback){super(0x3371bca0);this.id=id;this.fallback=fallback;}
+    private static final class CustomEmoji extends RichText.EmojiImage {
+        final String fallback;
+        CustomEmoji(TextView view,String id,String fallback){super(view,id);this.fallback=fallback;}
+        @Override public int getSize(android.graphics.Paint paint,CharSequence text,int start,int end,android.graphics.Paint.FontMetricsInt fm){
+            return text.subSequence(start,end).toString().equals(fallback) ? super.getSize(paint,text,start,end,fm) : (int)Math.ceil(paint.measureText(text,start,end));
+        }
+        @Override public void draw(android.graphics.Canvas canvas,CharSequence text,int start,int end,float x,int top,int y,int bottom,android.graphics.Paint paint){
+            if(!text.subSequence(start,end).toString().equals(fallback))canvas.drawText(text,start,end,x,y,paint);
+            else super.draw(canvas,text,start,end,x,top,y,bottom,paint);
+        }
     }
 
     Conversation(MainActivity host,LinearLayout page,JSONObject chat) {
@@ -262,7 +269,7 @@ final class Conversation {
             if(type==null || !type.optString("@type").equals("textEntityTypeCustomEmoji"))continue;
             int start=entity.optInt("offset",-1), length=entity.optInt("length",0);
             if(start<0 || length<=0 || start>text.length() || length>text.length()-start)continue;
-            text.setSpan(new CustomEmoji(type.optString("custom_emoji_id"),text.subSequence(start,start+length).toString()),start,start+length,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            text.setSpan(new CustomEmoji(draft,type.optString("custom_emoji_id"),text.subSequence(start,start+length).toString()),start,start+length,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
     }
     private void deleteChoices(JSONObject e){
@@ -422,7 +429,7 @@ final class Conversation {
         int a=Math.max(0,Math.min(draft.getSelectionStart(),draft.getSelectionEnd()));
         int b=Math.max(a,Math.max(draft.getSelectionStart(),draft.getSelectionEnd()));
         text.replace(a,b,value);
-        if(customId!=null)text.setSpan(new CustomEmoji(customId,value),a,a+value.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if(customId!=null)text.setSpan(new CustomEmoji(draft,customId,value),a,a+value.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         draft.setSelection(a+value.length());draft.requestFocus();
     }
     private void emojiPicker(){
@@ -430,6 +437,46 @@ final class Conversation {
         new AlertDialog.Builder(host).setTitle("Emoji").setItems(choices,(d,i)->{
             if(i==choices.length-1)host.cmd("emojiSets","chat",id);else insertEmoji(choices[i],null);
         }).show();
+    }
+
+    private void showCustomEmoji(JSONArray items){
+        BaseAdapter adapter=new BaseAdapter(){
+            @Override public int getCount(){return items.length();}
+            @Override public JSONObject getItem(int position){return items.optJSONObject(position);}
+            @Override public long getItemId(int position){return position;}
+            @Override public View getView(int position,View convert,ViewGroup parent){
+                TextView row=convert instanceof TextView ? (TextView)convert : ui.text("",24,ui.ink,false);
+                ui.pad(row,24,10);
+                row.setMinHeight(ui.dp(48));
+                JSONObject item=getItem(position);
+                String fallback=emojiFallback(item);
+                SpannableString visual=new SpannableString(fallback);
+                String customId=item.optString("customId","");
+                if(validCustomId(customId)){
+                    visual.setSpan(new RichText.EmojiImage(row,customId),0,visual.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
+                row.setText(visual);
+                row.setContentDescription("Эмодзи "+fallback+" · "+(position+1));
+                return row;
+            }
+        };
+        long openedGeneration=generation;
+        new AlertDialog.Builder(host).setTitle("Выберите эмодзи").setAdapter(adapter,(dialog,index)->{
+            if(generation!=openedGeneration || !host.canAttach(this))return;
+            JSONObject item=items.optJSONObject(index);
+            String customId=item.optString("customId","");
+            if(validCustomId(customId))insertEmoji(emojiFallback(item),customId);
+            else host.notice("Эмодзи недоступен");
+        }).show();
+    }
+
+    private static String emojiFallback(JSONObject item){
+        String text=item.optString("emoji","");
+        return text.isEmpty()?"✨":text;
+    }
+
+    private static boolean validCustomId(String value){
+        return !value.isEmpty() && !value.equals("null") && !value.equals("0");
     }
     private void send(){
         if(draft.length()==0){if(editId==0)host.microphone(0);else host.notice("Введите текст");return;}
@@ -565,21 +612,7 @@ final class Conversation {
                 if(e.optLong("generation")!=generation)return;
                 JSONArray emojiItems=e.optJSONArray("items");
                 if(emojiItems==null || emojiItems.length()==0){host.notice("В наборе нет emoji");return;}
-                String[] emojiLabels=new String[emojiItems.length()];
-                for(int i=0;i<emojiItems.length();i++)emojiLabels[i]=emojiItems.optJSONObject(i).optString("emoji","✨")+"  ·  "+(i+1);
-                long emojiItemGeneration=generation;
-                new AlertDialog.Builder(host).setTitle("Выберите emoji").setItems(emojiLabels,(d,i)->{
-                    if(generation!=emojiItemGeneration || !host.canAttach(this))return;
-                    JSONObject item=emojiItems.optJSONObject(i);
-                    String customId=item.optString("customId","");
-                    String fallback=item.optString("emoji","");
-                    if(fallback.isEmpty())fallback="✨";
-                    if(customId.isEmpty() || customId.equals("null") || customId.equals("0")){
-                        host.notice("Emoji недоступен");return;
-                    }
-                    insertEmoji(fallback,customId);
-                    host.notice("Кастомный emoji добавлен; отображается обычный символ");
-                }).show();
+                showCustomEmoji(emojiItems);
                 break;
             case "stickerSets":
                 if(e.optLong("generation")!=generation)return;

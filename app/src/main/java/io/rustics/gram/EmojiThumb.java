@@ -76,6 +76,7 @@ final class EmojiThumb {
     }
     static void deliver(JSONObject event){
         String id=event.optString("emoji"), path=event.optString("path");
+        String format=event.optString("format");
         Request r=requests.get(id);
         if(r==null || !r.started || r.decoding || r.token!=event.optLong("token") || r.epoch!=epoch)return;
         if(path.isEmpty()){finish(r,null);return;}
@@ -85,6 +86,9 @@ final class EmojiThumb {
             try {
             File file=new File(path);
             if(file.isFile() && file.length()>0 && file.length()<=131072){
+                if("stickerFormatTgs".equals(format)) bitmap=decodeTgs(file);
+                else if("stickerFormatWebm".equals(format)) bitmap=decodeVideo(path);
+                else {
                 BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
                 BitmapFactory.decodeFile(path,bounds);
                 if(bounds.outWidth>0 && bounds.outHeight>0 && bounds.outWidth<=4096 && bounds.outHeight<=4096){
@@ -93,10 +97,41 @@ final class EmojiThumb {
                     while(bounds.outWidth/opts.inSampleSize>128 || bounds.outHeight/opts.inSampleSize>128)opts.inSampleSize*=2;
                     bitmap=BitmapFactory.decodeFile(path,opts);
                 }
+                }
             }
-            } catch(RuntimeException ignored) { bitmap=null; }
+            } catch(Exception ignored) { bitmap=null; }
             Bitmap result=bitmap;main.post(()->finish(r,result));
         });
+    }
+    private static Bitmap decodeTgs(File file) throws java.io.IOException {
+        java.io.ByteArrayOutputStream data=new java.io.ByteArrayOutputStream();
+        try(java.io.InputStream in=new java.util.zip.GZIPInputStream(new java.io.FileInputStream(file))){
+            byte[] buf=new byte[4096]; int n;
+            while((n=in.read(buf))!=-1){
+                if(data.size()+n>512*1024)return null;
+                data.write(buf,0,n);
+            }
+        }
+        com.airbnb.lottie.LottieComposition composition=com.airbnb.lottie.LottieCompositionFactory
+                .fromJsonStringSync(new String(data.toByteArray(),java.nio.charset.StandardCharsets.UTF_8),null).getValue();
+        if(composition==null || composition.getBounds().width()<=0 || composition.getBounds().height()<=0 ||
+                composition.getBounds().width()>4096 || composition.getBounds().height()>4096)return null;
+        com.airbnb.lottie.LottieDrawable drawable=new com.airbnb.lottie.LottieDrawable();
+        drawable.setComposition(composition);drawable.setProgress(0f);drawable.setBounds(0,0,128,128);
+        Bitmap result=Bitmap.createBitmap(128,128,Bitmap.Config.ARGB_8888);
+        drawable.draw(new android.graphics.Canvas(result));
+        return result;
+    }
+    private static Bitmap decodeVideo(String path){
+        if(android.os.Build.VERSION.SDK_INT<27)return null;
+        android.media.MediaMetadataRetriever video=new android.media.MediaMetadataRetriever();
+        try {
+            video.setDataSource(path);
+            int width=Integer.parseInt(video.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
+            int height=Integer.parseInt(video.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
+            if(width<=0 || height<=0 || width>4096 || height>4096)return null;
+            return video.getScaledFrameAtTime(0,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,128,128);
+        } finally { try {video.release();}catch(Exception ignored){} }
     }
     private static void finish(Request r,Bitmap bitmap){
         if(requests.get(r.id)!=r || r.epoch!=epoch)return;

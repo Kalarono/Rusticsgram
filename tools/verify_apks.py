@@ -41,8 +41,8 @@ def verify_push_receivers(apk):
         sys.exit(f"{apk}: missing sender permission on FCM receiver")
 
 
-def verify(flavor, abi):
-    apk = ROOT / f"app/build/outputs/apk/{flavor}/preview/app-{flavor}-{abi}-preview.apk"
+def verify(flavor, abi, build_type):
+    apk = ROOT / f"app/build/outputs/apk/{flavor}/{build_type}/app-{flavor}-{abi}-{build_type}.apk"
     signature = run("apksigner", "verify", "--verbose", "--print-certs", str(apk))
     if "Verified using v2 scheme (APK Signature Scheme v2): true" not in signature:
         sys.exit(f"Missing APK v2 signature in {apk}")
@@ -80,7 +80,14 @@ def verify(flavor, abi):
 
 
 if __name__ == "__main__":
-    abis = sys.argv[1:] or ["arm64-v8a", "armeabi-v7a"]
-    signatures = {verify(flavor, abi) for abi in abis for flavor in ["lite", "calls"]}
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--release", action="store_true")
+    parser.add_argument("abis", nargs="*")
+    options = parser.parse_args()
+    abis = options.abis or ["arm64-v8a", "armeabi-v7a"]
+    build_type = "release" if options.release else "preview"
+    signatures = {verify(flavor, abi, build_type) for abi in abis for flavor in ["lite", "calls"]}
     if len(signatures) != 1:
-        sys.exit("Preview builds signed with different certificates")
+        sys.exit("APK builds signed with different certificates")

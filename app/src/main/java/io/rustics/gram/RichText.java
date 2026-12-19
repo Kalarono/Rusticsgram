@@ -48,7 +48,7 @@ final class RichText {
         Link(String url) { this.url = url; }
     }
 
-    private static final class EmojiImage extends ReplacementSpan {
+    static class EmojiImage extends ReplacementSpan {
         final String id;
         final java.lang.ref.WeakReference<TextView> view;
         EmojiImage(TextView view,String id){this.view=new java.lang.ref.WeakReference<>(view);this.id=id;}

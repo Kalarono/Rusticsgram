@@ -2,6 +2,7 @@ use crate::model::*;
 use serde_json::{json, Value as V};
 use std::collections::HashMap;
 mod comments;
+mod forum;
 mod markdown;
 mod profile;
 mod sponsored;
@@ -31,6 +32,8 @@ pub struct Engine {
     // Match only paths staged and marked for this account before the process stopped.
     recovering: HashMap<String, bool>,
     chat: i64,
+    forum: Option<forum::Forum>,
+    checking_forum: bool,
     comments: Option<comments::Thread>,
     history: History,
     ads: Vec<V>,
@@ -167,14 +170,20 @@ impl Engine {
         self.history.loading = true;
         self.history.page += 1;
         self.history.deleted.clear();
-        self.send(
-            json!({"@type":"getChatHistory","chat_id":self.chat,"from_message_id":from,
-             "offset":0,"limit":40,"only_local":false,
-             "@extra":["history",self.generation,self.history.page,from]}),
-        );
+        let mut req = json!({"@type":"getChatHistory","chat_id":self.chat,"from_message_id":from,
+            "offset":0,"limit":40,"@extra":["history",self.generation,self.history.page,from]});
+        if self.topic_id() != 0 {
+            req["@type"] = json!("getForumTopicHistory");
+            req["forum_topic_id"] = json!(self.topic_id());
+        } else {
+            req["only_local"] = json!(false);
+        }
+        self.send(req);
     }
     fn leave(&mut self) {
         self.comments = None;
+        self.forum = None;
+        self.checking_forum = false;
         if self.chat != 0 {
             self.send(json!({"@type":"closeChat","chat_id":self.chat,"@extra":["quiet"]}));
         }
@@ -194,6 +203,17 @@ impl Engine {
         self.leave();
         self.chat = id;
         self.send(json!({"@type":"openChat","chat_id":id}));
+        let supergroup = n(&self.chats[&id]["supergroup"]);
+        if supergroup != 0 && self.chats[&id]["channel"] != true {
+            self.checking_forum = true;
+            self.send(json!({"@type":"getSupergroup","supergroup_id":supergroup,"@extra":["forumCheck",self.generation]}));
+        } else {
+            self.open_history();
+        }
+    }
+
+    fn open_history(&mut self) {
+        let id = self.chat;
         self.history_page(0);
         if self.chats[&id]["channel"] == true {
             self.send(json!({"@type":"getChatSponsoredMessages","chat_id":id,"@extra":["ads",self.generation]}));
@@ -251,7 +271,15 @@ impl Engine {
 
     fn compose(&mut self, c: &V) {
         let id = self.chat;
-        if id == 0 || n(&c["chat"]) != id {
+        if id == 0
+            || n(&c["chat"]) != id
+            || n(&c["topic"]) != self.topic_id()
+            || self.checking_forum
+            || (self.forum.is_some() && self.topic_id() == 0)
+            || self
+                .topic_snapshot()
+                .is_some_and(|topic| self.topic_read_only(topic))
+        {
             self.reject_send(c);
             return;
         }
@@ -351,7 +379,7 @@ impl Engine {
         let mut req = if c["cmd"] == "edit" {
             json!({"@type":"editMessageText","chat_id":id,"message_id":c["id"],"input_message_content":input,"@extra":extra})
         } else {
-            json!({"@type":"sendMessage","chat_id":id,"input_message_content":input,"@extra":extra})
+            json!({"@type":"sendMessage","chat_id":id,"topic_id":self.topic_key(),"input_message_content":input,"@extra":extra})
         };
         if n(&c["reply"]) != 0 {
             req["reply_to"] = json!({"@type":"inputMessageReplyToMessage","message_id":c["reply"]});
@@ -508,8 +536,13 @@ impl Engine {
                 self.send(json!({"@type":"searchPublicChat","username":name,"@extra":["public",self.query]}));
             }
             "open" => self.open(id),
-            "back" => self.leave(),
-            "latest" if self.chat!=0 => self.open(self.chat),
+            "back" => { if !self.back_from_topic() { self.leave(); } }
+            "forumPage" if self.chat==n(&c["chat"]) && self.generation==c["generation"].as_u64().unwrap_or_default() =>
+                self.forum_page(c["refresh"]==true),
+            "forumOpen" if self.foreground && self.chat==n(&c["chat"]) && self.topic_id()==0
+                && self.generation==c["generation"].as_u64().unwrap_or_default() => self.open_topic(id),
+            "latest" if self.topic_id()!=0 => self.open_topic(self.topic_id()),
+            "latest" if self.chat!=0 && self.forum.is_none() => self.open(self.chat),
             "older" if self.history.older && !self.history.loading => {
                 if let Some((&first,_))=self.history.rows.first_key_value() {self.history_page(first);}
             }
@@ -520,12 +553,13 @@ impl Engine {
                 if let Some(latest)=ids.iter().max() {
                     self.history.read = *latest;
                     self.send(json!({"@type":"viewMessages","chat_id":self.chat,"message_ids":ids,
-                        "source":{"@type":"messageSourceChatHistory"},"force_read":true,"@extra":["quiet"]}));
+                        "source":{"@type":if self.topic_id()==0 {"messageSourceChatHistory"} else {"messageSourceForumTopicHistory"}},
+                        "force_read":true,"@extra":["quiet"]}));
                 }
             }
-            "typing" if self.chat!=0 => {
+            "typing" if self.chat!=0 && !self.checking_forum && (self.forum.is_none() || self.topic_id()!=0) => {
                 let action=if c["active"]==true {"chatActionTyping"} else {"chatActionCancel"};
-                self.send(json!({"@type":"sendChatAction","chat_id":self.chat,"action":{"@type":action},"@extra":["quiet"]}));
+                self.send(json!({"@type":"sendChatAction","chat_id":self.chat,"topic_id":self.topic_key(),"action":{"@type":action},"@extra":["quiet"]}));
             }
             "text"|"edit"|"voice"|"videoNote"|"sticker"|"photo"|"file" => self.compose(c),
             "checkStory" if self.chat==0 => {

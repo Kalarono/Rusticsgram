@@ -24,6 +24,29 @@ fn emoji_thumbnail_requests_are_bounded_and_use_static_thumbnail() {
 }
 
 #[test]
+fn emoji_without_thumbnail_requests_bounded_original() {
+    for format in ["stickerFormatTgs", "stickerFormatWebm"] {
+        let mut e = active();
+        e.command(&json!({"cmd":"emojiThumb","emoji":"123","token":17}));
+        let meta = e.requests.last().unwrap().clone();
+        e.update(
+            &json!({"@type":"stickers","@extra":meta["@extra"],"stickers":[{
+            "format":{"@type":format},"full_type":{"custom_emoji_id":"123"},
+            "sticker":{"id":42,"size":100}}]}),
+        );
+        let file = e.requests.last().unwrap().clone();
+        assert_eq!(file["file_id"], 42);
+        assert_eq!(file["limit"], 131072);
+        e.update(&json!({"@type":"file","@extra":file["@extra"],"size":100,
+            "local":{"is_downloading_completed":true,"path":"asset"}}));
+        assert!(e
+            .events
+            .iter()
+            .any(|v| v["event"] == "emojiThumb" && v["format"] == format));
+    }
+}
+
+#[test]
 fn custom_emoji_send_remaps_utf16_offsets_with_markdown() {
     let mut e = active();
     e.chat = 77;
@@ -214,6 +237,120 @@ fn active() -> Engine {
     e.requests.clear();
     e
 }
+#[test]
+fn forum_topics_paginate_and_isolate_history_and_outgoing_messages() {
+    let mut e = active();
+    e.chats.get_mut(&77).unwrap()["supergroup"] = json!(42);
+    e.command(&json!({"cmd":"open","id":77}));
+    let lookup = e.requests.last().unwrap().clone();
+    assert_eq!(ty(&lookup), "getSupergroup");
+    e.update(&json!({"@type":"supergroup","id":42,"is_forum":true,"@extra":lookup["@extra"]}));
+    let first = e.requests.last().unwrap().clone();
+    assert_eq!(ty(&first), "getForumTopics");
+    let generation = e.generation;
+    let mut first_page = json!({"@type":"forumTopics","next_offset_date":4,"next_offset_message_id":40,
+        "next_offset_forum_topic_id":2,"topics":[{"info":{"forum_topic_id":2,"name":"Topic"},"unread_count":3,
+        "last_message":{"id":80}}],"@extra":first["@extra"]});
+    e.update(&first_page);
+    assert!(e
+        .flush()
+        .iter()
+        .any(|v| v["event"] == "forum" && v["more"] == true));
+    e.command(&json!({"cmd":"forumPage","chat":77,"generation":generation,"refresh":true}));
+    first_page["@extra"] = e.requests.last().unwrap()["@extra"].clone();
+    first_page["topics"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"info":{"forum_topic_id":1,"name":"General"}}));
+    e.update(&json!({"@type":"updateForumTopicInfo","info":{"chat_id":77,"forum_topic_id":1,"is_hidden":true}}));
+    e.update(&first_page);
+    assert!(e
+        .flush()
+        .iter()
+        .any(|v| v["event"] == "forum" && v["more"] == true && array(&v["items"]).len() == 1));
+    e.update(
+        &json!({"@type":"updateForumTopic","chat_id":77,"forum_topic_id":2,
+        "last_read_inbox_message_id":0,"is_pinned":true}),
+    );
+    assert!(e
+        .flush()
+        .iter()
+        .any(|v| v["event"] == "forum" && v["items"][0]["unread"] == 3));
+    let mut incoming = msg(77, 82);
+    incoming["topic_id"] = json!({"@type":"messageTopicForum","forum_topic_id":2});
+    incoming["date"] = json!(42);
+    post(&mut e, incoming.clone());
+    post(&mut e, incoming);
+    e.update(
+        &json!({"@type":"updateForumTopic","chat_id":77,"forum_topic_id":2,
+        "last_read_inbox_message_id":80,"is_pinned":true}),
+    );
+    let remaining = e.requests.last().unwrap().clone();
+    assert_eq!(ty(&remaining), "getForumTopic");
+    e.update(
+        &json!({"@type":"forumTopic","last_message":{"id":80},"last_read_inbox_message_id":80,
+        "unread_count":0,"@extra":remaining["@extra"]}),
+    );
+    let remaining = e.requests.last().unwrap().clone();
+    assert_eq!(remaining["@extra"][3], true);
+    e.update(
+        &json!({"@type":"forumTopic","last_message":{"id":82},"last_read_inbox_message_id":80,
+        "unread_count":1,"@extra":remaining["@extra"]}),
+    );
+    assert!(e
+        .flush()
+        .iter()
+        .any(|v| v["event"] == "forum" && v["items"][0]["unread"] == 1));
+    e.command(&json!({"cmd":"forumPage","chat":77,"generation":generation}));
+    let next = e.requests.last().unwrap().clone();
+    assert_eq!(next["offset_forum_topic_id"], 2);
+    e.command(&json!({"cmd":"forumOpen","chat":77,"id":2,"generation":generation}));
+    let history = e.requests.last().unwrap().clone();
+    assert_eq!(ty(&history), "getForumTopicHistory");
+    assert_eq!(history["forum_topic_id"], 2);
+    let mut first_topic = msg(77, 80);
+    first_topic["topic_id"] = json!({"@type":"messageTopicForum","forum_topic_id":2});
+    let mut other_topic = msg(77, 81);
+    other_topic["topic_id"] = json!({"@type":"messageTopicForum","forum_topic_id":3});
+    post(&mut e, first_topic);
+    post(&mut e, other_topic);
+    assert!(e.history.rows.contains_key(&80));
+    assert!(!e.history.rows.contains_key(&81));
+    let mut unread = msg(77, 83);
+    unread["topic_id"] = json!({"@type":"messageTopicForum","forum_topic_id":2});
+    post(&mut e, unread);
+    e.command(&json!({"cmd":"seen","chat":77,"ids":[80,81,83]}));
+    assert_eq!(e.requests.last().unwrap()["message_ids"], json!([83]));
+    assert_eq!(
+        ty(&e.requests.last().unwrap()["source"]),
+        "messageSourceForumTopicHistory"
+    );
+    e.command(&json!({"cmd":"text","chat":77,"topic":2,"text":"hi","token":1}));
+    let send = e.requests.last().unwrap();
+    assert_eq!(send["topic_id"]["forum_topic_id"], 2);
+    e.update(
+        &json!({"@type":"updateForumTopicInfo","info":{"chat_id":77,"forum_topic_id":2,
+        "name":"New title","is_closed":true}}),
+    );
+    e.requests.clear();
+    e.command(&json!({"cmd":"text","chat":77,"topic":2,"text":"closed","token":2}));
+    assert!(e.requests.is_empty());
+    e.update(&json!({"@type":"updateSupergroup","supergroup":{"id":42,
+        "status":{"@type":"chatMemberStatusAdministrator","rights":{"can_manage_topics":true}}}}));
+    e.command(&json!({"cmd":"text","chat":77,"topic":2,"text":"admin","token":3}));
+    assert_eq!(ty(e.requests.last().unwrap()), "sendMessage");
+    e.update(&json!({"@type":"updateForumTopicInfo","info":{"chat_id":77,"forum_topic_id":2,"is_hidden":true}}));
+    assert_eq!(e.chat, 77);
+    assert_eq!(e.topic_id(), 0);
+    assert!(e
+        .flush()
+        .iter()
+        .any(|v| v["event"] == "forum" && v["items"] == json!([])));
+    e.requests.clear();
+    e.command(&json!({"cmd":"text","chat":77,"topic":2,"text":"stale","token":4}));
+    assert!(e.requests.is_empty());
+}
+
 fn open(e: &mut Engine, id: i64) -> V {
     e.command(&json!({"cmd":"open","id":id}));
     e.requests.last().unwrap()["@extra"].clone()

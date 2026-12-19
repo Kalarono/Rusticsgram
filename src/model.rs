@@ -142,7 +142,7 @@ pub fn chat(c: &V) -> V {
         "avatarFile": n(&c["photo"]["small"]["id"]),
         "outbox": n(&c["last_read_outbox_message_id"]),
         "id": n(&c["id"]), "title": clip(s(&c["title"]), 128),
-        "user": n(&t["user_id"]), "secret": n(&t["secret_chat_id"]),
+        "user": n(&t["user_id"]), "secret": n(&t["secret_chat_id"]), "supergroup": n(&t["supergroup_id"]),
         "timer": n(&c["message_auto_delete_time"]),
         "channel": t["is_channel"] == true, "unread": n(&c["unread_count"]),
         "order": main_order(&c["positions"]), "positions": c["positions"], "date": n(&last["date"]),

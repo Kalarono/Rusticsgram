@@ -247,7 +247,7 @@ final class Native {
                     android.util.Log.i("RusticsDelivery","TDLib online in foreground");
             }
         }
-        if (type.equals("chats") || type.equals("history")) screen = e;
+        if (type.equals("chats") || type.equals("history") || type.equals("forum")) screen = e;
         if (listener != null) listener.onEvent(e);
         else if (type.equals("sent")) deferredSent=e;
         else if (type.equals("call")) {

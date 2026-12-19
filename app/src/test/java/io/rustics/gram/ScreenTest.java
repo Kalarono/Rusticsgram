@@ -31,6 +31,13 @@ public class ScreenTest {
         JSONObject lastComment;
         JSONObject lastDeleteChoices;
         JSONObject lastDelete;
+        boolean noPhotoPicker;
+        @Override public void startActivityForResult(android.content.Intent intent,int request){
+            if(noPhotoPicker && android.provider.MediaStore.ACTION_PICK_IMAGES.equals(intent.getAction())){
+                throw new android.content.ActivityNotFoundException();
+            }
+            super.startActivityForResult(intent,request);
+        }
         @Override void cmd(String command,Object... fields){
             if(command.equals("file") || command.equals("photo") || command.equals("postStory")){
                 uploads++;
@@ -299,6 +306,23 @@ public class ScreenTest {
         text.layout(0,5,150,95);
         assertTrue(Sponsored.visible(text));
     }
+    @Test public void usesSystemPhotoPickerWithDocumentFallback(){
+        OfflineActivity host=controller.get();
+        JSONObject chat=obj("id",7,"title","Диалог","user",42,"write",true);
+        host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",1));
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        ShadowActivity shadow=Shadow.extract(host);
+        for(boolean unavailable:new boolean[]{false,true}){
+            host.noPhotoPicker=unavailable;
+            host.attachments.offer(room);
+            Shadow.<ShadowAlertDialog>extract(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(0);
+            ShadowActivity.IntentForResult picker=shadow.getNextStartedActivityForResult();
+            assertEquals(unavailable?android.content.Intent.ACTION_OPEN_DOCUMENT:
+                    android.provider.MediaStore.ACTION_PICK_IMAGES,picker.intent.getAction());
+            assertEquals("image/*",picker.intent.getType());
+        }
+    }
+
     @Test public void documentPickerRequiresConfirmationAndCannotSendToAnotherChat(){
         OfflineActivity host=controller.get();
         JSONObject chat=obj("id",7,"title","Диалог","user",42,"write",true);
