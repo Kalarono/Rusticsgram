@@ -29,15 +29,19 @@ final class Conversation {
     private final boolean channel;
     private final HashSet<Long> adViews = new HashSet<>();
     private boolean typing, detached;
-    private long typedAt, generation, replyId, token, reactionToken;
+    private long typedAt, generation, replyId, token, reactionToken, deleteToken;
     private String pending, subtitle, keyHash="";
     private int timer;
     private long editId;
-    private String beforeEdit;
+    private CharSequence beforeEdit;
     private final Portrait portrait;
     private final Runnable stopTyping = () -> typing(false);
     private final Runnable endTyping;
     private final Runnable checkVisible = this::visible;
+    private static final class CustomEmoji extends android.text.style.BackgroundColorSpan {
+        final String id, fallback;
+        CustomEmoji(String id,String fallback){super(0x3371bca0);this.id=id;this.fallback=fallback;}
+    }
 
     Conversation(MainActivity host,LinearLayout page,JSONObject chat) {
         this.host=host;
@@ -103,7 +107,8 @@ final class Conversation {
         });
         list.setOnItemLongClickListener((parent,v,pos,key)->{
             JSONObject item=rows.getItem(pos-1);
-            if(item==null || item.optBoolean("ad") || item.optBoolean("ephemeral") || item.optBoolean("timed"))return false;
+            if(item==null || item.optBoolean("ad") || item.optBoolean("ephemeral"))return false;
+            if(item.optBoolean("timed")){host.cmd("deleteChoices","chat",id,"id",item.optLong("id"),"token",++deleteToken);return true;}
             actions(item);
             return true;
         });
@@ -138,6 +143,7 @@ final class Conversation {
         draft.setBackground(null);
         ui.pad(draft,1,9);
         ui.flex(pill,draft);
+        pill.addView(ui.icon(R.drawable.ic_emoji,"Выбрать эмодзи",this::emojiPicker));
         pill.addView(ui.icon(R.drawable.ic_aa,"Формат текста",this::format));
         ui.flex(compose,pill);
         action=ui.icon(R.drawable.ic_mic,"Записать голосовое",this::send);
@@ -209,7 +215,9 @@ final class Conversation {
         if(!composeHidden() && pending==null && item.optBoolean("editable") && !item.optBoolean("spoiler") && !secret)
             labels.add("Изменить");
         if(!secret && !item.optBoolean("spoiler"))labels.add("Копировать");
+        if(!item.optBoolean("spoiler") && customEmojiIds(item).length()>0)labels.add("Открыть кастомный emoji");
         if(!secret && !item.optBoolean("pending") && !item.optBoolean("timed") && !item.optBoolean("ephemeral"))labels.add("Переслать");
+        labels.add("Удалить");
         if(labels.isEmpty())return;
         new AlertDialog.Builder(host).setItems(labels.toArray(new String[0]),(d,i)->{
             switch(labels.get(i)){
@@ -218,16 +226,62 @@ final class Conversation {
                 case "Кто отреагировал":reactionPeople(item.optLong("id"),"");break;
                 case "Ответить":quote(item);break;
                 case "Копировать":host.cmd("copy","id",item.optLong("id"),"chat",id);break;
+                case "Открыть кастомный emoji":
+                    JSONArray ids=customEmojiIds(item);
+                    String[] entries=new String[ids.length()];
+                    for(int j=0;j<ids.length();j++)entries[j]="Emoji "+(j+1);
+                    new AlertDialog.Builder(host).setTitle("Открыть emoji").setItems(entries,(dialog,j)->
+                        host.cmd("openCustomEmoji","chat",id,"id",item.optLong("id"),"emoji",ids.optString(j))).show();
+                    break;
                 case "Переслать":host.cmd("forwardList","id",item.optLong("id"),"chat",id);break;
+                case "Удалить":host.cmd("deleteChoices","chat",id,"id",item.optLong("id"),"token",++deleteToken);break;
                 case "Изменить":
                     clearReply();
                     editId=item.optLong("id");
-                    beforeEdit=draft.getText().toString();
-                    draft.setText(item.optString("text"));draft.setSelection(draft.length());
+                    beforeEdit=new SpannableString(draft.getText());
+                    draft.setText(item.optString("text"));restoreCustomEmoji(item);draft.setSelection(draft.length());
                     reply.setText("Изменение текста · формат задаётся заново     ×");
                     reply.setVisibility(View.VISIBLE);draft.requestFocus();break;
             }
         }).show();
+    }
+    private JSONArray customEmojiIds(JSONObject item){
+        JSONArray out=new JSONArray(), entities=item.optJSONArray("entities");
+        if(entities!=null)for(int i=0;i<entities.length();i++){
+            JSONObject entity=entities.optJSONObject(i), type=entity==null?null:entity.optJSONObject("type");
+            if(type!=null && type.optString("@type").equals("textEntityTypeCustomEmoji"))out.put(type.optString("custom_emoji_id"));
+        }
+        return out;
+    }
+    private void restoreCustomEmoji(JSONObject item){
+        JSONArray entities=item.optJSONArray("entities");
+        if(entities==null)return;
+        Editable text=draft.getText();
+        for(int i=0;i<entities.length();i++){
+            JSONObject entity=entities.optJSONObject(i), type=entity==null?null:entity.optJSONObject("type");
+            if(type==null || !type.optString("@type").equals("textEntityTypeCustomEmoji"))continue;
+            int start=entity.optInt("offset",-1), length=entity.optInt("length",0);
+            if(start<0 || length<=0 || start>text.length() || length>text.length()-start)continue;
+            text.setSpan(new CustomEmoji(type.optString("custom_emoji_id"),text.subSequence(start,start+length).toString()),start,start+length,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+    }
+    private void deleteChoices(JSONObject e){
+        long message=e.optLong("message"), gen=e.optLong("generation"), request=e.optLong("token");
+        if(request!=deleteToken || gen!=generation || rows.index(message)<0)return;
+        java.util.ArrayList<String> labels=new java.util.ArrayList<>();
+        if(e.optBoolean("local"))labels.add("У меня");
+        if(e.optBoolean("all"))labels.add("У всех");
+        if(labels.isEmpty()){host.notice("Удаление недоступно");return;}
+        new AlertDialog.Builder(host).setTitle("Удалить сообщение").setItems(labels.toArray(new String[0]),(d,i)->{
+            if(request!=deleteToken || gen!=generation || rows.index(message)<0)return;
+            boolean revoke=labels.get(i).equals("У всех");
+            new AlertDialog.Builder(host).setTitle("Удалить сообщение "+(revoke?"у всех":"у меня")+"?")
+                .setNegativeButton("Отмена",null).setPositiveButton("Удалить",(dialog,which)->{
+                    if(request!=deleteToken || gen!=generation || rows.index(message)<0)return;
+                    deleteToken++;
+                    host.cmd("deleteMessage","chat",id,"id",message,"generation",gen,"revoke",revoke);
+                }).show();
+        }).setNegativeButton("Отмена",null).show();
     }
     private void chooseReaction(long message){
         host.cmd("reactionChoices","chat",id,"id",message,"token",++reactionToken);
@@ -358,9 +412,24 @@ final class Conversation {
         if(active)host.main.postDelayed(stopTyping,4500);
     }
     void pause(){
+        deleteToken++;
         host.main.removeCallbacks(checkVisible);
         host.main.removeCallbacks(endTyping);
         typing(false);
+    }
+    private void insertEmoji(String value,String customId){
+        Editable text=draft.getText();
+        int a=Math.max(0,Math.min(draft.getSelectionStart(),draft.getSelectionEnd()));
+        int b=Math.max(a,Math.max(draft.getSelectionStart(),draft.getSelectionEnd()));
+        text.replace(a,b,value);
+        if(customId!=null)text.setSpan(new CustomEmoji(customId,value),a,a+value.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        draft.setSelection(a+value.length());draft.requestFocus();
+    }
+    private void emojiPicker(){
+        String[] choices={"😀","😂","🥰","😍","😊","😉","😭","😎","🤔","😮","😢","😡","👍","👎","👏","🙏","❤️","🔥","🎉","✨","Наборы кастомных emoji"};
+        new AlertDialog.Builder(host).setTitle("Emoji").setItems(choices,(d,i)->{
+            if(i==choices.length-1)host.cmd("emojiSets","chat",id);else insertEmoji(choices[i],null);
+        }).show();
     }
     private void send(){
         if(draft.length()==0){if(editId==0)host.microphone(0);else host.notice("Введите текст");return;}
@@ -370,10 +439,18 @@ final class Conversation {
         pending=text;
         token=SystemClock.elapsedRealtimeNanos();
         action.setEnabled(false);
+        JSONArray custom=new JSONArray();
+        Editable editable=draft.getText();
+        for(CustomEmoji span:editable.getSpans(0,editable.length(),CustomEmoji.class)){
+            int start=editable.getSpanStart(span), end=editable.getSpanEnd(span);
+            if(start<0 || end<=start || !editable.subSequence(start,end).toString().equals(span.fallback))continue;
+            try {custom.put(new JSONObject().put("offset",start).put("length",end-start).put("id",span.id));}
+            catch(JSONException ex){throw new AssertionError(ex);}
+        }
         if(editId!=0){
             draft.setEnabled(false);reply.setEnabled(false);
-            host.cmd("edit","chat",id,"id",editId,"text",text,"token",token);
-        }else host.cmd("text","chat",id,"text",text,"reply",replyId,"token",token);
+            host.cmd("edit","chat",id,"id",editId,"text",text,"customEmoji",custom,"token",token);
+        }else host.cmd("text","chat",id,"text",text,"customEmoji",custom,"reply",replyId,"token",token);
         typing(false);
     }
     void sendVoice(File file,int seconds){
@@ -426,7 +503,7 @@ final class Conversation {
         boolean bottom=rows.getCount()==0 || generation!=e.optLong("generation") ||
                 (!detached && list.getLastVisiblePosition()>=rows.getCount() && start>0);
         long updatedGeneration=e.optLong("generation");
-        if(generation!=updatedGeneration)reactionToken++;
+        if(generation!=updatedGeneration){reactionToken++;deleteToken++;}
         generation=updatedGeneration;
         detached=e.optBoolean("detached");
         older.setVisibility(e.optBoolean("older")&&!e.optBoolean("loading")?View.VISIBLE:View.GONE);
@@ -440,6 +517,7 @@ final class Conversation {
 
     void event(JSONObject e){
         switch(e.optString("event")){
+            case "deleteChoices":deleteChoices(e);break;
             case "reactionPeople":showReactionPeople(e);break;
             case "reactionChoices":
                 if(e.optLong("token")!=reactionToken || e.optLong("generation")!=generation)return;
@@ -471,7 +549,52 @@ final class Conversation {
                 draft.setEnabled(true);reply.setEnabled(true);
                 pending=null;
                 action.setEnabled(true);break;
+            case "emojiSets":
+                if(e.optLong("generation")!=generation)return;
+                JSONArray emojiSets=e.optJSONArray("items");
+                if(emojiSets==null || emojiSets.length()==0){host.notice("Нет установленных наборов emoji");return;}
+                String[] emojiSetLabels=new String[emojiSets.length()];
+                for(int i=0;i<emojiSets.length();i++)emojiSetLabels[i]=emojiSets.optJSONObject(i).optString("title");
+                long emojiGeneration=generation;
+                new AlertDialog.Builder(host).setTitle("Наборы emoji").setItems(emojiSetLabels,(d,i)->{
+                    if(generation!=emojiGeneration || !host.canAttach(this))return;
+                    host.cmd("emojiSet","chat",id,"set",emojiSets.optJSONObject(i).optString("id"));
+                }).show();
+                break;
+            case "emojiSet":
+                if(e.optLong("generation")!=generation)return;
+                JSONArray emojiItems=e.optJSONArray("items");
+                if(emojiItems==null || emojiItems.length()==0){host.notice("В наборе нет emoji");return;}
+                String[] emojiLabels=new String[emojiItems.length()];
+                for(int i=0;i<emojiItems.length();i++)emojiLabels[i]=emojiItems.optJSONObject(i).optString("emoji","✨")+"  ·  "+(i+1);
+                long emojiItemGeneration=generation;
+                new AlertDialog.Builder(host).setTitle("Выберите emoji").setItems(emojiLabels,(d,i)->{
+                    if(generation!=emojiItemGeneration || !host.canAttach(this))return;
+                    JSONObject item=emojiItems.optJSONObject(i);
+                    String customId=item.optString("customId","");
+                    String fallback=item.optString("emoji","");
+                    if(fallback.isEmpty())fallback="✨";
+                    if(customId.isEmpty() || customId.equals("null") || customId.equals("0")){
+                        host.notice("Emoji недоступен");return;
+                    }
+                    insertEmoji(fallback,customId);
+                    host.notice("Кастомный emoji добавлен; отображается обычный символ");
+                }).show();
+                break;
+            case "stickerSets":
+                if(e.optLong("generation")!=generation)return;
+                JSONArray sets=e.optJSONArray("items");
+                if(sets==null || sets.length()==0){host.notice("Нет установленных наборов стикеров");return;}
+                String[] setLabels=new String[sets.length()];
+                for(int i=0;i<sets.length();i++)setLabels[i]=sets.optJSONObject(i).optString("title");
+                long setGeneration=generation;
+                new AlertDialog.Builder(host).setTitle("Наборы стикеров").setItems(setLabels,(d,i)->{
+                    if(generation!=setGeneration || !host.canAttach(this))return;
+                    host.cmd("stickerSet","chat",id,"set",sets.optJSONObject(i).optString("id"));
+                }).show();
+                break;
             case "stickers":
+                if(e.optLong("generation")!=generation)return;
                 JSONArray items=e.optJSONArray("items");
                 if(items.length()==0){host.notice("Нет недавних стикеров");return;}
                 String[] labels=new String[items.length()];
@@ -479,7 +602,9 @@ final class Conversation {
                     JSONObject s=items.optJSONObject(i);
                     labels[i]=s.optString("emoji")+"   "+(s.optBoolean("animated")?"Анимированный стикер":"Стикер")+"  "+(i+1);
                 }
+                long stickerGeneration=generation;
                 new AlertDialog.Builder(host).setTitle("Отправить стикер").setItems(labels,(d,i)->{
+                    if(generation!=stickerGeneration || !host.canAttach(this))return;
                     JSONObject s=items.optJSONObject(i);
                     if(detached)host.cmd("latest");
                     host.cmd("sticker","chat",id,"file",s.optInt("file"),"width",s.optInt("width"),

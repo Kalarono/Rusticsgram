@@ -29,12 +29,18 @@ public class ScreenTest {
         int uploads;
         JSONObject submitted;
         JSONObject lastComment;
+        JSONObject lastDeleteChoices;
+        JSONObject lastDelete;
         @Override void cmd(String command,Object... fields){
             if(command.equals("file") || command.equals("photo") || command.equals("postStory")){
                 uploads++;
                 submitted=obj(fields);
             }else if(command.startsWith("comment")){
                 lastComment=obj(fields);
+            }else if(command.equals("deleteChoices")){
+                lastDeleteChoices=obj(fields);
+            }else if(command.equals("deleteMessage")){
+                lastDelete=obj(fields);
             }else super.cmd(command,fields);
         }
         @Override void connect(){
@@ -112,6 +118,40 @@ public class ScreenTest {
         assertEquals("Загружаем обсуждение…",status.getText().toString());
         activity.onEvent(obj("event","commentError","token",token,"text","Комментарии недоступны"));
         assertEquals("Комментарии недоступны",status.getText().toString());
+    }
+
+    @Test public void deletingRequiresAChoiceAndConfirmation(){
+        OfflineActivity host=controller.get();
+        host.onEvent(obj("event","auth","stage","Ready"));
+        JSONObject chat=obj("id",7,"title","Диалог","user",42,"write",true);
+        host.onEvent(obj("event","history","chat",chat,"generation",3,
+                "items",new JSONArray().put(obj("id",88,"text","Сообщение"))));
+        ListView list=first(ListView.class);
+        View row=list.getAdapter().getView(1,null,list);
+        for(boolean revoke:new boolean[]{false,true}){
+            assertTrue(list.getOnItemLongClickListener().onItemLongClick(list,row,1,88));
+            android.app.AlertDialog actions=ShadowAlertDialog.getLatestAlertDialog();
+            int delete=0;
+            while(delete<actions.getListView().getCount()
+                    && !"Удалить".contentEquals((CharSequence)actions.getListView().getItemAtPosition(delete)))delete++;
+            assertTrue(delete<actions.getListView().getCount());
+            Shadow.<ShadowAlertDialog>extract(actions).clickOnItem(delete);
+            assertEquals(88,host.lastDeleteChoices.optLong("id"));
+            long token=host.lastDeleteChoices.optLong("token");
+            host.onEvent(obj("event","deleteChoices","chat",7,"message",88,"generation",3,
+                    "token",token-1,"local",true,"all",true));
+            assertSame(actions,ShadowAlertDialog.getLatestAlertDialog());
+            host.onEvent(obj("event","deleteChoices","chat",7,"message",88,"generation",3,
+                    "token",token,"local",true,"all",true));
+            Shadow.<ShadowAlertDialog>extract(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(revoke?1:0);
+            assertNull(host.lastDelete);
+            ShadowAlertDialog.getLatestAlertDialog().getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            ShadowLooper.idleMainLooper();
+            assertNotNull(host.lastDelete);
+            assertEquals(88,host.lastDelete.optLong("id"));
+            assertEquals(revoke,host.lastDelete.optBoolean("revoke"));
+            host.lastDelete=null;
+        }
     }
 
     @Test public void folderTabsShowServerOrderAndUnreadCount(){

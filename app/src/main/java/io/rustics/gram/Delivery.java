@@ -23,7 +23,7 @@ public final class Delivery extends Service {
     public static final class Boot extends BroadcastReceiver{
         @Override public void onReceive(Context c,Intent intent){
             if(direct(c))start(c);
-            else Push.refresh(c);
+            Push.refresh(c);
         }
     }
     @Override public int onStartCommand(Intent intent,int flags,int id){

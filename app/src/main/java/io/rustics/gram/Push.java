@@ -11,18 +11,26 @@ import java.util.UUID;
 public final class Push extends BroadcastReceiver {
     static final String DISTRIBUTOR="org.unifiedpush.android.distributor.";
     static final String CONNECTOR="org.unifiedpush.android.connector.";
+    static final String EMBEDDED="embedded-fcm";
     static SharedPreferences prefs(Context c){return c.getSharedPreferences("private",Context.MODE_PRIVATE);}
     static ArrayList<String> providers(Context c){
         ArrayList<String> result=new ArrayList<>();
         for(ResolveInfo info:c.getPackageManager().queryBroadcastReceivers(new Intent(DISTRIBUTOR+"REGISTER"),0)){
-            if(info.activityInfo!=null && info.activityInfo.exported && !result.contains(info.activityInfo.packageName))
+            if(info.activityInfo!=null && info.activityInfo.exported
+                    && !WebPush.PROVIDER.equals(info.activityInfo.packageName)
+                    && !result.contains(info.activityInfo.packageName))
                 result.add(info.activityInfo.packageName);
         }
         return result;
     }
     static String token(Context c){return prefs(c).getString("push.token","");}
     private static final Handler main=new Handler(Looper.getMainLooper());
+    private static String probingRevision="";
     static boolean web(Context c){
+        String provider=prefs(c).getString("push.app","");
+        return EMBEDDED.equals(provider) || WebPush.PROVIDER.equals(provider);
+    }
+    static boolean legacy(Context c){
         return WebPush.PROVIDER.equals(prefs(c).getString("push.app",""));
     }
     static boolean active(Context c){
@@ -46,11 +54,22 @@ public final class Push extends BroadcastReceiver {
     static void refresh(Context c){
         if(!token(c).isEmpty())send(c,"REGISTER",null);
     }
+    static boolean hasGoogleServices(Context c){
+        try {
+            return c.getPackageManager().getApplicationInfo("com.google.android.gms",0).enabled;
+        }catch(android.content.pm.PackageManager.NameNotFoundException missing){
+            return false;
+        }
+    }
+    static Intent distributorIntent(Context c,String provider,String action,String key){
+        Intent registration=new Intent(DISTRIBUTOR+action).putExtra("token",key)
+                .putExtra("application",c.getPackageName()).addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+        return EMBEDDED.equals(provider)?registration.setClass(c,EmbeddedDistributor.class):registration.setPackage(provider);
+    }
     private static void send(Context c,String action,String id){
         String pkg=prefs(c).getString("push.app","");
         if(pkg.isEmpty() || token(c).isEmpty())return;
-        Intent intent=new Intent(DISTRIBUTOR+action).setPackage(pkg).putExtra("token",token(c))
-                .putExtra("application",c.getPackageName()).addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
+        Intent intent=distributorIntent(c,pkg,action,token(c));
         if(id!=null)intent.putExtra("id",id);
         try{
             if(Build.VERSION.SDK_INT>=34){
@@ -88,6 +107,8 @@ public final class Push extends BroadcastReceiver {
                 "authKey",p.getString("push.auth","")));
     }
     private static void checkGateway(Context c,String url,String revision){
+        if(revision.isEmpty() || revision.equals(probingRevision))return;
+        probingRevision=revision;
         status(c,"Проверка доставки через microG / Google Play…");
         new Thread(()->{
             try {
@@ -109,6 +130,7 @@ public final class Push extends BroadcastReceiver {
         main.postDelayed(()->checkFailed(c,revision,"Нет ответа на тестовый сигнал"),65000);
     }
     private static void checkFailed(Context c,String revision,String text){
+        if(revision.equals(probingRevision))probingRevision="";
         if(!revision.equals(prefs(c).getString("push.revision","")) ||
                 prefs(c).getBoolean("push.verified",false) || !prefs(c).contains("push.endpoint"))return;
         prefs(c).edit().remove("push.check").remove("push.endpoint").remove("push.revision").apply();
@@ -132,12 +154,14 @@ public final class Push extends BroadcastReceiver {
                     if(!active(c)){
                         prefs(c).edit().remove("push.unavailable").apply();
                         Native.get(c).pushWake();
-                        registerEndpoint(c);
+                        if(web(c) && !prefs(c).getBoolean("push.verified",false)){
+                            checkGateway(c,url,prefs(c).getString("push.revision",""));
+                        }else registerEndpoint(c);
                     }
                     return;
                 }
                 if(web(c) && !WebPush.gateway(url)){
-                    status(c,"Несовместимый адрес gCompat-UP");
+                    status(c,"Несовместимый адрес шлюза Web Push");
                     return;
                 }
                 Native.get(c).pushWake();
@@ -160,6 +184,7 @@ public final class Push extends BroadcastReceiver {
                         if(!WebPush.digest(data).equals(prefs(c).getString("push.check","")))return;
                     }catch(java.security.GeneralSecurityException ex){return;}
                     prefs(c).edit().putBoolean("push.verified",true).remove("push.check").apply();
+                    probingRevision="";
                     status(c,"Тест доставлен. Регистрация в Telegram…");
                     Native.get(c).pushWake();
                     registerEndpoint(c);

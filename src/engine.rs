@@ -303,7 +303,49 @@ impl Engine {
                     return;
                 }
                 extra = json!(["text", id, c["token"]]);
-                json!({"@type":"inputMessageText","text":markdown::formatted(text, c["markdown"] != false, quotes),"clear_draft":true})
+                let entities = array(&c["customEmoji"]);
+                let formatted = if entities.is_empty() {
+                    markdown::formatted(text, c["markdown"] != false, quotes)
+                } else {
+                    let units: Vec<u16> = text.encode_utf16().collect();
+                    let len = units.len();
+                    let mut valid = Vec::new();
+                    for entity in entities {
+                        let start = n(&entity["offset"]);
+                        let length = n(&entity["length"]);
+                        let emoji_id = n(&entity["id"]);
+                        if start < 0
+                            || start > len as i64
+                            || length <= 0
+                            || length > len as i64
+                            || emoji_id == 0
+                            || (start as usize)
+                                .checked_add(length as usize)
+                                .is_none_or(|end| end > len)
+                            || ((start as usize) < len
+                                && (0xdc00..=0xdfff).contains(&units[start as usize]))
+                            || ((start as usize + length as usize) < len
+                                && (0xdc00..=0xdfff)
+                                    .contains(&units[start as usize + length as usize]))
+                        {
+                            self.reject_send(c);
+                            self.error("Некорректный диапазон emoji");
+                            return;
+                        }
+                        valid.push(json!({"@type":"textEntity","offset":start,"length":length,
+                            "type":{"@type":"textEntityTypeCustomEmoji","custom_emoji_id":entity["id"]}}));
+                    }
+                    valid.sort_by_key(|entity| n(&entity["offset"]));
+                    if valid.windows(2).any(|pair| {
+                        n(&pair[0]["offset"]) + n(&pair[0]["length"]) > n(&pair[1]["offset"])
+                    }) {
+                        self.reject_send(c);
+                        self.error("Некорректный диапазон emoji");
+                        return;
+                    }
+                    markdown::with_custom_emoji(text, c["markdown"] != false, quotes, valid)
+                };
+                json!({"@type":"inputMessageText","text":formatted,"clear_draft":true})
             }
         };
         let mut req = if c["cmd"] == "edit" {
@@ -506,6 +548,16 @@ impl Engine {
                     "album_ids":[],"@extra":["posted",self.me,c["file"]]}));
             }
             "stickers" => self.send(json!({"@type":"getRecentStickers","is_attached":false,"@extra":["stickers",self.generation]})),
+            "stickerSets" if self.foreground && self.chat==n(&c["chat"]) => self.send(json!({"@type":"getInstalledStickerSets","sticker_type":{"@type":"stickerTypeRegular"},"@extra":["stickerSets",self.generation]})),
+            "emojiSets" if self.foreground && self.chat==n(&c["chat"]) => self.send(json!({"@type":"getInstalledStickerSets","sticker_type":{"@type":"stickerTypeCustomEmoji"},"@extra":["emojiSets",self.generation]})),
+            "stickerSet" if self.foreground && self.chat==n(&c["chat"]) && n(&c["set"])!=0 => self.send(json!({"@type":"getStickerSet","set_id":c["set"],"@extra":["stickerSet",self.generation]})),
+            "emojiSet" if self.foreground && self.chat==n(&c["chat"]) && n(&c["set"])!=0 => self.send(json!({"@type":"getStickerSet","set_id":c["set"],"@extra":["emojiSet",self.generation]})),
+            "openCustomEmoji" if self.foreground && self.chat==n(&c["chat"]) && n(&c["emoji"])!=0 && self.history.rows.contains_key(&id) => self.send(json!({"@type":"getCustomEmojiStickers","custom_emoji_ids":[c["emoji"]],"@extra":["openCustomEmoji",self.generation,id,c["emoji"]]})),
+            "emojiThumb" => {
+                if self.foreground && n(&c["emoji"])!=0 {
+                    self.send(json!({"@type":"getCustomEmojiStickers","custom_emoji_ids":[c["emoji"]],"@extra":["emojiThumbMeta",c["token"],c["emoji"]]}));
+                } else { self.events.push(json!({"event":"emojiThumb","token":c["token"],"emoji":c["emoji"],"path":""})); }
+            }
             "secret" if id>0 => self.send(json!({"@type":"createNewSecretChat","user_id":id,"@extra":["secret",self.generation]})),
             "timer" if self.chat!=0 && self.chat==n(&c["chat"]) => {
                 let seconds=n(&c["seconds"]);
@@ -538,6 +590,12 @@ impl Engine {
             "copy" if self.foreground && self.chat!=0 && self.chat==n(&c["chat"]) && self.history.rows.contains_key(&id) => {
                 self.send(json!({"@type":"getMessageProperties","chat_id":self.chat,"message_id":id,
                     "@extra":["copyCheck",self.generation,id]}));
+            }
+            "deleteChoices" if self.foreground && self.chat!=0 && self.chat==n(&c["chat"]) && self.history.rows.contains_key(&id) => {
+                self.send(json!({"@type":"getMessageProperties","chat_id":self.chat,"message_id":id,"@extra":["deleteChoices",self.generation,id,self.chat,c["token"]]}));
+            }
+            "deleteMessage" if self.foreground && self.chat!=0 && self.chat==n(&c["chat"]) && n(&c["generation"])==self.generation as i64 && self.history.rows.contains_key(&id) => {
+                self.send(json!({"@type":"getMessageProperties","chat_id":self.chat,"message_id":id,"@extra":["deleteConfirm",self.generation,id,self.chat,c["revoke"]]}));
             }
             "forwardList" if self.foreground && self.chat!=0 && self.chat==n(&c["chat"]) && self.history.rows.contains_key(&id) => {
                 if self.chats.get(&self.chat).is_some_and(|chat| n(&chat["secret"])!=0) { self.error("Пересылка из секретного чата недоступна"); return; }

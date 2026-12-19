@@ -48,6 +48,31 @@ final class RichText {
         Link(String url) { this.url = url; }
     }
 
+    private static final class EmojiImage extends ReplacementSpan {
+        final String id;
+        final java.lang.ref.WeakReference<TextView> view;
+        EmojiImage(TextView view,String id){this.view=new java.lang.ref.WeakReference<>(view);this.id=id;}
+        @Override public int getSize(Paint paint,CharSequence text,int start,int end,Paint.FontMetricsInt fm){
+            return Math.max(1,(int)Math.ceil(paint.getTextSize()));
+        }
+        @Override public void draw(Canvas canvas,CharSequence text,int start,int end,float x,int top,int y,int bottom,Paint paint){
+            TextView target=view.get();
+            android.graphics.Bitmap image=target==null?null:EmojiThumb.get(target,id);
+            if(image==null){canvas.drawText(text,start,end,x,y,paint);return;}
+            float size=getSize(paint,text,start,end,null);
+            Paint.FontMetrics metrics=paint.getFontMetrics();
+            float imageTop=y+(metrics.ascent+metrics.descent-size)/2;
+            canvas.drawBitmap(image,null,new android.graphics.RectF(x,imageTop,x+size,imageTop+size),paint);
+        }
+    }
+    static boolean hasEmoji(TextView view,String id){
+        CharSequence value=view.getText();
+        if(!(value instanceof Spanned))return false;
+        Spanned text=(Spanned)value;
+        for(EmojiImage image:text.getSpans(0,text.length(),EmojiImage.class))if(image.id.equals(id))return true;
+        return false;
+    }
+
     private static final class Hidden extends ReplacementSpan {
         final int group;
         Hidden(int group) { this.group = group; }
@@ -84,6 +109,17 @@ final class RichText {
             JSONObject type = entity.optJSONObject("type");
             if (type == null) continue;
             switch (type.optString("@type")) {
+                case "textEntityTypeCustomEmoji":
+                    String emojiId=type.optString("custom_emoji_id","");
+                    boolean covered=false;
+                    for(int j=0;j<entities.length();j++){
+                        JSONObject other=entities.optJSONObject(j), otherType=other==null?null:other.optJSONObject("type");
+                        if(otherType==null || !"textEntityTypeSpoiler".equals(otherType.optString("@type")))continue;
+                        int a=other.optInt("offset",-1), len=other.optInt("length",0);
+                        if(a>=0 && len>0 && a<end && (long)a+len>start){covered=true;break;}
+                    }
+                    if(!covered && !emojiId.isEmpty() && !emojiId.equals("0"))span(result,new EmojiImage(view,emojiId),start,end);
+                    break;
                 case "textEntityTypeBold": span(result, new StyleSpan(Typeface.BOLD), start, end); break;
                 case "textEntityTypeItalic": span(result, new StyleSpan(Typeface.ITALIC), start, end); break;
                 case "textEntityTypeCode":

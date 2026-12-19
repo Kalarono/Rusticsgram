@@ -227,6 +227,11 @@ impl Engine {
                 | "adFile"
                 | "secret"
                 | "stickers"
+                | "stickerSets"
+                | "stickerSet"
+                | "emojiSets"
+                | "emojiSet"
+                | "openCustomEmoji"
                 | "storySelf"
                 | "canPost"
                 | "reactionChoices"
@@ -266,7 +271,19 @@ impl Engine {
             self.sponsored_file(u);
             return;
         }
+        if matches!(tag, "emojiThumbMeta" | "emojiThumbFile") && ty(u) == "error" {
+            self.events
+                .push(json!({"event":"emojiThumb","token":extra[1],"emoji":extra[2],"path":""}));
+            return;
+        }
         if ty(u) == "error" {
+            if matches!(tag, "deleteChoices" | "deleteConfirm" | "deleteResult")
+                && (!self.foreground
+                    || key != self.generation as i64
+                    || self.chat != n(&extra[if tag == "deleteResult" { 2 } else { 3 }]))
+            {
+                return;
+            }
             if matches!(tag, "forwardCheck" | "forwardResult")
                 && (!self.foreground
                     || key != self.generation as i64
@@ -282,6 +299,46 @@ impl Engine {
             return;
         }
         match tag {
+            "emojiThumbMeta" => {
+                let sticker = array(&u["stickers"])
+                    .iter()
+                    .find(|st| n(&st["full_type"]["custom_emoji_id"]) == n(&extra[2]));
+                let file = sticker.and_then(|st| {
+                    let thumb = &st["thumbnail"];
+                    if matches!(
+                        ty(&thumb["format"]),
+                        "thumbnailFormatWebp" | "thumbnailFormatJpeg"
+                    ) && n(&thumb["file"]["id"]) != 0
+                    {
+                        Some(&thumb["file"])
+                    } else if ty(&st["format"]) == "stickerFormatWebp" {
+                        Some(&st["sticker"])
+                    } else {
+                        None
+                    }
+                });
+                if let Some(file) = file.filter(|f| {
+                    n(&f["id"]) != 0 && n(&f["size"]) <= 131072 && n(&f["expected_size"]) <= 131072
+                }) {
+                    self.send(json!({"@type":"downloadFile","file_id":file["id"],"priority":1,"offset":0,"limit":131072,"synchronous":true,
+                        "@extra":["emojiThumbFile",extra[1],extra[2]]}));
+                } else {
+                    self.events.push(
+                        json!({"event":"emojiThumb","token":extra[1],"emoji":extra[2],"path":""}),
+                    );
+                }
+            }
+            "emojiThumbFile" => {
+                let path =
+                    if u["local"]["is_downloading_completed"] == true && n(&u["size"]) <= 131072 {
+                        s(&u["local"]["path"])
+                    } else {
+                        ""
+                    };
+                self.events.push(
+                    json!({"event":"emojiThumb","token":extra[1],"emoji":extra[2],"path":path}),
+                );
+            }
             "reactionPeople"
                 if self.foreground
                     && ty(u) == "addedReactions"
@@ -402,6 +459,22 @@ impl Engine {
                 }
                 self.put_message(u, false);
             }
+            "deleteChoices" | "deleteConfirm"
+                if self.foreground
+                    && key == self.generation as i64
+                    && self.chat == n(&extra[3])
+                    && self.history.rows.contains_key(&n(&extra[2])) =>
+            {
+                let local = u["can_be_deleted_only_for_self"] == true;
+                let all = u["can_be_deleted_for_all_users"] == true;
+                if tag == "deleteChoices" {
+                    self.events.push(json!({"event":"deleteChoices","chat":self.chat,"generation":self.generation,"message":extra[2],"token":extra[4],"local":local,"all":all}));
+                } else if (extra[4] == true && all) || (extra[4] == false && local) {
+                    self.send(json!({"@type":"deleteMessages","chat_id":self.chat,"message_ids":[extra[2]],"revoke":extra[4],"@extra":["deleteResult",self.generation,self.chat]}));
+                } else {
+                    self.error("Удаление больше недоступно");
+                }
+            }
             "copyCheck" if self.foreground && key == self.generation as i64 => {
                 if let Some(row) = self.history.rows.get(&n(&extra[2])) {
                     if u["can_be_copied"] == true
@@ -488,12 +561,41 @@ impl Engine {
                     self.error("Загрузка не завершена или файл слишком большой");
                 }
             }
-            "stickers" => {
-                let list:Vec<_>=array(&u["stickers"]).iter().take(40).map(|st|
+            "stickerSets" | "emojiSets" => {
+                let list: Vec<_> = array(&u["sets"])
+                    .iter()
+                    .map(|set| json!({"id":set["id"],"title":s(&set["title"])}))
+                    .collect();
+                self.events.push(
+                    json!({"event":tag,"items":list,"chat":self.chat,"generation":self.generation}),
+                );
+            }
+            "stickers" | "stickerSet" | "emojiSet" => {
+                let list:Vec<_>=array(&u["stickers"]).iter().map(|st|
                     json!({"file":n(&st["sticker"]["id"]),"width":st["width"],"height":st["height"],
-                        "emoji":s(&st["emoji"]),"animated":ty(&st["format"])=="stickerFormatTgs"})).collect();
+                        "emoji":s(&st["emoji"]),"customId":st["full_type"]["custom_emoji_id"],"animated":ty(&st["format"])=="stickerFormatTgs"})).collect();
                 self.events
-                    .push(json!({"event":"stickers","items":list,"chat":self.chat}));
+                    .push(json!({"event":if tag=="emojiSet" {"emojiSet"} else {"stickers"},"items":list,"chat":self.chat,"generation":self.generation}));
+            }
+            "openCustomEmoji" => {
+                if !self.foreground || !self.history.rows.contains_key(&n(&extra[2])) {
+                    return;
+                }
+                let sticker = array(&u["stickers"])
+                    .iter()
+                    .find(|st| n(&st["full_type"]["custom_emoji_id"]) == n(&extra[3]));
+                if let Some(st) = sticker {
+                    let kind = match ty(&st["format"]) {
+                        "stickerFormatWebp" => "webp",
+                        "stickerFormatTgs" => "tgs",
+                        "stickerFormatWebm" => "webm",
+                        _ => "",
+                    };
+                    self.cancel_media();
+                    self.download(json!({"kind":kind,"file":st["sticker"]["id"],"size":st["sticker"]["size"]}),json!({"chat":self.chat,"message":extra[2]}));
+                } else {
+                    self.error("Emoji недоступен");
+                }
             }
             "ads" => self.sponsored_messages(u),
             _ => {}

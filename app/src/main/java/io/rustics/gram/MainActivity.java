@@ -381,19 +381,18 @@ public class MainActivity extends Activity implements Native.Listener {
         String state=client.prefs.getString("push.status",mode);
         if(Delivery.direct(this) && !mode.equals(state))state+=" · работает прямая доставка";
         String[] options={"Прямое подключение","UnifiedPush · другие поставщики","Настройки Android","Выключить","microG / Google Play"};
-        boolean installed=providers.remove(WebPush.PROVIDER);
+        if(Push.legacy(this))state+=" · старый способ через gCompat-UP";
         new AlertDialog.Builder(this).setTitle("Уведомления · "+state).setItems(options,(dialog,i)->{
             if(i==4){
-                if(!installed){
-                    new AlertDialog.Builder(this).setTitle("Нужен gCompat-UP")
-                        .setMessage("Установите и откройте gCompat-UP. В microG должна быть включена облачная доставка сообщений.")
-                        .setPositiveButton("Открыть сайт",(d,w)->openUrl("https://unifiedpush.org/users/distributors/fcm/"))
+                if(!Push.hasGoogleServices(this)){
+                    new AlertDialog.Builder(this).setTitle("Облачная доставка недоступна")
+                        .setMessage("На устройстве нужны включённые Google Play services или microG с облачной доставкой сообщений. Можно выбрать прямое подключение.")
                         .setNegativeButton("Закрыть",null).show();
                     return;
                 }
                 new AlertDialog.Builder(this).setTitle("microG / Google Play")
-                    .setMessage("Через gCompat-UP, шлюз UnifiedPush и Google пройдёт зашифрованный тестовый сигнал. Им видны адрес и время доставки. После проверки сигнала и регистрации в Telegram прямая служба отключится. Доставка звонков экспериментальная.")
-                    .setPositiveButton("Проверить",(d,w)->allowDelivery(WebPush.PROVIDER))
+                    .setMessage("Rusticsgram подключится к облачной доставке через системные сервисы. Зашифрованный тестовый сигнал пройдёт через шлюз UnifiedPush и Google. Им видны адрес и время доставки. Во время перехода со старого режима временно работает прямое подключение. После проверки сигнала и регистрации в Telegram прямая служба отключится.")
+                    .setPositiveButton("Проверить",(d,w)->allowDelivery(Push.EMBEDDED))
                     .setNegativeButton("Отмена",null).show();
                 return;
             }
@@ -736,7 +735,8 @@ public class MainActivity extends Activity implements Native.Listener {
                 }
                 conversation.render(e);break;
             case "sent":case "typing":case "stickers":case "copied":case "forwardChoices":case "forwardResult":
-            case "reactionChoices":case "reactionPeople":
+            case "reactionChoices":case "reactionPeople":case "deleteChoices":case "stickerSets":
+            case "emojiSets":case "emojiSet":
                 if(conversation!=null && conversation.id==e.optLong("chat"))conversation.event(e);
                 break;
             case "profile":

@@ -2,6 +2,7 @@
 import hashlib
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import zipfile
@@ -22,6 +23,22 @@ def run(name, *args):
     if proc.returncode:
         sys.exit(proc.stdout[-1800:])
     return proc.stdout
+
+
+def verify_push_receivers(apk):
+    tree = run("aapt", "dump", "xmltree", str(apk), "AndroidManifest.xml")
+    receivers = re.findall(r"^([ ]*)E: receiver\b[^\n]*\n((?:\1[ ]+A: [^\n]*\n)+)", tree, re.M)
+    attributes = {
+        name: attrs
+        for _, attrs in receivers
+        for name in re.findall(r'android:name[^=]*="([^"]+)"', attrs)
+    }
+    embedded = attributes.get("io.rustics.gram.EmbeddedDistributor", "")
+    fcm = attributes.get("org.unifiedpush.android.embedded_fcm_distributor.impl.FirebaseReceiver", "")
+    if not re.search(r"android:exported[^=]*=\(type 0x12\)0x0(?:\s|$)", embedded):
+        sys.exit(f"{apk}: embedded registration receiver must be private")
+    if 'com.google.android.c2dm.permission.SEND' not in fcm:
+        sys.exit(f"{apk}: missing sender permission on FCM receiver")
 
 
 def verify(flavor, abi):
@@ -49,6 +66,7 @@ def verify(flavor, abi):
             sys.exit(f"{apk}: check {permission} for {flavor}")
     if flavor == "calls":
         native.add("libntgcalls.so")
+    verify_push_receivers(apk)
     with zipfile.ZipFile(apk) as archive:
         actual = {name for name in archive.namelist() if name.startswith("lib/") and name.endswith(".so")}
         if actual != {f"lib/{abi}/{name}" for name in native}:

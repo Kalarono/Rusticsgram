@@ -1,0 +1,110 @@
+package io.rustics.gram;
+
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.LruCache;
+import android.widget.TextView;
+import org.json.JSONObject;
+import java.io.File;
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Small process cache. All state except bitmap decoding is confined to the main thread. */
+final class EmojiThumb {
+    private static final Handler main=new Handler(Looper.getMainLooper());
+    private static final ExecutorService decoder=Executors.newSingleThreadExecutor();
+    private static final LruCache<String,Bitmap> cache=new LruCache<String,Bitmap>(2*1024*1024){
+        protected int sizeOf(String key,Bitmap bitmap){return bitmap.getByteCount();}
+    };
+    private static final LinkedHashMap<String,Request> requests=new LinkedHashMap<>();
+    private static final LruCache<String,Boolean> missing=new LruCache<>(128);
+    private static long serial;
+    private static int active, epoch=-1;
+    private static Native client;
+    private static final class Request {
+        final String id; final long token; final int epoch;
+        boolean started, decoding;
+        final ArrayList<WeakReference<TextView>> views=new ArrayList<>();
+        Request(String id,long token,int epoch){this.id=id;this.token=token;this.epoch=epoch;}
+        boolean visible(){
+            boolean any=false;
+            for(Iterator<WeakReference<TextView>> it=views.iterator();it.hasNext();){
+                TextView v=it.next().get();
+                if(v==null || !v.isAttachedToWindow() || !v.isShown() || !RichText.hasEmoji(v,id))it.remove(); else any=true;
+            }
+            return any;
+        }
+    }
+    static void reset(){
+        epoch=-1; client=null; active=0; requests.clear(); cache.evictAll(); missing.evictAll(); serial++;
+    }
+    static Bitmap get(TextView view,String id){
+        Native n=Native.get(view.getContext());
+        if(epoch!=n.epoch() || client!=n){reset();epoch=n.epoch();client=n;}
+        Bitmap bitmap=cache.get(id);
+        if(bitmap!=null || missing.get(id)!=null || !view.isAttachedToWindow() || !view.isShown())return bitmap;
+        Request request=requests.get(id);
+        if(request==null){
+            if(requests.size()>=64)return null;
+            request=new Request(id,++serial,epoch);requests.put(id,request);
+        }
+        boolean found=false;
+        for(WeakReference<TextView> ref:request.views)if(ref.get()==view){found=true;break;}
+        if(!found)request.views.add(new WeakReference<>(view));
+        pump();
+        return null;
+    }
+    private static void pump(){
+        if(client==null)return;
+        Iterator<Request> it=requests.values().iterator();
+        while(it.hasNext() && active<2){
+            Request r=it.next();
+            if(r.started)continue;
+            if(!r.visible()){it.remove();continue;}
+            r.started=true;active++;
+            client.submit(Native.obj("cmd","emojiThumb","emoji",r.id,"token",r.token));
+            main.postDelayed(()->{
+                if(!r.decoding)finish(r,null);
+            },30000);
+        }
+    }
+    static void deliver(JSONObject event){
+        String id=event.optString("emoji"), path=event.optString("path");
+        Request r=requests.get(id);
+        if(r==null || !r.started || r.decoding || r.token!=event.optLong("token") || r.epoch!=epoch)return;
+        if(path.isEmpty()){finish(r,null);return;}
+        r.decoding=true;
+        decoder.execute(()->{
+            Bitmap bitmap=null;
+            try {
+            File file=new File(path);
+            if(file.isFile() && file.length()>0 && file.length()<=131072){
+                BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
+                BitmapFactory.decodeFile(path,bounds);
+                if(bounds.outWidth>0 && bounds.outHeight>0 && bounds.outWidth<=4096 && bounds.outHeight<=4096){
+                    BitmapFactory.Options opts=new BitmapFactory.Options();
+                    opts.inSampleSize=1;
+                    while(bounds.outWidth/opts.inSampleSize>128 || bounds.outHeight/opts.inSampleSize>128)opts.inSampleSize*=2;
+                    bitmap=BitmapFactory.decodeFile(path,opts);
+                }
+            }
+            } catch(RuntimeException ignored) { bitmap=null; }
+            Bitmap result=bitmap;main.post(()->finish(r,result));
+        });
+    }
+    private static void finish(Request r,Bitmap bitmap){
+        if(requests.get(r.id)!=r || r.epoch!=epoch)return;
+        requests.remove(r.id);active--;
+        if(r.visible()){
+            if(bitmap==null)missing.put(r.id,true);else cache.put(r.id,bitmap);
+        }
+        for(WeakReference<TextView> ref:r.views){TextView v=ref.get();if(v!=null && v.isAttachedToWindow())v.invalidate();}
+        pump();
+    }
+}

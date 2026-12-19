@@ -87,6 +87,15 @@ final class Native {
             notice("Доставка уже настроена");
             return;
         }
+        if(Push.EMBEDDED.equals(provider) && Push.legacy(app) && Push.active(app) && !Delivery.direct(app)){
+            // Keep delivery alive while moving from the old provider to a new endpoint.
+            prefs.edit().putBoolean("direct",true).apply();
+            if(!Delivery.start(app)){
+                Delivery.stop(app);
+                notice("Старый способ доставки активен. Не удалось запустить временное подключение");
+                return;
+            }
+        }
         Push.disconnect(app);
         enableAlerts(provider!=null);
         if(provider==null){Calls.clearIncoming(app);return;}
@@ -110,7 +119,7 @@ final class Native {
         listener = target;
         if (!started) {
             start();
-            if(!Delivery.direct(app))Push.refresh(app);
+            Push.refresh(app);
         } else {
             if (auth != null) target.onEvent(auth);
             if (profile != null) target.onEvent(profile);
@@ -147,6 +156,7 @@ final class Native {
         if (switching) return;
         Push.disconnect(app);
         Portrait.reset();
+        EmojiThumb.reset();
         Calls.clearIncoming(app);
         if(logout)delivery(null);
         alerts.clear();
@@ -166,6 +176,10 @@ final class Native {
     private void deliver(JSONObject e, int generation) {
         if (generation != epoch) return;
         String type = e.optString("event");
+        if(type.equals("emojiThumb")){
+            if(!switching)EmojiThumb.deliver(e);
+            return;
+        }
         if(type.equals("avatar")){
             if(!switching)Portrait.deliver(e);
             return;
@@ -190,6 +204,7 @@ final class Native {
         Calls calls = backgroundCall.get();
         if (type.equals("failure") || (type.equals("auth") && !"Ready".equals(e.optString("stage")))) {
             Portrait.reset();
+            EmojiThumb.reset();
             if (calls != null) calls.stop();
             alerts.clear();
             backgroundCall.clear();

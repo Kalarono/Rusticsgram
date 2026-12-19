@@ -1,6 +1,91 @@
 use super::*;
 
 #[test]
+fn emoji_thumbnail_requests_are_bounded_and_use_static_thumbnail() {
+    let mut e = active();
+    e.command(&json!({"cmd":"emojiThumb","emoji":"123","token":17}));
+    let meta = e.requests.last().unwrap().clone();
+    assert_eq!(ty(&meta), "getCustomEmojiStickers");
+    e.update(
+        &json!({"@type":"stickers","@extra":meta["@extra"],"stickers":[{
+        "format":{"@type":"stickerFormatTgs"},"full_type":{"custom_emoji_id":"123"},
+        "thumbnail":{"format":{"@type":"thumbnailFormatWebp"},"file":{"id":12,"size":100}}}]}),
+    );
+    let file = e.requests.last().unwrap().clone();
+    assert_eq!(ty(&file), "downloadFile");
+    assert_eq!(file["file_id"], 12);
+    assert_eq!(file["limit"], 131072);
+    e.update(&json!({"@type":"file","@extra":file["@extra"],"size":100,
+        "local":{"is_downloading_completed":true,"path":"thumb.webp"}}));
+    assert!(e
+        .events
+        .iter()
+        .any(|v| v["event"] == "emojiThumb" && v["token"] == 17 && v["path"] == "thumb.webp"));
+}
+
+#[test]
+fn custom_emoji_send_remaps_utf16_offsets_with_markdown() {
+    let mut e = active();
+    e.chat = 77;
+    for (enabled, visible, offset) in [(true, "😀 A⭐ 🦀", 4), (false, "😀 **A⭐ 🦀**", 6)]
+    {
+        e.command(
+            &json!({"cmd":"text","chat":77,"text":"😀 **A⭐ 🦀**","markdown":enabled,"token":1,
+            "customEmoji":[{"offset":6,"length":1,"id":"9223372036854775807"},
+                           {"offset":8,"length":2,"id":"123"}]}),
+        );
+        let formatted = &e.requests.last().unwrap()["input_message_content"]["text"];
+        assert_eq!(formatted["text"], visible);
+        let entities = array(&formatted["entities"]);
+        if enabled {
+            assert_eq!(ty(&entities[0]["type"]), "textEntityTypeBold");
+        }
+        let custom = &entities[usize::from(enabled)..];
+        assert_eq!(custom.len(), 2);
+        assert_eq!(custom[0]["offset"], offset);
+        assert_eq!(custom[0]["length"], 1);
+        assert_eq!(custom[0]["type"]["custom_emoji_id"], "9223372036854775807");
+        assert_eq!(custom[1]["offset"], offset + 2);
+        assert_eq!(custom[1]["length"], 2);
+    }
+}
+
+#[test]
+fn custom_emoji_set_exposes_full_type_identifier() {
+    let mut e = active();
+    e.chat = 77;
+    e.command(&json!({"cmd":"emojiSet","chat":77,"set":"123"}));
+    let req = e.requests.last().unwrap().clone();
+    assert_eq!(ty(&req), "getStickerSet");
+    e.update(&json!({"@type":"stickerSet","@extra":req["@extra"],"stickers":[{
+        "emoji":"⭐","full_type":{"@type":"stickerFullTypeCustomEmoji","custom_emoji_id":"9223372036854775807"},
+        "sticker":{"id":12}}]}));
+    let event = e.events.iter().find(|v| v["event"] == "emojiSet").unwrap();
+    assert_eq!(event["items"][0]["customId"], "9223372036854775807");
+}
+
+#[test]
+fn installed_sticker_sets_preserve_int64_ids_and_ignore_stale_results() {
+    let mut e = active();
+    e.chat = 77;
+    e.command(&json!({"cmd":"stickerSets","chat":77}));
+    let request = e.requests.last().unwrap().clone();
+    assert_eq!(ty(&request), "getInstalledStickerSets");
+    e.update(&json!({"@type":"stickerSets","sets":[{"id":"9223372036854775807","title":"Pack"}],"@extra":request["@extra"]}));
+    assert!(e
+        .events
+        .iter()
+        .any(|v| v["event"] == "stickerSets" && v["items"][0]["id"] == "9223372036854775807"));
+    e.command(&json!({"cmd":"stickerSet","chat":77,"set":"9223372036854775807"}));
+    let request = e.requests.last().unwrap().clone();
+    assert_eq!(request["set_id"], "9223372036854775807");
+    e.events.clear();
+    e.generation += 1;
+    e.update(&json!({"@type":"stickerSet","stickers":[],"@extra":request["@extra"]}));
+    assert!(e.events.iter().all(|v| v["event"] != "stickers"));
+}
+
+#[test]
 fn avatar_loads_only_on_request_and_rejects_replaced_photo() {
     let mut e = active();
     e.update(&json!({"@type":"updateChatPhoto","chat_id":77,"photo":{"small":{"id":12}}}));
@@ -498,6 +583,48 @@ fn background_start_stays_offline_and_registers_only_selected_endpoint() {
         .contains(&json!({"event":"push","ok":true,"token":"m","revision":null})));
     e.command(&json!({"cmd":"push","value":""}));
     assert_eq!(e.requests.last().unwrap()["device_token"]["endpoint"], "");
+}
+#[test]
+fn deletion_checks_permissions_again_and_ignores_stale_chat() {
+    let mut e = active();
+    open(&mut e, 77);
+    post(&mut e, msg(77, 8));
+    e.flush();
+    e.command(&json!({"cmd":"deleteChoices","chat":77,"id":8,"token":4}));
+    let check = e.requests.last().unwrap()["@extra"].clone();
+    e.update(&json!({"@type":"messageProperties","can_be_deleted_only_for_self":true,"can_be_deleted_for_all_users":false,"@extra":check}));
+    let choices = e.flush();
+    assert!(choices
+        .iter()
+        .any(|v| v["event"] == "deleteChoices" && v["local"] == true && v["all"] == false));
+    e.requests.clear();
+    e.command(
+        &json!({"cmd":"deleteMessage","chat":77,"id":8,"generation":e.generation,"revoke":true}),
+    );
+    let confirm = e.requests.last().unwrap()["@extra"].clone();
+    e.requests.clear();
+    e.update(
+        &json!({"@type":"messageProperties","can_be_deleted_for_all_users":false,"@extra":confirm}),
+    );
+    assert!(!e.requests.iter().any(|v| ty(v) == "deleteMessages"));
+    e.command(
+        &json!({"cmd":"deleteMessage","chat":77,"id":8,"generation":e.generation,"revoke":false}),
+    );
+    let confirm = e.requests.last().unwrap()["@extra"].clone();
+    e.requests.clear();
+    e.update(
+        &json!({"@type":"messageProperties","can_be_deleted_only_for_self":true,"@extra":confirm}),
+    );
+    assert!(e
+        .requests
+        .iter()
+        .any(|v| ty(v) == "deleteMessages" && v["revoke"] == false));
+    e.requests.clear();
+    open(&mut e, 55);
+    e.update(
+        &json!({"@type":"messageProperties","can_be_deleted_only_for_self":true,"@extra":confirm}),
+    );
+    assert!(!e.requests.iter().any(|v| ty(v) == "deleteMessages"));
 }
 #[test]
 fn closing_window_releases_open_chat_and_copy_checks_permissions() {

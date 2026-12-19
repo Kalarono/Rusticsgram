@@ -1,17 +1,43 @@
 use serde_json::{json, Value};
+use std::ops::Range;
 
 // Offsets are measured in UTF-16 code units, as required by TDLib.
 pub fn formatted(input: &str, enabled: bool, quotes: bool) -> Value {
+    with_custom_emoji(input, enabled, quotes, Vec::new())
+}
+
+pub fn with_custom_emoji(input: &str, enabled: bool, quotes: bool, emoji: Vec<Value>) -> Value {
     if !enabled {
-        return json!({"@type":"formattedText","text":input,"entities":[]});
+        return json!({"@type":"formattedText","text":input,"entities":emoji});
     }
     let mut p = Parser {
         text: String::new(),
         entities: Vec::new(),
         offset: 0,
         quotes,
+        copied: (!emoji.is_empty()).then(Vec::new),
     };
-    p.parse(input, 0);
+    p.parse(input, 0, 0);
+    if let Some(copied) = p.copied.take() {
+        let mut bytes = Vec::new();
+        for (byte, ch) in input.char_indices() {
+            bytes.extend(std::iter::repeat_n(byte, ch.len_utf16()));
+        }
+        bytes.push(input.len());
+        for mut entity in emoji {
+            let offset = entity["offset"].as_u64().unwrap() as usize;
+            let length = entity["length"].as_u64().unwrap() as usize;
+            let (start, end) = (bytes[offset], bytes[offset + length]);
+            if let Some((source, output)) = copied
+                .iter()
+                .find(|(source, _)| source.start <= start && end <= source.end)
+            {
+                entity["offset"] =
+                    json!(output + input[source.start..start].encode_utf16().count());
+                p.entities.push(entity);
+            }
+        }
+    }
     // Only style entities may enclose or be enclosed by other entity kinds.
     // Reject invalid child entities while retaining the visible text.
     p.entities.sort_by_key(|e| {
@@ -69,9 +95,17 @@ struct Parser {
     entities: Vec<Value>,
     offset: usize,
     quotes: bool,
+    copied: Option<Vec<(Range<usize>, usize)>>,
 }
 impl Parser {
-    fn push(&mut self, s: &str) {
+    fn push(&mut self, s: &str, source: usize) {
+        if let Some(copied) = &mut self.copied {
+            if let Some((range, _)) = copied.last_mut().filter(|(range, _)| range.end == source) {
+                range.end += s.len();
+            } else {
+                copied.push((source..source + s.len(), self.offset));
+            }
+        }
         self.offset += s.encode_utf16().count();
         self.text.push_str(s);
     }
@@ -82,9 +116,9 @@ impl Parser {
             );
         }
     }
-    fn parse(&mut self, s: &str, depth: usize) {
+    fn parse(&mut self, s: &str, source: usize, depth: usize) {
         if depth > 32 {
-            self.push(s);
+            self.push(s, source);
             return;
         }
         let mut i = 0;
@@ -93,7 +127,7 @@ impl Parser {
             if let Some(stripped) = tail.strip_prefix('\\') {
                 if let Some(ch) = stripped.chars().next() {
                     if ch.is_ascii_punctuation() {
-                        self.push(&tail[1..1 + ch.len_utf8()]);
+                        self.push(&tail[1..1 + ch.len_utf8()], source + i + 1);
                         i += 1 + ch.len_utf8();
                         continue;
                     }
@@ -102,7 +136,7 @@ impl Parser {
             if self.quotes && (i == 0 || s.as_bytes()[i - 1] == b'\n') && tail.starts_with("> ") {
                 let end = tail.find('\n').unwrap_or(tail.len());
                 let start = self.offset;
-                self.parse(&tail[2..end], depth + 1);
+                self.parse(&tail[2..end], source + i + 2, depth + 1);
                 self.entity(start, json!({"@type":"textEntityTypeBlockQuote"}));
                 i += end;
                 continue;
@@ -112,7 +146,7 @@ impl Parser {
                     let body = &tail[3..3 + end];
                     let (lang, code) = body.split_once('\n').unwrap_or(("", body));
                     let start = self.offset;
-                    self.push(code);
+                    self.push(code, source + i + 3 + body.len() - code.len());
                     self.entity(
                         start,
                         json!({"@type":"textEntityTypePreCode","language":lang}),
@@ -127,7 +161,7 @@ impl Parser {
                         let url = &tail[mid + 2..mid + 2 + end];
                         if url.starts_with("https://") || url.starts_with("http://") {
                             let start = self.offset;
-                            self.parse(&tail[1..mid], depth + 1);
+                            self.parse(&tail[1..mid], source + i + 1, depth + 1);
                             self.entity(start, json!({"@type":"textEntityTypeTextUrl","url":url}));
                             i += mid + 3 + end;
                             continue;
@@ -182,9 +216,9 @@ impl Parser {
                     {
                         let start = self.offset;
                         if mark == "`" {
-                            self.push(&rest[..end]);
+                            self.push(&rest[..end], source + i + mark.len());
                         } else {
-                            self.parse(&rest[..end], depth + 1);
+                            self.parse(&rest[..end], source + i + mark.len(), depth + 1);
                         }
                         self.entity(start, json!({"@type":kind}));
                         i += 2 * mark.len() + end;
@@ -202,7 +236,7 @@ impl Parser {
             }
             if !matched {
                 let ch = tail.chars().next().unwrap();
-                self.push(&tail[..ch.len_utf8()]);
+                self.push(&tail[..ch.len_utf8()], source + i);
                 i += ch.len_utf8();
             }
         }

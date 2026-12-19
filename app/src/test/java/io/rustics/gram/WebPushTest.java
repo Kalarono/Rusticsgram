@@ -31,6 +31,17 @@ public class WebPushTest {
         assertEquals(4,payload.probe[21]);
         assertNotEquals(payload.publicKey,new WebPush().publicKey);
     }
+    @Test public void embeddedRegistrationTargetsOurPrivateReceiver(){
+        Application app=RuntimeEnvironment.getApplication();
+        Intent registration=Push.distributorIntent(app,Push.EMBEDDED,"REGISTER","private-token");
+        assertEquals(EmbeddedDistributor.class.getName(),registration.getComponent().getClassName());
+        assertEquals(app.getPackageName(),registration.getComponent().getPackageName());
+        assertEquals("private-token",registration.getStringExtra("token"));
+        assertEquals(Push.DISTRIBUTOR+"REGISTER",registration.getAction());
+        Intent external=Push.distributorIntent(app,"org.example.distributor","UNREGISTER","old-token");
+        assertNull(external.getComponent());
+        assertEquals("org.example.distributor",external.getPackage());
+    }
     @Test public void directStaysUntilRoundTripAndMatchingTelegramReply() throws Exception {
         Application app=RuntimeEnvironment.getApplication();
         // Robolectric recreates the Application between tests but keeps static fields.
@@ -40,7 +51,7 @@ public class WebPushTest {
         SharedPreferences prefs=Push.prefs(app);
         assertSame(client.prefs,prefs);
         byte[] expected=new byte[]{1,2,3,4};
-        prefs.edit().putString("push.token","selected").putString("push.app",WebPush.PROVIDER)
+        prefs.edit().putString("push.token","selected").putString("push.app",Push.EMBEDDED)
             .putString("push.endpoint",URL).putString("push.revision","r")
             .putString("push.check",WebPush.digest(expected)).putBoolean("direct",true).apply();
         Intent signal=new Intent(Push.CONNECTOR+"MESSAGE").putExtra("token","selected");

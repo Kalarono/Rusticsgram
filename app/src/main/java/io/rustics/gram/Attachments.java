@@ -42,9 +42,9 @@ final class Attachments {
     void offer(Conversation target){
         if(!host.canAttach(target))return;
         new AlertDialog.Builder(host).setTitle("Вложение до 32 МиБ")
-                .setItems(new String[]{"Фото со сжатием","Файл без изменений","Недавние стикеры","Выбрать видеокружок","Записать видеокружок"},(d,i)->{
+                .setItems(new String[]{"Фото со сжатием","Файл без изменений","Недавние стикеры","Выбрать видеокружок","Записать видеокружок","Наборы стикеров"},(d,i)->{
                     if(!host.canAttach(target))return;
-                    if(i==2)host.cmd("stickers");else choose(i==0?PHOTO:i==1?FILE:i==3?VIDEO:CAMERA,target,0);
+                    if(i==2)host.cmd("stickers");else if(i==5)host.cmd("stickerSets","chat",target.id);else choose(i==0?PHOTO:i==1?FILE:i==3?VIDEO:CAMERA,target,0);
                 }).show();
     }
     void checkStory(){
