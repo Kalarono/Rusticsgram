@@ -21,6 +21,10 @@ final class Conversation {
     private final TextView title, status, reply;
     private final Button older, latest;
     private final ImageButton action;
+    private final ImageButton botToggle, formatButton;
+    private final BotReplyKeyboard botKeyboard;
+    private boolean showBotKeyboard=true;
+    private ImageButton callButton;
     private final EditText draft;
     private final LinearLayout compose;
     private final ListView list;
@@ -81,17 +85,26 @@ final class Conversation {
         portrait.setOnClickListener(v->host.profile(chat));
         if(secret)bar.addView(ui.icon(R.drawable.ic_more,"Настройки секретного чата",this::secretMenu));
         if(user>0 && Calls.available()){
-            bar.addView(ui.icon(R.drawable.ic_call,"Голосовой звонок",()->
+            callButton=ui.icon(R.drawable.ic_call,"Голосовой звонок",()->
                 new AlertDialog.Builder(host).setTitle("Позвонить?")
                     .setMessage(title.getText()).setNegativeButton("Отмена",null)
-                    .setPositiveButton("Позвонить",(dialog,i)->host.microphone(user)).show()));
+                    .setPositiveButton("Позвонить",(dialog,i)->{
+                        if(callButton.getVisibility()==View.VISIBLE)host.microphone(user);
+                    }).show());
+            bar.addView(callButton);
         }
         if(user>0 && !secret)bar.addView(ui.icon(R.drawable.ic_more,"Действия с чатом",()->
             new AlertDialog.Builder(host).setTitle("Начать секретный чат?")
                 .setMessage("Переписка будет доступна только на устройствах участников, с которых начат чат.")
                 .setNegativeButton("Отмена",null).setPositiveButton("Начать",(d,i)->host.cmd("secret","id",user)).show()));
         page.addView(bar,FILL,WRAP);
-        list=ui.list();
+        list=new ReplySwipeList(ui,new ReplySwipeList.ReplyAction(){
+            @Override public boolean available(long mid){return swipeReplyTarget(mid)!=null;}
+            @Override public void reply(long mid){
+                JSONObject message=swipeReplyTarget(mid);
+                if(message!=null)quote(message);
+            }
+        });
         list.setDivider(null);
         list.setDividerHeight(0);
         list.setSelector(android.R.color.transparent);
@@ -103,6 +116,11 @@ final class Conversation {
         older.setVisibility(View.GONE);
         list.addHeaderView(older,null,false);
         rows=ui.new Rows(true,this::scheduleRead);
+        rows.chatId=id;
+        rows.openInline=(mid,row,column,button)->{
+            if(host.showsConversation(this))host.cmd("inlineButton","chat",id,"id",mid,
+                    "generation",generation,"row",row,"column",column,"button",button);
+        };
         if(!secret)rows.openReactions=this::chooseReaction;
         if(channel)rows.openComments=post->host.comments(id,post);
         list.setAdapter(rows);
@@ -151,7 +169,11 @@ final class Conversation {
         ui.pad(draft,1,9);
         ui.flex(pill,draft);
         pill.addView(ui.icon(R.drawable.ic_emoji,"Выбрать эмодзи",this::emojiPicker));
-        pill.addView(ui.icon(R.drawable.ic_aa,"Формат текста",this::format));
+        formatButton=ui.icon(R.drawable.ic_aa,"Формат текста",this::format);
+        pill.addView(formatButton);
+        botToggle=ui.icon(R.drawable.ic_bot_keyboard,"Кнопки бота",this::toggleBotKeyboard);
+        botToggle.setVisibility(View.GONE);
+        pill.addView(botToggle);
         ui.flex(compose,pill);
         action=ui.icon(R.drawable.ic_mic,"Записать голосовое",this::send);
         action.setColorFilter(Color.WHITE);
@@ -168,6 +190,8 @@ final class Conversation {
             }
         });
         page.addView(compose,FILL,WRAP);
+        botKeyboard=new BotReplyKeyboard(ui,this::pressBotKey);
+        page.addView(botKeyboard,FILL,WRAP);
         draft.setCustomSelectionActionModeCallback(new ActionMode.Callback(){
             public boolean onCreateActionMode(ActionMode m,Menu menu){
                 menu.add(0,7101,0,"Формат");return true;
@@ -389,6 +413,13 @@ final class Conversation {
         reply.setVisibility(View.VISIBLE);
         draft.requestFocus();
     }
+    private JSONObject swipeReplyTarget(long id){
+        if(pending!=null || !host.canAttach(this))return null;
+        JSONObject item=rows.getItem(rows.index(id));
+        if(item==null || item.optBoolean("ad") || item.optBoolean("timed")
+                || item.optBoolean("ephemeral") || item.optBoolean("pending"))return null;
+        return item;
+    }
     private boolean composeHidden(){return compose.getVisibility()!=View.VISIBLE;}
     boolean canAttach(){return !composeHidden();}
     String destination(){return title.getText().toString();}
@@ -408,6 +439,38 @@ final class Conversation {
         if(editId!=0){
             editId=0;draft.setText(beforeEdit);draft.setSelection(draft.length());beforeEdit=null;
         }
+    }
+    private void pressBotKey(long message,long revision,int row,int column){
+        if(!host.canAttach(this) || botKeyboard.getVisibility()!=View.VISIBLE || pending!=null || editId!=0
+                || botKeyboard.message()!=message || botKeyboard.revision()!=revision)return;
+        host.cmd("replyKeyboardPress","chat",id,"message",message,"generation",generation,
+                "revision",revision,"row",row,"column",column);
+    }
+    private void toggleBotKeyboard(){
+        if(botKeyboard.getVisibility()==View.VISIBLE){
+            showBotKeyboard=botKeyboard.persistent();
+            draft.requestFocus();
+            host.getSystemService(android.view.inputmethod.InputMethodManager.class)
+                    .showSoftInput(draft,android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        }else{
+            showBotKeyboard=true;
+            host.hideKeyboard();
+        }
+        updateBotKeyboard();
+    }
+    void imeVisibility(boolean visible){
+        if(visible && !botKeyboard.persistent())showBotKeyboard=false;
+        updateBotKeyboard();
+    }
+    private void updateBotKeyboard(){
+        boolean available=botKeyboard.message()!=0 && !composeHidden();
+        boolean visible=available && showBotKeyboard && !host.imeVisible();
+        botKeyboard.setVisibility(visible?View.VISIBLE:View.GONE);
+        botToggle.setVisibility(available?View.VISIBLE:View.GONE);
+        botToggle.setContentDescription(visible?"Переключиться на клавиатуру Android":"Показать кнопки бота");
+        formatButton.setVisibility(available && host.getResources().getConfiguration().screenWidthDp<400?View.GONE:View.VISIBLE);
+        String placeholder=visible?botKeyboard.placeholder():"";
+        draft.setHint(placeholder.isEmpty()?"Сообщение":placeholder);
     }
     private void typing(boolean active){
         host.main.removeCallbacks(stopTyping);
@@ -531,6 +594,7 @@ final class Conversation {
         portrait.bind(chat);
         rows.readOutbox=chat.optLong("outbox");
         boolean writable=chat.optBoolean("write");
+        if(callButton!=null)callButton.setVisibility(chat.has("bot")&&!chat.optBoolean("bot")?View.VISIBLE:View.GONE);
         if(secret){
             timer=chat.optInt("timer");
             keyHash=e.optString("keyHash","");
@@ -538,7 +602,7 @@ final class Conversation {
             boolean ready="secretChatStateReady".equals(state);
             writable&=ready;
             subtitle=ready?"Секретный чат":"secretChatStateClosed".equals(state)?"Чат закрыт":"Ожидание подтверждения";
-        }else subtitle=chat.optBoolean("channel")?"Канал":user!=0?"Личная переписка":"Группа";
+        }else subtitle=chat.optBoolean("channel")?"Канал":chat.optBoolean("bot")?"Бот":user!=0?"Личная переписка":"Группа";
         if(e.optBoolean("loading") && rows.getCount()==0)subtitle="Загрузка…";
         status.setText(subtitle);
         compose.setVisibility(writable?View.VISIBLE:View.GONE);
@@ -552,6 +616,10 @@ final class Conversation {
         long updatedGeneration=e.optLong("generation");
         if(generation!=updatedGeneration){reactionToken++;deleteToken++;}
         generation=updatedGeneration;
+        long keyboardMessage=botKeyboard.message();
+        botKeyboard.bind(e.optJSONObject("replyKeyboard"));
+        if(keyboardMessage!=botKeyboard.message())showBotKeyboard=true;
+        updateBotKeyboard();
         detached=e.optBoolean("detached");
         older.setVisibility(e.optBoolean("older")&&!e.optBoolean("loading")?View.VISIBLE:View.GONE);
         latest.setVisibility(detached?View.VISIBLE:View.GONE);
@@ -576,6 +644,9 @@ final class Conversation {
                     host.cmd("reaction","chat",id,"id",reactionMessage,"generation",reactionGeneration,"reaction",type,"remove",remove);
                 });break;
             case "forwardChoices":forwardChoices(e);break;
+            case "inlineAnswer":
+                if(e.optLong("generation")==generation && host.showsConversation(this))InlineButtons.answer(host,list,e);
+                break;
             case "forwardResult":host.notice(e.optBoolean("ok")?"Сообщение отправлено на пересылку":"Не удалось переслать сообщение");break;
             case "copied":
                 host.getSystemService(android.content.ClipboardManager.class).setPrimaryClip(

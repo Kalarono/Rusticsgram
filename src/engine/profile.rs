@@ -60,12 +60,16 @@ impl Engine {
                     format!("{} {}", s(&u["first_name"]), s(&u["last_name"])).trim(),
                     128
                 ));
-                let status = match ty(&u["status"]) {
-                    "userStatusOnline" => "в сети",
-                    "userStatusRecently" => "был(а) недавно",
-                    "userStatusLastWeek" => "был(а) на этой неделе",
-                    "userStatusLastMonth" => "был(а) в этом месяце",
-                    _ => "",
+                let status = if ty(&u["type"]) == "userTypeBot" {
+                    "бот"
+                } else {
+                    match ty(&u["status"]) {
+                        "userStatusOnline" => "в сети",
+                        "userStatusRecently" => "был(а) недавно",
+                        "userStatusLastWeek" => "был(а) на этой неделе",
+                        "userStatusLastMonth" => "был(а) в этом месяце",
+                        _ => "",
+                    }
                 };
                 out["status"] = json!(status);
             } else if n(&u["member_count"]) > 0 {

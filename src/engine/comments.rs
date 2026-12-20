@@ -78,6 +78,14 @@ impl Thread {
 }
 
 impl Engine {
+    pub(super) fn comment_inline_target(&self, token: i64, message: i64) -> Option<(i64, &V)> {
+        let thread = self
+            .comments
+            .as_ref()
+            .filter(|t| t.token == token && t.chat != 0)?;
+        Some((thread.chat, thread.rows.get(&message)?))
+    }
+
     pub(super) fn comment_command(&mut self, c: &V) {
         let token = n(&c["token"]);
         match s(&c["cmd"]) {
@@ -415,9 +423,14 @@ impl Engine {
                 }
                 t.dirty = true;
             }
-            "updateMessageContent" if chat == t.chat => {
+            "updateMessageContent" | "updateMessageEdited" if chat == t.chat => {
                 if let Some(row) = t.rows.get_mut(&id) {
-                    content(row, &u["new_content"]);
+                    if ty(u) == "updateMessageContent" {
+                        content(row, &u["new_content"]);
+                    } else {
+                        row["edited"] = json!(true);
+                        row["inlineKeyboard"] = inline_keyboard(&u["reply_markup"]);
+                    }
                     t.dirty = true;
                 }
             }
@@ -440,6 +453,45 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_button_targets_discussion_and_ignores_reply_after_close() {
+        let mut engine = Engine::new(&json!({}));
+        engine.auth = "Ready".into();
+        engine.chat = -100;
+        engine.generation = 3;
+        let mut thread = Thread::new(1, 8);
+        thread.chat = -200;
+        let row = message(
+            &json!({"id":22,"chat_id":-200,
+            "reply_markup":{"@type":"replyMarkupInlineKeyboard","rows":[[
+            {"text":"ОК","type":{"@type":"inlineKeyboardButtonTypeCallback","data":""}}]]}}),
+            "Бот",
+        );
+        let button = row["inlineKeyboard"][0][0].clone();
+        thread.rows.insert(22, row);
+        engine.comments = Some(thread);
+        engine.requests.clear();
+        engine.command(
+            &json!({"cmd":"inlineButton","thread":2,"id":22,"row":0,"column":0,"button":button}),
+        );
+        assert!(engine.requests.is_empty());
+        engine.command(
+            &json!({"cmd":"inlineButton","thread":1,"id":22,"row":0,"column":0,"button":button}),
+        );
+        let request = engine.requests.last().unwrap().clone();
+        assert_eq!(request["chat_id"], -200);
+        assert_eq!(ty(&request), "getCallbackQueryAnswer");
+        assert_eq!(request["payload"]["data"], "");
+        engine.command(&json!({"cmd":"commentClose","token":1}));
+        engine.update(
+            &json!({"@type":"callbackQueryAnswer","text":"Готово","@extra":request["@extra"]}),
+        );
+        assert!(!engine
+            .flush()
+            .iter()
+            .any(|event| event["event"] == "inlineAnswer"));
+    }
 
     #[test]
     fn comments_send_only_to_resolved_thread_and_ignore_stale_requests() {

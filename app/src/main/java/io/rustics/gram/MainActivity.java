@@ -18,6 +18,7 @@ import static io.rustics.gram.Native.obj;
 import static io.rustics.gram.Ui.*;
 
 public class MainActivity extends Activity implements Native.Listener {
+    private boolean imeVisible;
     Ui ui;
     Native client;
     Calls calls;
@@ -92,6 +93,7 @@ public class MainActivity extends Activity implements Native.Listener {
                 android.graphics.Insets insets=windowInsets.getInsets(WindowInsets.Type.systemBars() |
                         WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
                 v.setPadding(insets.left,insets.top,insets.right,insets.bottom);
+                imeVisibility(windowInsets.isVisible(WindowInsets.Type.ime()));
                 return WindowInsets.CONSUMED;
             });
             WindowInsetsController c=getWindow().getInsetsController();
@@ -99,6 +101,12 @@ public class MainActivity extends Activity implements Native.Listener {
                 int light=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
                 c.setSystemBarsAppearance(ui.dark ? 0 : light,light);
             }
+        }else{
+            android.graphics.Rect visible=new android.graphics.Rect();
+            root.getViewTreeObserver().addOnGlobalLayoutListener(()->{
+                root.getWindowVisibleDisplayFrame(visible);
+                imeVisibility(root.getRootView().getHeight()-visible.height()>ui.dp(100));
+            });
         }
         if(Build.VERSION.SDK_INT>=33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::back);
@@ -182,6 +190,12 @@ public class MainActivity extends Activity implements Native.Listener {
     void hideKeyboard(){
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(),0);
     }
+    boolean imeVisible(){return imeVisible;}
+    private void imeVisibility(boolean visible){
+        if(imeVisible==visible)return;
+        imeVisible=visible;
+        if(conversation!=null)conversation.imeVisibility(visible);
+    }
     private void reset(String name,boolean secure){
         closeComments();
         closeProfile();
@@ -210,6 +224,11 @@ public class MainActivity extends Activity implements Native.Listener {
     private void loading(){
         reset("loading",true);
         page.setGravity(Gravity.CENTER);
+        ImageView mascot=new ImageView(this);
+        mascot.setImageResource(R.drawable.mascot);
+        mascot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        page.addView(mascot,ui.dp(80),ui.dp(80));
+        ui.gap(page,16);
         page.addView(new ProgressBar(this),ui.dp(34),ui.dp(34));
         ui.gap(page,16);
         page.addView(ui.text("Открываем Rusticsgram…",16,ui.muted,false));
@@ -241,7 +260,8 @@ public class MainActivity extends Activity implements Native.Listener {
         outer.addView(form,width,WRAP);
         ui.pad(form,26,30);
         ImageView mark=new ImageView(this);
-        mark.setImageResource(R.drawable.mark);
+        mark.setImageResource(R.mipmap.ic_launcher);
+        mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         form.addView(mark,ui.dp(76),ui.dp(76));
         ui.gap(form,20);
         form.addView(ui.text(title,30,ui.ink,true));
@@ -549,6 +569,23 @@ public class MainActivity extends Activity implements Native.Listener {
             hideKeyboard();
             cmd("open","id",rows.getItemId(i));
         });
+        chatList.setOnItemLongClickListener((l,v,i,id)->{
+            if(i>=rows.getCount())return false;
+            JSONObject chat=rows.getItem(i);
+            JSONArray positions=chat.optJSONArray("positions");
+            boolean archived=false;
+            if(positions!=null)for(int j=0;j<positions.length();j++){
+                JSONObject position=positions.optJSONObject(j);
+                if(position==null)continue;
+                JSONObject list=position.optJSONObject("list");
+                if(list!=null && list.optString("@type").equals("chatListArchive")
+                        && !position.optString("order","0").equals("0")){archived=true;break;}
+            }
+            final boolean restore=archived;
+            new AlertDialog.Builder(this).setItems(new String[]{restore?"Вернуть из архива":"В архив"},
+                    (dialog,which)->cmd("archiveChat","id",chat.optLong("id"),"restore",restore)).show();
+            return true;
+        });
         ui.flex(page,chatList);
     }
     private void folderTab(String title,long id,long selected,JSONObject counts){
@@ -708,8 +745,10 @@ public class MainActivity extends Activity implements Native.Listener {
         else if(code==93)notice("Нет доступа к микрофону");
     }
     boolean canAttach(Conversation room){
-        return started && !isFinishing() && !isDestroyed() && conversation==room &&
-                (room==null ? screen.equals("list") : room.canAttach());
+        return showsConversation(room) && (room==null ? screen.equals("list") : room.canAttach());
+    }
+    boolean showsConversation(Conversation room){
+        return started && !isFinishing() && !isDestroyed() && conversation==room;
     }
 
     boolean showsForum(ForumTopics pane){
@@ -805,6 +844,11 @@ public class MainActivity extends Activity implements Native.Listener {
             case "reactionChoices":case "reactionPeople":case "deleteChoices":case "stickerSets":
             case "emojiSets":case "emojiSet":
                 if(conversation!=null && conversation.id==e.optLong("chat"))conversation.event(e);
+                break;
+            case "inlineAnswer":
+                if(e.optLong("token")!=0){
+                    if(comments!=null)comments.event(e);
+                }else if(conversation!=null && conversation.id==e.optLong("chat"))conversation.event(e);
                 break;
             case "profile":
                 if(profile!=null)profile.update(e);

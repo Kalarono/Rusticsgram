@@ -124,6 +124,7 @@ class Ui {
     }
 
     final class Rows extends BaseAdapter {
+        long chatId;
         private final boolean messages;
         private JSONArray data = new JSONArray();
         private final SimpleDateFormat hour = new SimpleDateFormat("HH:mm",Locale.getDefault());
@@ -133,6 +134,7 @@ class Ui {
         long readOutbox;
         OpenComments openComments;
         OpenComments openReactions;
+        InlineButtons.Press openInline;
         float tapX=-1,tapY=-1;
         void captureTap(android.view.MotionEvent e){
             if(e.getActionMasked()==android.view.MotionEvent.ACTION_UP){tapX=e.getRawX();tapY=e.getRawY();}
@@ -162,13 +164,19 @@ class Ui {
             final LinearLayout outer=messages?col():row(),body=col();
             final TextView title,preview,time,count,dateChip,reactionText,commentLink;
             final Portrait portrait;
+            StickerThumb.Preview sticker;
             final GradientDrawable messageBg;
+            final GradientDrawable emojiTimeBg;
+            final int messageSize;
+            InlineButtons keyboard;
+            long boundId;
             final float[] corners=new float[8];
             Holder(){
                 outer.setTag(this);
                 title=text("",messages?13:17,messages?accent:ink,true);
                 line(title);
-                preview=text("",messages?AppSettings.messageSize(ctx):15,messages?ink:muted,false);
+                messageSize=messages?AppSettings.messageSize(ctx):15;
+                preview=text("",messageSize,messages?ink:muted,false);
                 time=text("",12,muted,false);
                 portrait=new Portrait(Ui.this,messages);
                 if(messages){
@@ -182,6 +190,7 @@ class Ui {
                     cp.setMargins(0,dp(9),0,dp(10));
                     outer.addView(dateChip,cp);
                     messageBg=rounded(panel,17);
+                    emojiTimeBg=rounded(dark?0xeb263e48:0xe6ffffff,9);
                     body.setBackground(messageBg);
                     pad(body,12,6);
                     int width=Math.min(dp(430),Math.round(ctx.getResources().getDisplayMetrics().widthPixels*.74f));
@@ -193,7 +202,9 @@ class Ui {
                     body.addView(preview);
                     body.addView(reactionText);
                     time.setGravity(Gravity.END);
-                    body.addView(time,FILL,WRAP);
+                    LinearLayout.LayoutParams timeParams=new LinearLayout.LayoutParams(WRAP,WRAP);
+                    timeParams.gravity=Gravity.END;
+                    body.addView(time,timeParams);
                     commentLink=text("",14,accent,true);
                     commentLink.setGravity(Gravity.CENTER_VERTICAL);
                     commentLink.setMinimumHeight(dp(44));
@@ -206,6 +217,7 @@ class Ui {
                     commentLink=null;
                     dateChip=null;
                     messageBg=null;
+                    emojiTimeBg=null;
                     pad(outer,14,9);
                     outer.setMinimumHeight(dp(76));
                     outer.addView(portrait,dp(54),dp(54));
@@ -242,6 +254,9 @@ class Ui {
             String label=item.optString("title");
             String body=item.optString("text");
             if (messages) {
+                long id=item.optLong("id");
+                if(h.boundId!=id)h.outer.setTranslationX(0);
+                h.boundId=id;
                 boolean mine=item.optBoolean("out");
                 JSONObject previous=pos>0?getItem(pos-1):null;
                 boolean newDay=millis>0 && (previous==null || !day.format(date).equals(day.format(new Date(previous.optLong("date")*1000))));
@@ -256,22 +271,53 @@ class Ui {
                 int end=mine?4:6;
                 h.corners[end]=h.corners[end+1]=dp(5);
                 h.messageBg.setCornerRadii(h.corners);
-                h.messageBg.setColor(mine?bubble:panel);
+                JSONArray entities=item.optJSONArray("entities");
+                boolean canEnlarge=!item.optBoolean("spoiler") && !item.optBoolean("timed") &&
+                    !item.optBoolean("ephemeral") && !body.isEmpty();
+                int emojiCount=canEnlarge?(item.optBoolean("animatedEmoji")?1:EmojiRuns.count(body,entities)):0;
+                boolean largeEmoji=emojiCount>0;
+                JSONObject stickerMedia=item.optJSONObject("media");
+                JSONObject stickerPreview=stickerMedia==null || chatId==0 || item.optBoolean("spoiler")
+                        || item.optBoolean("timed")?null:stickerMedia.optJSONObject("preview");
+                boolean graphic=largeEmoji || stickerPreview!=null;
+                h.messageBg.setColor(graphic?Color.TRANSPARENT:mine?bubble:panel);
                 String sender=item.optString("sender");
                 String forward=item.optString("forward");
                 String heading=forward.isEmpty()?sender:(sender.isEmpty()?"":sender+"\n")+"Переслано от "+forward;
                 h.title.setVisibility(heading.isEmpty() || (grouped && forward.isEmpty())?View.GONE:View.VISIBLE);
                 h.title.setText(heading);
+                if(stickerPreview!=null){
+                    int side=stickerMedia.optBoolean("animatedEmoji")?80:160;
+                    if(h.sticker==null){
+                        h.sticker=new StickerThumb.Preview(Ui.this);
+                        h.body.addView(h.sticker,h.body.indexOfChild(h.preview),
+                                new LinearLayout.LayoutParams(dp(side),dp(side)));
+                    }
+                    h.sticker.setVisibility(View.VISIBLE);
+                    ViewGroup.LayoutParams params=h.sticker.getLayoutParams();
+                    if(params.width!=dp(side)){
+                        params.width=dp(side);params.height=dp(side);
+                        h.sticker.setLayoutParams(params);
+                    }
+                    h.sticker.bind(chatId,id,stickerPreview.optLong("file"),
+                            largeEmoji?body:stickerMedia.optString("emoji"),body);
+                }else if(h.sticker!=null){
+                    h.sticker.setVisibility(View.GONE);
+                    h.sticker.clear();
+                }
                 boolean photo=!item.optString("thumb").isEmpty() && !item.optBoolean("spoiler");
                 h.portrait.setVisibility(photo?View.VISIBLE:View.GONE);
                 if(photo)h.portrait.bind(item);
                 h.preview.setTextColor(item.optJSONObject("media")!=null ? accent : ink);
-                JSONArray entities=item.optJSONArray("entities");
+                h.preview.setVisibility(stickerPreview==null?View.VISIBLE:View.GONE);
+                h.preview.setTextSize(largeEmoji?(emojiCount==1?54:emojiCount==2?42:34):h.messageSize);
                 if(entities!=null && entities.length()!=0)RichText.bind(h.preview,item,Ui.this);
                 else {h.preview.setContentDescription(null);h.preview.setText(body);}
                 String state=item.optBoolean("failed")?"Не отправлено · ":item.optBoolean("pending")?"Отправка · ":
                         item.optBoolean("edited")?"изм. · ":"";
-                h.time.setTextColor(item.optBoolean("failed")?warning:mine?(dark?0xffabdfd3:0xff326e60):muted);
+                h.time.setBackground(graphic?h.emojiTimeBg:null);
+                pad(h.time,graphic?6:0,graphic?2:0);
+                h.time.setTextColor(item.optBoolean("failed")?warning:graphic?ink:mine?(dark?0xffabdfd3:0xff326e60):muted);
                 String check=mine && !item.optBoolean("pending")?(readOutbox>=item.optLong("id")?"  ✓✓":"  ✓"):"";
                 h.time.setText(state+hour.format(date)+check);
                 boolean canDiscuss=openComments!=null && !item.isNull("comments");
@@ -287,11 +333,19 @@ class Ui {
                 h.reactionText.setOnClickListener(openReactions==null || reactions.isEmpty()?null:
                         v->openReactions.accept(item.optLong("id")));
                 h.reactionText.setMinimumHeight(openReactions==null?0:dp(44));
+                JSONArray keyboard=item.optBoolean("ephemeral") || item.optBoolean("timed")
+                        || item.optBoolean("pending")?null:item.optJSONArray("inlineKeyboard");
+                if(openInline!=null && keyboard!=null && keyboard.length()>0 && h.keyboard==null){
+                    int width=h.preview.getMaxWidth();
+                    h.keyboard=new InlineButtons(Ui.this,openInline,width);
+                    h.outer.addView(h.keyboard,width,WRAP);
+                }
+                if(h.keyboard!=null)h.keyboard.bind(id,keyboard);
             } else {
                 h.portrait.bind(item);
                 boolean secret=item.optInt("secret")!=0;
                 h.title.setTextColor(secret?accent:ink);
-                h.title.setText(label);
+                h.title.setText(item.optBoolean("bot")?label+" · Бот":label);
                 h.preview.setText(body.isEmpty()?"Нет сообщений":body);
                 h.time.setText(millis==0?"":android.text.format.DateUtils.isToday(millis)?hour.format(date):day.format(date));
                 int unread=item.optInt("unread");

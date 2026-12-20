@@ -23,7 +23,8 @@ final class EmojiThumb {
         protected int sizeOf(String key,Bitmap bitmap){return bitmap.getByteCount();}
     };
     private static final LinkedHashMap<String,Request> requests=new LinkedHashMap<>();
-    private static final LruCache<String,Boolean> missing=new LruCache<>(128);
+    private static final LruCache<String,Long> missing=new LruCache<>(128);
+    private static final long RETRY_MS=30000;
     private static long serial;
     private static int active, epoch=-1;
     private static Native client;
@@ -48,7 +49,12 @@ final class EmojiThumb {
         Native n=Native.get(view.getContext());
         if(epoch!=n.epoch() || client!=n){reset();epoch=n.epoch();client=n;}
         Bitmap bitmap=cache.get(id);
-        if(bitmap!=null || missing.get(id)!=null || !view.isAttachedToWindow() || !view.isShown())return bitmap;
+        if(bitmap!=null || !view.isAttachedToWindow() || !view.isShown())return bitmap;
+        Long retryAt=missing.get(id);
+        if(retryAt!=null){
+            if(android.os.SystemClock.uptimeMillis()<retryAt)return null;
+            missing.remove(id);
+        }
         Request request=requests.get(id);
         if(request==null){
             if(requests.size()>=64)return null;
@@ -82,28 +88,32 @@ final class EmojiThumb {
         if(path.isEmpty()){finish(r,null);return;}
         r.decoding=true;
         decoder.execute(()->{
-            Bitmap bitmap=null;
-            try {
-            File file=new File(path);
-            if(file.isFile() && file.length()>0 && file.length()<=131072){
-                if("stickerFormatTgs".equals(format)) bitmap=decodeTgs(file);
-                else if("stickerFormatWebm".equals(format)) bitmap=decodeVideo(path);
-                else {
-                BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
-                BitmapFactory.decodeFile(path,bounds);
-                if(bounds.outWidth>0 && bounds.outHeight>0 && bounds.outWidth<=4096 && bounds.outHeight<=4096){
-                    BitmapFactory.Options opts=new BitmapFactory.Options();
-                    opts.inSampleSize=1;
-                    while(bounds.outWidth/opts.inSampleSize>128 || bounds.outHeight/opts.inSampleSize>128)opts.inSampleSize*=2;
-                    bitmap=BitmapFactory.decodeFile(path,opts);
-                }
-                }
-            }
-            } catch(Exception ignored) { bitmap=null; }
-            Bitmap result=bitmap;main.post(()->finish(r,result));
+            Bitmap result=decode(path,format);
+            main.post(()->finish(r,result));
         });
     }
-    private static Bitmap decodeTgs(File file) throws java.io.IOException {
+    // Call on a background thread: file I/O and media decoding can be expensive.
+    static Bitmap decode(String path,String format){
+        return decode(path,format,131072,128);
+    }
+
+    static Bitmap decode(String path,String format,int byteLimit,int edge){
+        try {
+            File file=new File(path);
+            if(!file.isFile() || file.length()<=0 || file.length()>byteLimit)return null;
+            if("stickerFormatTgs".equals(format))return decodeTgs(file,edge);
+            if("stickerFormatWebm".equals(format))return decodeVideo(path,edge);
+            BitmapFactory.Options bounds=new BitmapFactory.Options();
+            bounds.inJustDecodeBounds=true;
+            BitmapFactory.decodeFile(path,bounds);
+            if(bounds.outWidth<=0 || bounds.outHeight<=0 || bounds.outWidth>4096 || bounds.outHeight>4096)return null;
+            BitmapFactory.Options opts=new BitmapFactory.Options();
+            opts.inSampleSize=1;
+            while(bounds.outWidth/opts.inSampleSize>edge || bounds.outHeight/opts.inSampleSize>edge)opts.inSampleSize*=2;
+            return BitmapFactory.decodeFile(path,opts);
+        } catch(Exception ignored) { return null; }
+    }
+    private static Bitmap decodeTgs(File file,int edge) throws java.io.IOException {
         java.io.ByteArrayOutputStream data=new java.io.ByteArrayOutputStream();
         try(java.io.InputStream in=new java.util.zip.GZIPInputStream(new java.io.FileInputStream(file))){
             byte[] buf=new byte[4096]; int n;
@@ -117,12 +127,21 @@ final class EmojiThumb {
         if(composition==null || composition.getBounds().width()<=0 || composition.getBounds().height()<=0 ||
                 composition.getBounds().width()>4096 || composition.getBounds().height()>4096)return null;
         com.airbnb.lottie.LottieDrawable drawable=new com.airbnb.lottie.LottieDrawable();
-        drawable.setComposition(composition);drawable.setProgress(0f);drawable.setBounds(0,0,128,128);
-        Bitmap result=Bitmap.createBitmap(128,128,Bitmap.Config.ARGB_8888);
-        drawable.draw(new android.graphics.Canvas(result));
-        return result;
+        drawable.setComposition(composition);drawable.setBounds(0,0,edge,edge);
+        Bitmap result=Bitmap.createBitmap(edge,edge,Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas canvas=new android.graphics.Canvas(result);
+        int[] pixels=new int[edge*edge];
+        for(float progress:new float[]{0f,0.2f,0.5f,0.8f}){
+            result.eraseColor(android.graphics.Color.TRANSPARENT);
+            drawable.setProgress(progress);
+            drawable.draw(canvas);
+            result.getPixels(pixels,0,edge,0,0,edge,edge);
+            for(int pixel:pixels)if((pixel >>> 24)!=0)return result;
+        }
+        result.recycle();
+        return null;
     }
-    private static Bitmap decodeVideo(String path){
+    private static Bitmap decodeVideo(String path,int edge){
         if(android.os.Build.VERSION.SDK_INT<27)return null;
         android.media.MediaMetadataRetriever video=new android.media.MediaMetadataRetriever();
         try {
@@ -130,14 +149,25 @@ final class EmojiThumb {
             int width=Integer.parseInt(video.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
             int height=Integer.parseInt(video.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
             if(width<=0 || height<=0 || width>4096 || height>4096)return null;
-            return video.getScaledFrameAtTime(0,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,128,128);
+            return video.getScaledFrameAtTime(0,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,edge,edge);
         } finally { try {video.release();}catch(Exception ignored){} }
     }
     private static void finish(Request r,Bitmap bitmap){
         if(requests.get(r.id)!=r || r.epoch!=epoch)return;
         requests.remove(r.id);active--;
         if(r.visible()){
-            if(bitmap==null)missing.put(r.id,true);else cache.put(r.id,bitmap);
+            if(bitmap==null){
+                long retryAt=android.os.SystemClock.uptimeMillis()+RETRY_MS;
+                missing.put(r.id,retryAt);
+                main.postDelayed(()->{
+                    if(r.epoch!=epoch || !Long.valueOf(retryAt).equals(missing.get(r.id)))return;
+                    missing.remove(r.id);
+                    for(WeakReference<TextView> ref:r.views){
+                        TextView v=ref.get();
+                        if(v!=null && v.isAttachedToWindow() && v.isShown() && RichText.hasEmoji(v,r.id))v.invalidate();
+                    }
+                },RETRY_MS);
+            }else cache.put(r.id,bitmap);
         }
         for(WeakReference<TextView> ref:r.views){TextView v=ref.get();if(v!=null && v.isAttachedToWindow())v.invalidate();}
         pump();

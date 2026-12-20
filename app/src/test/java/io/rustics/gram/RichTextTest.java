@@ -30,6 +30,20 @@ public class RichTextTest {
             assertFalse(url, RichText.safeUrl(url));
     }
 
+    @Test public void hiddenCustomEmojiHasNoDrawableUntilRevealed() throws Exception {
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        TextView view = new TextView(activity);
+        JSONObject covered=entity("textEntityTypeCustomEmoji",0,2);
+        covered.getJSONObject("type").put("custom_emoji_id","42");
+        JSONObject visible=entity("textEntityTypeCustomEmoji",3,2);
+        visible.getJSONObject("type").put("custom_emoji_id","43");
+        RichText.bind(view,new JSONObject().put("text","👍 👎")
+                .put("entities",new JSONArray().put(covered).put(visible)
+                        .put(entity("textEntityTypeSpoiler",0,2))),null);
+        assertFalse(RichText.hasEmoji(view,"42"));
+        assertTrue(RichText.hasEmoji(view,"43"));
+    }
+
     @Test public void bindsUtf16AndClearsRecycledText() throws Exception {
         Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         TextView view = new TextView(activity);

@@ -1,6 +1,7 @@
 /.gradle/
 /.idea/
 /.serena/
+/.codex-attachments/
 /target/
 **/build/
 /local.properties

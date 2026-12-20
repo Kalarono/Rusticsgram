@@ -157,6 +157,7 @@ final class Native {
         Push.disconnect(app);
         Portrait.reset();
         EmojiThumb.reset();
+        StickerThumb.reset();
         Calls.clearIncoming(app);
         if(logout)delivery(null);
         alerts.clear();
@@ -176,6 +177,7 @@ final class Native {
     private void deliver(JSONObject e, int generation) {
         if (generation != epoch) return;
         String type = e.optString("event");
+        if(type.equals("stickerThumb")){ if(!switching)StickerThumb.deliver(e); return; }
         if(type.equals("emojiThumb")){
             if(!switching)EmojiThumb.deliver(e);
             return;
@@ -205,6 +207,7 @@ final class Native {
         if (type.equals("failure") || (type.equals("auth") && !"Ready".equals(e.optString("stage")))) {
             Portrait.reset();
             EmojiThumb.reset();
+            StickerThumb.reset();
             if (calls != null) calls.stop();
             alerts.clear();
             backgroundCall.clear();

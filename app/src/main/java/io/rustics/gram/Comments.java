@@ -58,13 +58,23 @@ final class Comments {
         });
         latest.setVisibility(View.GONE);
         page.addView(latest,FILL,WRAP);
-        list=ui.list();
+        list=new ReplySwipeList(ui,new ReplySwipeList.ReplyAction(){
+            @Override public boolean available(long mid){return swipeReplyTarget(mid)!=null;}
+            @Override public void reply(long mid){
+                JSONObject message=swipeReplyTarget(mid);
+                if(message!=null)replyTo(message);
+            }
+        });
         list.setStackFromBottom(true);
         list.setDivider(null);
         earlier=ui.button("Предыдущие комментарии",false,()->request("commentMore"));
         earlier.setVisibility(View.GONE);
         list.addHeaderView(earlier,null,false);
         rows=ui.new Rows(true);
+        rows.openInline=(mid,row,column,button)->{
+            if(dialog.isShowing())host.cmd("inlineButton","thread",token,"id",mid,
+                    "row",row,"column",column,"button",button);
+        };
         list.setAdapter(rows);
         list.setOnTouchListener((v,e)->{rows.captureTap(e);return false;});
         list.setOnItemClickListener((parent,view,pos,key)->rows.tap(view));
@@ -111,6 +121,13 @@ final class Comments {
         return compose.getVisibility()==View.VISIBLE && !sending;
     }
 
+    private JSONObject swipeReplyTarget(long id){
+        if(!canReply())return null;
+        JSONObject item=rows.getItem(rows.index(id));
+        if(item==null || item.optBoolean("timed") || item.optBoolean("ephemeral") || item.optBoolean("pending"))return null;
+        return item;
+    }
+
     private void replyTo(JSONObject item){
         replyId=item.optLong("id");
         reply.setText("Ответ: "+item.optString("sender","Участник")+"  ×");
@@ -149,6 +166,9 @@ final class Comments {
     void event(JSONObject event){
         if(event.optLong("token")!=token || !dialog.isShowing())return;
         switch(event.optString("event")){
+            case "inlineAnswer":
+                InlineButtons.answer(host,list,event);
+                break;
             case "commentError":
                 status.setText(event.optString("text"));
                 status.setVisibility(View.VISIBLE);

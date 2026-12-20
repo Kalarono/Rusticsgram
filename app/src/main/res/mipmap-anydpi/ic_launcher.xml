@@ -1,0 +1,12 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape>
+            <size android:width="64dp" android:height="64dp"/>
+            <corners android:radius="15dp"/>
+            <solid android:color="@color/mascot_icon_background"/>
+        </shape>
+    </item>
+    <item>
+        <inset android:drawable="@drawable/mascot" android:inset="10%"/>
+    </item>
+</layer-list>

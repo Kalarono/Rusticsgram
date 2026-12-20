@@ -1,0 +1,103 @@
+use super::*;
+
+impl Engine {
+    fn inline_target(&self, token: i64, message: i64) -> Option<(i64, &V)> {
+        if token != 0 {
+            return self.comment_inline_target(token, message);
+        }
+        if self.comments.is_some() {
+            return None;
+        }
+        Some((self.chat, self.history.rows.get(&message)?))
+    }
+
+    pub(super) fn click_inline(&mut self, command: &V) {
+        if !self.foreground || self.chat == 0 {
+            return;
+        }
+        let token = n(&command["thread"]);
+        if token == 0
+            && (self.chat != n(&command["chat"])
+                || self.generation != command["generation"].as_u64().unwrap_or_default())
+        {
+            return;
+        }
+        let message = n(&command["id"]);
+        let Some((chat, row)) = self.inline_target(token, message) else {
+            return;
+        };
+        if row["pending"] == true || row["ephemeral"] == true || row["timed"] == true {
+            return;
+        }
+        let indexes = (command["row"].as_u64(), command["column"].as_u64());
+        let (Some(row_index), Some(column)) = indexes else {
+            return;
+        };
+        if row_index >= 16 || column >= 8 {
+            return;
+        }
+        let button = &row["inlineKeyboard"][row_index as usize][column as usize];
+        if !button.is_object() || button != &command["button"] {
+            return;
+        }
+        let Some(value) = button["value"].as_str() else {
+            return;
+        };
+        match s(&button["type"]) {
+            "inlineKeyboardButtonTypeCallback" => {
+                if self.inline_pending.is_some_and(|(generation, pending, _)| {
+                    generation == self.generation && pending == token
+                }) {
+                    return;
+                }
+                let serial = self.inline_serial + 1;
+                let request = json!({"@type":"getCallbackQueryAnswer","chat_id":chat,"message_id":message,
+                    "payload":{"@type":"callbackQueryPayloadData","data":value},
+                    "@extra":["inlineAnswer",self.generation,chat,message,token,serial]});
+                self.inline_serial = serial;
+                self.inline_pending = Some((self.generation, token, serial));
+                self.send(request);
+            }
+            "inlineKeyboardButtonTypeUrl" if !value.is_empty() => {
+                self.events.push(json!({"event":"inlineAnswer","chat":chat,"generation":self.generation,"token":token,"url":value}));
+            }
+            "inlineKeyboardButtonTypeCopyText" if !value.is_empty() => {
+                self.events.push(json!({"event":"inlineAnswer","chat":chat,"generation":self.generation,"token":token,"copy":value}));
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn inline_answer(&mut self, value: &V) {
+        let extra = &value["@extra"];
+        let generation = extra[1].as_u64().unwrap_or_default();
+        let chat = n(&extra[2]);
+        let token = n(&extra[4]);
+        let serial = extra[5].as_u64().unwrap_or_default();
+        if self.inline_pending != Some((generation, token, serial)) {
+            return;
+        }
+        self.inline_pending = None;
+        if !self.foreground
+            || generation != self.generation
+            || !self
+                .inline_target(token, n(&extra[3]))
+                .is_some_and(|(target, _)| target == chat)
+        {
+            return;
+        }
+        if ty(value) != "callbackQueryAnswer" {
+            self.events.push(
+                json!({"event":"inlineAnswer","chat":chat,"generation":self.generation,"token":token,
+                "text":"Бот не ответил на кнопку"}),
+            );
+            return;
+        }
+        let url = s(&value["url"]);
+        self.events.push(
+            json!({"event":"inlineAnswer","chat":chat,"generation":self.generation,"token":token,
+            "text":clip(s(&value["text"]),512),"alert":value["show_alert"]==true,
+            "url":if url.len()<=4096 {url} else {""}}),
+        );
+    }
+}

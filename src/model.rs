@@ -63,7 +63,11 @@ pub fn file_info(kind: &str, file: &V) -> V {
 }
 
 pub fn media(c: &V) -> V {
-    let sticker = &c["sticker"];
+    let sticker = if ty(c) == "messageAnimatedEmoji" {
+        &c["animated_emoji"]["sticker"]
+    } else {
+        &c["sticker"]
+    };
     match ty(c) {
         "messagePhoto" | "storyContentPhoto" => file_info("photo", photo(&c["photo"])),
         "messageDocument" => {
@@ -74,12 +78,35 @@ pub fn media(c: &V) -> V {
         "messageVoiceNote" => file_info("voice", &c["voice_note"]["voice"]),
         "messageVideoNote" => file_info("videoNote", &c["video_note"]["video"]),
         "storyContentVideo" | "messageVideo" => file_info("video", &c["video"]["video"]),
-        "messageSticker" => match ty(&sticker["format"]) {
-            "stickerFormatTgs" => file_info("tgs", &sticker["sticker"]),
-            "stickerFormatWebp" => file_info("webp", &sticker["sticker"]),
-            "stickerFormatWebm" => file_info("webm", &sticker["sticker"]),
-            _ => V::Null,
-        },
+        "messageSticker" | "messageAnimatedEmoji" => {
+            let format = ty(&sticker["format"]);
+            let kind = match format {
+                "stickerFormatTgs" => "tgs",
+                "stickerFormatWebp" => "webp",
+                "stickerFormatWebm" => "webm",
+                _ => return V::Null,
+            };
+            let mut info = file_info(kind, &sticker["sticker"]);
+            info["animatedEmoji"] = json!(ty(c) == "messageAnimatedEmoji");
+            info["emoji"] = json!(clip(s(&sticker["emoji"]), 32));
+            let thumb = &sticker["thumbnail"];
+            let usable = |file: &V| {
+                n(&file["id"]) > 0 && n(&file["size"]).max(n(&file["expected_size"])) <= 262144
+            };
+            let (file, preview_format) = if matches!(
+                ty(&thumb["format"]),
+                "thumbnailFormatWebp" | "thumbnailFormatJpeg" | "thumbnailFormatPng"
+            ) && usable(&thumb["file"])
+            {
+                (&thumb["file"], "image")
+            } else {
+                (&sticker["sticker"], format)
+            };
+            if usable(file) {
+                info["preview"] = json!({"file":n(&file["id"]), "format":preview_format});
+            }
+            info
+        }
         _ => V::Null,
     }
 }
@@ -87,6 +114,7 @@ pub fn media(c: &V) -> V {
 pub fn description(c: &V) -> String {
     let label = match ty(c) {
         "messageText" => return clip(s(&c["text"]["text"]), 8192),
+        "messageAnimatedEmoji" => return clip(s(&c["emoji"]), 32),
         "messagePhoto" => "Фото".into(),
         "messageVideo" => "Видео".into(),
         "messageAnimation" => "GIF".into(),
@@ -144,6 +172,7 @@ pub fn chat(c: &V) -> V {
         "id": n(&c["id"]), "title": clip(s(&c["title"]), 128),
         "user": n(&t["user_id"]), "secret": n(&t["secret_chat_id"]), "supergroup": n(&t["supergroup_id"]),
         "timer": n(&c["message_auto_delete_time"]),
+        "replyMarkupMessage": n(&c["reply_markup_message_id"]),
         "channel": t["is_channel"] == true, "unread": n(&c["unread_count"]),
         "order": main_order(&c["positions"]), "positions": c["positions"], "date": n(&last["date"]),
         "text": if secret { "Секретный чат".into() } else { preview(last) },
@@ -154,12 +183,14 @@ pub fn chat(c: &V) -> V {
 pub fn content(row: &mut V, c: &V) {
     // Ephemeral media must never go through the ordinary download/viewer path.
     if row["ephemeral"] == true || c["is_secret"] == true {
+        row["animatedEmoji"] = json!(false);
         row["text"] = json!("Исчезающее сообщение · просмотр пока недоступен");
         row["media"] = V::Null;
         row["thumb"] = json!("");
         row["spoiler"] = json!(false);
         row["entities"] = json!([]);
     } else {
+        row["animatedEmoji"] = json!(ty(c) == "messageAnimatedEmoji");
         row["text"] = json!(description(c));
         row["media"] = media(c);
         let formatted = if ty(c) == "messageText" {
@@ -217,6 +248,42 @@ pub fn content(row: &mut V, c: &V) {
     }
 }
 
+// Preserve only bounded inline keyboard data. Callback data is kept as TDLib's
+// base64 string and must be selected from the current row, never from the UI.
+pub fn inline_keyboard(markup: &V) -> V {
+    if ty(markup) != "replyMarkupInlineKeyboard" {
+        return json!([]);
+    }
+    let mut budget = 8192_usize;
+    let rows: Vec<V> = array(&markup["rows"])
+        .iter()
+        .take(16)
+        .map(|row| {
+            let buttons: Vec<V> = array(row)
+                .iter()
+                .take(8)
+                .map(|button| {
+                    let kind = &button["type"];
+                    let key = match ty(kind) {
+                        "inlineKeyboardButtonTypeCallback" => "data",
+                        "inlineKeyboardButtonTypeUrl" => "url",
+                        "inlineKeyboardButtonTypeCopyText" => "text",
+                        _ => "",
+                    };
+                    let value = kind[key]
+                        .as_str()
+                        .filter(|value| value.len() <= 4096 && value.len() <= budget);
+                    budget -= value.map_or(0, str::len);
+                    json!({"text":clip(s(&button["text"]), 100),
+                        "type":clip(ty(kind),64),"value":value})
+                })
+                .collect();
+            json!(buttons)
+        })
+        .collect();
+    json!(rows)
+}
+
 pub fn message(m: &V, sender: &str) -> V {
     let timed_text = ty(&m["self_destruct_type"]) == "messageSelfDestructTypeTimer"
         && ty(&m["content"]) == "messageText";
@@ -230,6 +297,9 @@ pub fn message(m: &V, sender: &str) -> V {
         "editable": m["is_outgoing"] == true && ty(&m["content"]) == "messageText" && m["sending_state"].is_null() && m["self_destruct_type"].is_null() && m["ephemeral_content"].is_null(),
         "ephemeral": (!m["self_destruct_type"].is_null() && !timed_text) || !m["ephemeral_content"].is_null()
     });
+    if ty(&m["reply_markup"]) == "replyMarkupInlineKeyboard" {
+        row["inlineKeyboard"] = inline_keyboard(&m["reply_markup"]);
+    }
     content(&mut row, &m["content"]);
     row["reactions"] = m["interaction_info"]["reactions"]["reactions"].clone();
     row["canViewReactors"] =

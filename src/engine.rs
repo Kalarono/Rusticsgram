@@ -3,8 +3,10 @@ use serde_json::{json, Value as V};
 use std::collections::HashMap;
 mod comments;
 mod forum;
+mod inline;
 mod markdown;
 mod profile;
+mod reply_keyboard;
 mod sponsored;
 #[cfg(test)]
 mod tests;
@@ -24,6 +26,7 @@ pub struct Engine {
     idle_requested: bool,
     chats: HashMap<i64, V>,
     users: HashMap<i64, String>,
+    bots: HashMap<i64, bool>,
     secret: HashMap<i64, (String, String)>,
     stories: HashMap<i64, V>,
     me: i64,
@@ -34,6 +37,12 @@ pub struct Engine {
     chat: i64,
     forum: Option<forum::Forum>,
     checking_forum: bool,
+    inline_pending: Option<(u64, i64, u64)>,
+    inline_serial: u64,
+    reply_keyboard: Option<reply_keyboard::ReplyKeyboard>,
+    reply_serial: u64,
+    reply_pending: bool,
+    reply_hidden: HashMap<i64, i64>,
     comments: Option<comments::Thread>,
     history: History,
     ads: Vec<V>,
@@ -181,6 +190,10 @@ impl Engine {
         self.send(req);
     }
     fn leave(&mut self) {
+        self.inline_pending = None;
+        self.reply_keyboard = None;
+        self.reply_pending = false;
+        self.reply_serial += 1;
         self.comments = None;
         self.forum = None;
         self.checking_forum = false;
@@ -202,7 +215,12 @@ impl Engine {
         }
         self.leave();
         self.chat = id;
+        let user = n(&self.chats[&id]["user"]);
+        if user > 0 && self.chats[&id]["bot"].is_null() {
+            self.send(json!({"@type":"getUser","user_id":user,"@extra":["botUser",user]}));
+        }
         self.send(json!({"@type":"openChat","chat_id":id}));
+        self.refresh_reply_keyboard();
         let supergroup = n(&self.chats[&id]["supergroup"]);
         if supergroup != 0 && self.chats[&id]["channel"] != true {
             self.checking_forum = true;
@@ -398,6 +416,7 @@ impl Engine {
             return;
         }
         match cmd {
+            "replyKeyboardPress" => self.reply_keyboard_press(c),
             "profile" if self.auth == "Ready" && self.foreground && self.chat==n(&c["chat"]) =>
                 self.profile_open(n(&c["token"])),
             "avatar" => {
@@ -469,7 +488,9 @@ impl Engine {
             }
             "call" => {
                 let r=&c["request"];
-                if matches!(ty(r),"createCall"|"acceptCall"|"discardCall"|"sendCallSignalingData") {
+                if ty(r)=="createCall" && self.user_bot(n(&r["user_id"])) != Some(false) {
+                    self.error("Звонок пока недоступен");
+                } else if matches!(ty(r),"createCall"|"acceptCall"|"discardCall"|"sendCallSignalingData") {
                     self.send(r.clone());
                 }
             }
@@ -535,7 +556,18 @@ impl Engine {
                 self.dirty_list=true;
                 self.send(json!({"@type":"searchPublicChat","username":name,"@extra":["public",self.query]}));
             }
+            "archiveChat" if self.foreground && self.auth=="Ready" && id!=0 => {
+                if let Some(chat)=self.chats.get(&id) {
+                    let archived=array(&chat["positions"]).iter().any(|position|
+                        chat_list_key(&position["list"])==Some(-1) && n(&position["order"])>0);
+                    if archived==(c["restore"]==true) {
+                        let list = if archived { "chatListMain" } else { "chatListArchive" };
+                        self.send(json!({"@type":"addChatToList","chat_id":id,"chat_list":{"@type":list},"@extra":["archiveChat"]}));
+                    }
+                }
+            }
             "open" => self.open(id),
+            "inlineButton" => self.click_inline(c),
             "back" => { if !self.back_from_topic() { self.leave(); } }
             "forumPage" if self.chat==n(&c["chat"]) && self.generation==c["generation"].as_u64().unwrap_or_default() =>
                 self.forum_page(c["refresh"]==true),
@@ -587,6 +619,17 @@ impl Engine {
             "stickerSet" if self.foreground && self.chat==n(&c["chat"]) && n(&c["set"])!=0 => self.send(json!({"@type":"getStickerSet","set_id":c["set"],"@extra":["stickerSet",self.generation]})),
             "emojiSet" if self.foreground && self.chat==n(&c["chat"]) && n(&c["set"])!=0 => self.send(json!({"@type":"getStickerSet","set_id":c["set"],"@extra":["emojiSet",self.generation]})),
             "openCustomEmoji" if self.foreground && self.chat==n(&c["chat"]) && n(&c["emoji"])!=0 && self.history.rows.contains_key(&id) => self.send(json!({"@type":"getCustomEmojiStickers","custom_emoji_ids":[c["emoji"]],"@extra":["openCustomEmoji",self.generation,id,c["emoji"]]})),
+            "stickerThumb" => {
+                let preview = self.history.rows.get(&id).map(|row| row["media"]["preview"].clone());
+                if self.foreground && self.chat == n(&c["chat"]) {
+                    if let Some(preview) = preview.filter(|p| n(&p["file"])>0 && n(&p["file"])==n(&c["file"])) {
+                        self.send(json!({"@type":"downloadFile","file_id":preview["file"],"priority":1,"offset":0,"limit":262144,"synchronous":true,
+                            "@extra":["stickerThumbFile",c["token"],self.generation,id,preview["format"],preview["file"]]}));
+                        return;
+                    }
+                }
+                self.events.push(json!({"event":"stickerThumb","token":c["token"],"path":""}));
+            }
             "emojiThumb" => {
                 if self.foreground && n(&c["emoji"])!=0 {
                     self.send(json!({"@type":"getCustomEmojiStickers","custom_emoji_ids":[c["emoji"]],"@extra":["emojiThumbMeta",c["token"],c["emoji"]]}));

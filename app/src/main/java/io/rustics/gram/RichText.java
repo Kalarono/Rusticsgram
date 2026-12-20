@@ -2,6 +2,7 @@ package io.rustics.gram;
 
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -43,6 +44,14 @@ final class RichText {
         } catch (Exception e) { return false; }
     }
 
+    static void openWebUrl(Context context,String url){
+        if(!safeUrl(url))return;
+        try {
+            context.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url))
+                    .addCategory(Intent.CATEGORY_BROWSABLE));
+        } catch(ActivityNotFoundException | SecurityException ignored){}
+    }
+
     private static final class Link {
         final String url;
         Link(String url) { this.url = url; }
@@ -71,6 +80,20 @@ final class RichText {
         Spanned text=(Spanned)value;
         for(EmojiImage image:text.getSpans(0,text.length(),EmojiImage.class))if(image.id.equals(id))return true;
         return false;
+    }
+
+    private static final class DeferredEmoji {
+        final String id;
+        DeferredEmoji(String id){this.id=id;}
+    }
+
+    private static void revealEmoji(TextView view,Spannable text){
+        for(DeferredEmoji emoji:text.getSpans(0,text.length(),DeferredEmoji.class)){
+            int start=text.getSpanStart(emoji),end=text.getSpanEnd(emoji);
+            if(text.getSpans(start,end,Hidden.class).length!=0)continue;
+            text.removeSpan(emoji);
+            text.setSpan(new EmojiImage(view,emoji.id),start,end,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
     }
 
     private static final class Hidden extends ReplacementSpan {
@@ -111,14 +134,7 @@ final class RichText {
             switch (type.optString("@type")) {
                 case "textEntityTypeCustomEmoji":
                     String emojiId=type.optString("custom_emoji_id","");
-                    boolean covered=false;
-                    for(int j=0;j<entities.length();j++){
-                        JSONObject other=entities.optJSONObject(j), otherType=other==null?null:other.optJSONObject("type");
-                        if(otherType==null || !"textEntityTypeSpoiler".equals(otherType.optString("@type")))continue;
-                        int a=other.optInt("offset",-1), len=other.optInt("length",0);
-                        if(a>=0 && len>0 && a<end && (long)a+len>start){covered=true;break;}
-                    }
-                    if(!covered && !emojiId.isEmpty() && !emojiId.equals("0"))span(result,new EmojiImage(view,emojiId),start,end);
+                    if(!emojiId.isEmpty() && !emojiId.equals("0"))span(result,new DeferredEmoji(emojiId),start,end);
                     break;
                 case "textEntityTypeBold": span(result, new StyleSpan(Typeface.BOLD), start, end); break;
                 case "textEntityTypeItalic": span(result, new StyleSpan(Typeface.ITALIC), start, end); break;
@@ -158,6 +174,7 @@ final class RichText {
                 start = next == start ? start + 1 : next;
             }
         }
+        revealEmoji(view,result);
         view.setContentDescription(hidden.isEmpty()?null:"Сообщение со скрытым текстом");
         view.setText(result, TextView.BufferType.SPANNABLE);
     }
@@ -189,6 +206,7 @@ final class RichText {
             if (contains(layout, text, spoiler, x, y)) {
                 for (Hidden part : text.getSpans(0, text.length(), Hidden.class))
                     if (part.group == spoiler.group) text.removeSpan(part);
+                revealEmoji(view,text);
                 if(text.getSpans(0,text.length(),Hidden.class).length==0)view.setContentDescription(null);
                 view.invalidate();
                 view.requestLayout();
@@ -199,13 +217,7 @@ final class RichText {
             if (!contains(layout, text, link, x, y)) continue;
             new AlertDialog.Builder(view.getContext()).setTitle("Открыть ссылку?")
                     .setMessage(link.url).setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton("Открыть", (dialog, which) -> {
-                        if (!safeUrl(link.url)) return;
-                        try {
-                            view.getContext().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link.url))
-                                    .addCategory(Intent.CATEGORY_BROWSABLE));
-                        } catch (ActivityNotFoundException | SecurityException ignored) {}
-                    }).show();
+                    .setPositiveButton("Открыть",(dialog,which)->openWebUrl(view.getContext(),link.url)).show();
             return true;
         }
         return false;

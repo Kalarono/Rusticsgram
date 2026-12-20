@@ -8,9 +8,52 @@ fn user_name(u: &V) -> String {
 }
 
 impl Engine {
+    pub(super) fn user_bot(&self, user: i64) -> Option<bool> {
+        self.bots.get(&user).copied().or_else(|| {
+            let chat = self.chats.get(&self.chat)?;
+            (n(&chat["user"]) == user)
+                .then(|| chat["bot"].as_bool())
+                .flatten()
+        })
+    }
+
+    fn remember_user_kind(&mut self, user: &V) {
+        let uid = n(&user["id"]);
+        let bot = match ty(&user["type"]) {
+            "userTypeBot" => true,
+            "userTypeRegular" => false,
+            _ => return,
+        };
+        if self.bots.get(&uid) == Some(&bot) {
+            return;
+        }
+        if self.bots.len() >= 1024 && !self.bots.contains_key(&uid) {
+            self.bots.clear();
+        }
+        self.bots.insert(uid, bot);
+        for (&chat_id, chat) in self
+            .chats
+            .iter_mut()
+            .filter(|(_, chat)| n(&chat["user"]) == uid)
+        {
+            chat["bot"] = json!(bot);
+            self.dirty_list = true;
+            self.dirty_history |= self.chat == chat_id;
+        }
+    }
+
     fn remember_chat(&mut self, c: &V) {
         let id = n(&c["id"]);
-        self.chats.insert(id, chat(c));
+        let mut summary = chat(c);
+        if let Some(bot) = self
+            .bots
+            .get(&n(&summary["user"]))
+            .copied()
+            .or_else(|| self.chats.get(&id).and_then(|chat| chat["bot"].as_bool()))
+        {
+            summary["bot"] = json!(bot);
+        }
+        self.chats.insert(id, summary);
         if self.chats.len() > CHAT_LIMIT {
             let victim = self
                 .chats
@@ -191,6 +234,14 @@ impl Engine {
         let extra = &u["@extra"];
         let tag = s(&extra[0]);
         let key = n(&extra[1]);
+        if tag == "replyKeyboardSend" {
+            self.reply_keyboard_sent(u);
+            return;
+        }
+        if tag == "replyKeyboard" {
+            self.reply_keyboard_response(u);
+            return;
+        }
         if tag == "load" && key != self.list_generation as i64 {
             return;
         }
@@ -204,6 +255,16 @@ impl Engine {
         }
         if matches!(tag, "forumCheck" | "forumPage" | "forumCount") {
             self.forum_response(u);
+            return;
+        }
+        if tag == "inlineAnswer" {
+            self.inline_answer(u);
+            return;
+        }
+        if tag == "botUser" {
+            if ty(u) == "user" && n(&u["id"]) == key {
+                self.remember_user_kind(u);
+            }
             return;
         }
         if tag == "avatar" {
@@ -275,6 +336,23 @@ impl Engine {
         }
         if tag == "adFile" {
             self.sponsored_file(u);
+            return;
+        }
+        if tag == "stickerThumbFile" {
+            let path = if self.foreground
+                && extra[2].as_u64() == Some(self.generation)
+                && ty(u) == "file"
+                && n(&u["id"]) == n(&extra[5])
+                && u["local"]["is_downloading_completed"] == true
+                && n(&u["size"]) <= 262144
+            {
+                s(&u["local"]["path"])
+            } else {
+                ""
+            };
+            self.events.push(
+                json!({"event":"stickerThumb","token":extra[1],"path":path,"format":extra[4]}),
+            );
             return;
         }
         if matches!(tag, "emojiThumbMeta" | "emojiThumbFile") && ty(u) == "error" {
@@ -633,6 +711,15 @@ impl Engine {
             self.handle_response(u);
             return;
         }
+        if kind == "updateMessageEdited"
+            && id == self.chat
+            && self
+                .chats
+                .get(&id)
+                .is_some_and(|c| n(&c["replyMarkupMessage"]) == n(&u["message_id"]))
+        {
+            self.refresh_reply_keyboard();
+        }
         match kind {
             "error" => self.td_error(u, ""),
             "updateUnreadChatCount" => {
@@ -693,6 +780,7 @@ impl Engine {
                     self.users.clear();
                 }
                 self.users.insert(n(&user["id"]), user_name(user));
+                self.remember_user_kind(user);
             }
             "updateSecretChat" => {
                 let chat = &u["secret_chat"];
@@ -706,6 +794,21 @@ impl Engine {
                 self.dirty_history |= self.chat != 0;
             }
             "updateNewChat" => self.remember_chat(&u["chat"]),
+            "updateChatReplyMarkup" => {
+                if self
+                    .reply_hidden
+                    .get(&id)
+                    .is_some_and(|hidden| *hidden != n(&u["reply_markup_message"]["id"]))
+                {
+                    self.reply_hidden.remove(&id);
+                }
+                if let Some(chat) = self.chats.get_mut(&id) {
+                    chat["replyMarkupMessage"] = json!(n(&u["reply_markup_message"]["id"]));
+                }
+                if self.chat == id {
+                    self.refresh_reply_keyboard();
+                }
+            }
             "updateChatPosition"
             | "updateChatLastMessage"
             | "updateChatReadInbox"
@@ -862,6 +965,7 @@ impl Engine {
                         content(row, &u["new_content"]);
                     } else {
                         row["edited"] = json!(true);
+                        row["inlineKeyboard"] = inline_keyboard(&u["reply_markup"]);
                     }
                     self.dirty_history = true;
                 }
@@ -966,7 +1070,8 @@ impl Engine {
                 self.events.push(
                     json!({"event":"history","chat":chat,"secretState":state,"keyHash":fingerprint,
                     "items":rows,"older":self.history.older,"loading":self.history.loading,
-                    "detached":self.history.detached,"generation":self.generation,"topic":self.topic_id()}),
+                    "detached":self.history.detached,"generation":self.generation,"topic":self.topic_id(),
+                    "replyKeyboard":self.reply_keyboard_snapshot()}),
                 );
             }
             self.dirty_history = false;

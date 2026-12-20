@@ -1015,6 +1015,37 @@ fn username_search_only_on_explicit_submit_and_ignores_stale_results() {
     assert!(e.results.is_empty());
 }
 #[test]
+fn animated_emoji_uses_its_text_and_requests_only_its_current_preview() {
+    let mut e = active();
+    open(&mut e, 77);
+    let mut m = msg(77, 42);
+    m["content"] = json!({"@type":"messageAnimatedEmoji","emoji":"👍",
+        "animated_emoji":{"sticker":{"emoji":"👍","format":{"@type":"stickerFormatTgs"},
+        "sticker":{"id":6,"size":65536},"thumbnail":{"format":{"@type":"thumbnailFormatWebp"},
+        "file":{"id":7,"size":4000}}}}});
+    post(&mut e, m);
+    let row = &e.history.rows[&42];
+    assert_eq!(row["text"], "👍");
+    assert_eq!(row["media"]["preview"]["file"], 7);
+    assert_eq!(row["media"]["file"], 6);
+    e.requests.clear();
+    e.command(&json!({"cmd":"stickerThumb","chat":77,"id":42,"file":6,"token":1}));
+    assert!(e.requests.is_empty());
+    e.command(&json!({"cmd":"stickerThumb","chat":77,"id":42,"file":7,"token":2}));
+    let request = e.requests.last().unwrap().clone();
+    assert_eq!(ty(&request), "downloadFile");
+    assert_eq!(n(&request["file_id"]), 7);
+    e.update(
+        &json!({"@type":"file","id":7,"size":4000,"local":{"is_downloading_completed":true,
+        "path":"thumb.webp"},"@extra":request["@extra"]}),
+    );
+    assert!(e
+        .flush()
+        .iter()
+        .any(|v| v["event"] == "stickerThumb" && v["token"] == 2 && v["path"] == "thumb.webp"));
+}
+
+#[test]
 fn sticker_download_is_explicit_and_cancel_ignores_late_completion() {
     let mut e = active();
     open(&mut e, 77);
@@ -1097,9 +1128,30 @@ fn call_signaling_preserves_original_tag_and_blocks_unrelated_methods() {
     e.command(&json!({"cmd":"call","request":{"@type":"logOut"}}));
     assert!(e.requests.is_empty());
     let tag = "rustics-call-3";
-    e.command(&json!({"cmd":"call","request":{"@type":"createCall","@extra":tag}}));
+    e.update(&json!({"@type":"updateUser","user":{"id":42,"type":{"@type":"userTypeRegular"}}}));
+    e.command(&json!({"cmd":"call","request":{"@type":"createCall","user_id":42,"@extra":tag}}));
     e.update(&json!({"@type":"callId","id":8,"@extra":tag}));
     assert_eq!(e.flush()[0]["value"]["@extra"], tag);
+}
+#[test]
+fn bot_identity_updates_existing_chats_and_disables_calls() {
+    let mut e = active();
+    e.chats.get_mut(&77).unwrap()["user"] = json!(42);
+    open(&mut e, 77);
+    e.flush();
+    e.requests.clear();
+    e.command(&json!({"cmd":"call","request":{"@type":"createCall","user_id":42}}));
+    assert!(e.requests.is_empty());
+    e.update(&json!({"@type":"updateUser","user":{"id":42,"type":{"@type":"userTypeBot"}}}));
+    assert!(e
+        .flush()
+        .iter()
+        .any(|event| event["event"] == "history" && event["chat"]["bot"] == true));
+    e.command(&json!({"cmd":"call","request":{"@type":"createCall","user_id":42}}));
+    assert!(e.requests.is_empty());
+    e.update(&json!({"@type":"updateUser","user":{"id":42,"type":{"@type":"userTypeRegular"}}}));
+    e.command(&json!({"cmd":"call","request":{"@type":"createCall","user_id":42}}));
+    assert_eq!(ty(e.requests.last().unwrap()), "createCall");
 }
 #[test]
 fn bounded_chat_cache() {
@@ -1165,4 +1217,103 @@ fn incomplete_sponsored_video_is_not_visible_and_old_results_are_ignored() {
     open(&mut e, 55);
     e.update(&file);
     assert!(e.ads.is_empty());
+}
+
+#[test]
+fn inline_keyboard_is_bounded_and_replaced_on_edit() {
+    let mut e = active();
+    open(&mut e, 77);
+    let mut m = msg(77, 42);
+    m["reply_markup"] = json!({"@type":"replyMarkupInlineKeyboard","rows":[[
+        {"text":"Go","type":{"@type":"inlineKeyboardButtonTypeCallback","data":"YWJj"}},
+        {"text":"Site","type":{"@type":"inlineKeyboardButtonTypeUrl","url":"https://example.com"}}
+    ]]});
+    e.update(&json!({"@type":"updateNewMessage","message":m}));
+    assert_eq!(e.history.rows[&42]["inlineKeyboard"][0][0]["value"], "YWJj");
+    e.update(
+        &json!({"@type":"updateMessageEdited","chat_id":77,"message_id":42,"reply_markup":null}),
+    );
+    assert_eq!(e.history.rows[&42]["inlineKeyboard"], json!([]));
+    let many = json!({"@type":"replyMarkupInlineKeyboard","rows":vec![vec![json!({"text":"x".repeat(200),"type":{"@type":"inlineKeyboardButtonTypeUrl","url":"x".repeat(5000)}}); 12]; 20]});
+    let result = inline_keyboard(&many);
+    assert_eq!(array(&result).len(), 16);
+    assert_eq!(array(&result[0]).len(), 8);
+    assert!(result[0][0]["value"].is_null());
+}
+
+#[test]
+fn inline_callback_uses_current_button_and_ignores_stale_chat() {
+    let mut e = active();
+    open(&mut e, 77);
+    let mut message = msg(77, 42);
+    message["reply_markup"] = json!({"@type":"replyMarkupInlineKeyboard","rows":[[
+        {"text":"ОК","type":{"@type":"inlineKeyboardButtonTypeCallback","data":"YWJj"}}
+    ]]});
+    post(&mut e, message);
+    e.flush();
+    e.requests.clear();
+    let mut click = json!({"cmd":"inlineButton","chat":77,"id":42,"generation":e.generation,
+        "row":0,"column":0,"button":e.history.rows[&42]["inlineKeyboard"][0][0]});
+    let mut stale = click.clone();
+    stale["button"]["value"] = json!("c3RhbGU=");
+    e.command(&stale);
+    assert!(e.requests.is_empty());
+    e.command(&click);
+    let request = e.requests.last().unwrap().clone();
+    assert_eq!(ty(&request), "getCallbackQueryAnswer");
+    assert_eq!(request["payload"]["data"], "YWJj");
+    e.command(&click);
+    assert_eq!(e.requests.len(), 1);
+    e.update(
+        &json!({"@type":"callbackQueryAnswer","show_alert":true,"text":"Готово",
+        "@extra":request["@extra"]}),
+    );
+    assert!(e
+        .flush()
+        .iter()
+        .any(|event| event["event"] == "inlineAnswer" && event["text"] == "Готово"));
+    let previous = request;
+    e.command(&click);
+    let request = e.requests.last().unwrap().clone();
+    e.update(
+        &json!({"@type":"callbackQueryAnswer","text":"Старый ответ","@extra":previous["@extra"]}),
+    );
+    assert!(!e
+        .flush()
+        .iter()
+        .any(|event| event["event"] == "inlineAnswer"));
+    assert_eq!(
+        e.inline_pending.map(|(_, _, serial)| serial),
+        request["@extra"][5].as_u64()
+    );
+    e.command(&json!({"cmd":"open","id":55}));
+    e.update(&json!({"@type":"callbackQueryAnswer","text":"Чужой чат",
+        "@extra":request["@extra"]}));
+    assert!(!e
+        .flush()
+        .iter()
+        .any(|event| event["event"] == "inlineAnswer"));
+    e.requests.clear();
+    click["generation"] = json!(e.generation);
+    e.command(&click);
+    assert!(e.requests.is_empty());
+}
+
+#[test]
+fn archiving_and_restoring_waits_for_server_positions() {
+    let mut e = active();
+    e.command(&json!({"cmd":"archiveChat","id":77,"restore":false}));
+    let request = e.requests.last().unwrap();
+    assert_eq!(ty(request), "addChatToList");
+    assert_eq!(ty(&request["chat_list"]), "chatListArchive");
+    assert_eq!(main_order(&e.chats[&77]["positions"]), 9007199254740993);
+    e.update(&json!({"@type":"updateChatPosition","chat_id":77,
+        "position":{"list":{"@type":"chatListMain"},"order":"0"}}));
+    e.update(&json!({"@type":"updateChatPosition","chat_id":77,
+        "position":{"list":{"@type":"chatListArchive"},"order":"99"}}));
+    e.requests.clear();
+    e.command(&json!({"cmd":"archiveChat","id":77,"restore":false}));
+    assert!(e.requests.is_empty());
+    e.command(&json!({"cmd":"archiveChat","id":77,"restore":true}));
+    assert_eq!(ty(&e.requests.last().unwrap()["chat_list"]), "chatListMain");
 }

@@ -31,6 +31,8 @@ public class ScreenTest {
         JSONObject lastComment;
         JSONObject lastDeleteChoices;
         JSONObject lastDelete;
+        JSONObject lastInline;
+        JSONObject lastBotKey;
         boolean noPhotoPicker;
         @Override public void startActivityForResult(android.content.Intent intent,int request){
             if(noPhotoPicker && android.provider.MediaStore.ACTION_PICK_IMAGES.equals(intent.getAction())){
@@ -48,6 +50,10 @@ public class ScreenTest {
                 lastDeleteChoices=obj(fields);
             }else if(command.equals("deleteMessage")){
                 lastDelete=obj(fields);
+            }else if(command.equals("inlineButton")){
+                lastInline=obj(fields);
+            }else if(command.equals("replyKeyboardPress")){
+                lastBotKey=obj(fields);
             }else super.cmd(command,fields);
         }
         @Override void connect(){
@@ -159,6 +165,117 @@ public class ScreenTest {
             assertEquals(revoke,host.lastDelete.optBoolean("revoke"));
             host.lastDelete=null;
         }
+    }
+
+    @Test public void leftSwipeSelectsReplyAndRightSwipeDoesNot(){
+        activity.onEvent(obj("event","auth","stage","Ready"));
+        JSONObject chat=obj("id",7,"title","Диалог","user",42,"write",true);
+        activity.onEvent(obj("event","history","chat",chat,"generation",3,
+                "items",new JSONArray().put(obj("id",88,"text","Сообщение"))));
+        ReplySwipeList list=first(ReplySwipeList.class);
+        list.measure(View.MeasureSpec.makeMeasureSpec(360,View.MeasureSpec.EXACTLY),
+                     View.MeasureSpec.makeMeasureSpec(480,View.MeasureSpec.EXACTLY));
+        list.layout(0,0,360,480);
+        View row=list.getChildAt(1-list.getFirstVisiblePosition());
+        assertNotNull(row);
+        int y=(row.getTop()+row.getBottom())/2;
+        swipe(list,100,y,210,y);
+        Conversation room=ReflectionHelpers.getField(activity,"conversation");
+        long reply=ReflectionHelpers.getField(room,"replyId");
+        assertEquals(0,reply);
+        swipe(list,220,y,110,y);
+        reply=ReflectionHelpers.getField(room,"replyId");
+        assertEquals(88,reply);
+    }
+
+    private static void swipe(View view,int x,int y,int endX,int endY){
+        int[] actions={android.view.MotionEvent.ACTION_DOWN,android.view.MotionEvent.ACTION_MOVE,android.view.MotionEvent.ACTION_UP};
+        long start=android.os.SystemClock.uptimeMillis();
+        for(int i=0;i<actions.length;i++){
+            android.view.MotionEvent event=android.view.MotionEvent.obtain(start,start+i*20,actions[i],
+                    x+(endX-x)*i/2f,y+(endY-y)*i/2f,0);
+            view.dispatchTouchEvent(event);
+            event.recycle();
+        }
+    }
+
+    @Test public void replyKeyboardUsesSnapshotAndPreservesDraft(){
+        OfflineActivity host=controller.get();
+        host.onEvent(obj("event","auth","stage","Ready"));
+        JSONObject chat=obj("id",7,"title","Автоответчик","user",42,"bot",true,"write",true);
+        JSONArray items=new JSONArray().put(obj("id",8,"text","Выберите действие"));
+        JSONArray buttons=new JSONArray().put(obj("text","👍","enabled",true))
+                .put(obj("text","Номер телефона","enabled",false));
+        JSONObject markup=obj("message",8,"revision",12,"isPersistent",true,"placeholder","Выбрать",
+                "rows",new JSONArray().put(buttons));
+        host.onEvent(obj("event","history","chat",chat,"generation",3,"items",items,"replyKeyboard",markup));
+        BotReplyKeyboard keyboard=first(BotReplyKeyboard.class);
+        assertEquals(View.VISIBLE,keyboard.getVisibility());
+        EditText draft=first(EditText.class);
+        assertEquals("Выбрать",draft.getHint().toString());
+        draft.setText("Мой черновик");
+        ViewGroup strip=(ViewGroup)((ViewGroup)keyboard.getChildAt(0)).getChildAt(0);
+        assertFalse(strip.getChildAt(1).isEnabled());
+        strip.getChildAt(0).performClick();
+        assertEquals(12,host.lastBotKey.optLong("revision"));
+        assertEquals(8,host.lastBotKey.optLong("message"));
+        assertEquals(0,host.lastBotKey.optInt("column",-1));
+        assertEquals("Мой черновик",draft.getText().toString());
+        ReflectionHelpers.callInstanceMethod(host,"imeVisibility",from(boolean.class,true));
+        assertEquals(View.GONE,keyboard.getVisibility());
+        ReflectionHelpers.callInstanceMethod(host,"imeVisibility",from(boolean.class,false));
+        assertEquals(View.VISIBLE,keyboard.getVisibility());
+        host.onEvent(obj("event","history","chat",chat,"generation",3,"items",items));
+        assertEquals(View.GONE,keyboard.getVisibility());
+    }
+
+    @Test public void standaloneEmojiRecognizesSequencesAndResetsRecycledRows(){
+        assertEquals(1,EmojiRuns.count("👨‍👩‍👧‍👦",null));
+        assertEquals(3,EmojiRuns.count("👍🏽 🇫🇮 1️⃣",null));
+        assertEquals(1,EmojiRuns.count("❤️",null));
+        assertEquals(0,EmojiRuns.count("1 # *",null));
+        assertEquals(0,EmojiRuns.count("Ок 👍",null));
+        JSONArray custom=new JSONArray().put(obj("offset",0,"length",2,
+                "type",obj("@type","textEntityTypeCustomEmoji","custom_emoji_id","42")));
+        assertEquals(1,EmojiRuns.count("👍",custom));
+        Ui.Rows rows=activity.ui.new Rows(true);
+        rows.set(new JSONArray().put(obj("id",2,"text","👍","entities",custom))
+                .put(obj("id",3,"text","Ок 👍")));
+        View row=rows.getView(0,null,new ListView(activity));
+        Object holder=row.getTag();
+        TextView preview=ReflectionHelpers.getField(holder,"preview");
+        assertTrue(RichText.hasEmoji(preview,"42"));
+        float large=preview.getTextSize();
+        rows.getView(1,row,new ListView(activity));
+        assertTrue(preview.getTextSize()<large);
+        assertFalse(RichText.hasEmoji(preview,"42"));
+    }
+
+    @Test public void inlineRowsDispatchSupportedButtonsAndHideOnReuse(){
+        OfflineActivity host=controller.get();
+        host.onEvent(obj("event","auth","stage","Ready"));
+        JSONObject chat=obj("id",7,"title","Автоответчик","user",42,"bot",true,"write",true);
+        JSONObject button=obj("text","Готово","type","inlineKeyboardButtonTypeCallback","value","YWJj");
+        JSONObject item=obj("id",88,"text","Выберите действие",
+                "inlineKeyboard",new JSONArray().put(new JSONArray().put(button)));
+        host.onEvent(obj("event","history","chat",chat,"generation",3,"items",
+                new JSONArray().put(item).put(obj("id",99,"text","Привет"))));
+        assertNotNull(label("Бот"));
+        if(Calls.available()){
+            Conversation room=ReflectionHelpers.getField(host,"conversation");
+            ImageButton call=ReflectionHelpers.getField(room,"callButton");
+            assertEquals(View.GONE,call.getVisibility());
+        }
+        ListView list=first(ListView.class);
+        ViewGroup row=(ViewGroup)list.getAdapter().getView(1,null,list);
+        InlineButtons keyboard=(InlineButtons)row.getChildAt(row.getChildCount()-1);
+        View active=((ViewGroup)keyboard.getChildAt(0)).getChildAt(0);
+        active.performClick();
+        assertEquals(88,host.lastInline.optLong("id"));
+        assertEquals(3,host.lastInline.optLong("generation"));
+        assertEquals("Готово",host.lastInline.optJSONObject("button").optString("text"));
+        list.getAdapter().getView(2,row,list);
+        assertEquals(View.GONE,keyboard.getVisibility());
     }
 
     @Test public void folderTabsShowServerOrderAndUnreadCount(){
