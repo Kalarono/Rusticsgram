@@ -1,10 +1,13 @@
 package io.rustics.gram;
 
+import android.app.DatePickerDialog;
+import android.app.TimePickerDialog;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.*;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.List;
 import org.json.*;
 import org.junit.*;
@@ -386,7 +389,7 @@ public class ScreenTest {
         assertEquals("Доброй ночи",draft.getText().toString());
 
         assertTrue(send.performLongClick());
-        ShadowAlertDialog.getLatestAlertDialog().getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        Shadow.<ShadowAlertDialog>extract(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(0);
         ShadowLooper.idleMainLooper();
         assertNotNull(host.lastText);
         assertEquals("Доброй ночи",host.lastText.optString("text"));
@@ -408,6 +411,74 @@ public class ScreenTest {
         ImageButton send=ReflectionHelpers.getField(room,"action");
         first(EditText.class).setText("Для первой темы");
         assertTrue(send.performLongClick());
+        android.app.AlertDialog prompt=ShadowAlertDialog.getLatestAlertDialog();
+        host.onEvent(obj("event","history","chat",chat,"topic",12,"items",new JSONArray(),"generation",2));
+        Shadow.<ShadowAlertDialog>extract(prompt).clickOnItem(0);
+        ShadowLooper.idleMainLooper();
+        assertNull(host.lastText);
+    }
+
+    private void pickSendTime(ImageButton send,Calendar when){
+        assertTrue(send.performLongClick());
+        Shadow.<ShadowAlertDialog>extract(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(1);
+        ShadowLooper.idleMainLooper();
+        DatePickerDialog date=(DatePickerDialog)ShadowAlertDialog.getLatestAlertDialog();
+        date.getDatePicker().updateDate(when.get(Calendar.YEAR),when.get(Calendar.MONTH),when.get(Calendar.DAY_OF_MONTH));
+        date.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        TimePickerDialog time=(TimePickerDialog)ShadowAlertDialog.getLatestAlertDialog();
+        time.updateTime(when.get(Calendar.HOUR_OF_DAY),when.get(Calendar.MINUTE));
+        time.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+    }
+
+    @Test public void scheduledTextUsesLocalTimeAndPreservesDraftOnFailure(){
+        OfflineActivity host=(OfflineActivity)activity;
+        JSONObject chat=obj("id",7,"title","Диалог","user",42,"write",true);
+        host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",1));
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        ImageButton send=ReflectionHelpers.getField(room,"action");
+        EditText draft=first(EditText.class);
+        draft.setText("До завтра!");
+        Calendar when=Calendar.getInstance();
+        when.add(Calendar.DAY_OF_MONTH,1);
+        when.set(Calendar.HOUR_OF_DAY,13);
+        when.set(Calendar.MINUTE,15);
+        when.set(Calendar.SECOND,0);
+        pickSendTime(send,when);
+        assertNull(host.lastText);
+        ShadowAlertDialog.getLatestAlertDialog().getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertNotNull(host.lastText);
+        assertEquals(when.getTimeInMillis()/1000,host.lastText.optLong("sendAt"));
+        assertFalse(host.lastText.optBoolean("silent"));
+        assertFalse(send.isEnabled());
+        host.onEvent(obj("event","sent","chat",7,"token",host.lastText.optLong("token"),"ok",false,
+            "sendAt",host.lastText.optLong("sendAt")));
+        assertEquals("До завтра!",draft.getText().toString());
+        assertTrue(send.isEnabled());
+        send.performClick();
+        assertFalse(host.lastText.has("sendAt"));
+    }
+
+    @Test public void scheduleRejectsPastTimeAndStaleConfirmation(){
+        OfflineActivity host=(OfflineActivity)activity;
+        JSONObject chat=obj("id",7,"title","Группа","write",true);
+        host.onEvent(obj("event","history","chat",chat,"topic",11,"items",new JSONArray(),"generation",1));
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        ImageButton send=ReflectionHelpers.getField(room,"action");
+        EditText draft=first(EditText.class);
+        draft.setText("Для первой темы");
+        Calendar when=Calendar.getInstance();
+        when.set(Calendar.HOUR_OF_DAY,0);
+        when.set(Calendar.MINUTE,0);
+        pickSendTime(send,when);
+        assertNull(host.lastText);
+        assertEquals("Для первой темы",draft.getText().toString());
+        assertFalse(ShadowAlertDialog.getLatestAlertDialog().isShowing());
+
+        when.add(Calendar.DAY_OF_MONTH,2);
+        pickSendTime(send,when);
         android.app.AlertDialog prompt=ShadowAlertDialog.getLatestAlertDialog();
         host.onEvent(obj("event","history","chat",chat,"topic",12,"items",new JSONArray(),"generation",2));
         prompt.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();

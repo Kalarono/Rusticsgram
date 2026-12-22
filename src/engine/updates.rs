@@ -103,6 +103,7 @@ impl Engine {
     fn put_message(&mut self, m: &V, history: bool) {
         let id = n(&m["id"]);
         if id == 0
+            || !m["scheduling_state"].is_null()
             || self.chat == 0
             || self.checking_forum
             || n(&m["chat_id"]) != self.chat
@@ -234,6 +235,10 @@ impl Engine {
         let extra = &u["@extra"];
         let tag = s(&extra[0]);
         let key = n(&extra[1]);
+        if tag == "schedule" {
+            self.schedule_response(u);
+            return;
+        }
         if tag == "replyKeyboardSend" {
             self.reply_keyboard_sent(u);
             return;
@@ -692,6 +697,19 @@ impl Engine {
     }
     pub fn update(&mut self, u: &V) {
         let kind = ty(u);
+        if matches!(
+            kind,
+            "updateMessageSendSucceeded" | "updateMessageSendFailed"
+        ) {
+            self.schedule_result(u);
+        }
+        if matches!(
+            kind,
+            "updateNewMessage" | "updateMessageSendSucceeded" | "updateMessageSendFailed"
+        ) && !u["message"]["scheduling_state"].is_null()
+        {
+            return;
+        }
         self.comment_update(u);
         let id = n(&u["chat_id"]);
         if s(&u["@extra"]).starts_with("rustics-call-")

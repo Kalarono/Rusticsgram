@@ -175,8 +175,8 @@ final class Conversation {
         botToggle.setVisibility(View.GONE);
         pill.addView(botToggle);
         ui.flex(compose,pill);
-        action=ui.icon(R.drawable.ic_mic,"Записать голосовое",()->send(false));
-        action.setOnLongClickListener(v->confirmSilentSend());
+        action=ui.icon(R.drawable.ic_mic,"Записать голосовое",()->send(false,null));
+        action.setOnLongClickListener(v->sendOptions());
         action.setLongClickable(false);
         action.setColorFilter(Color.WHITE);
         ui.touch(action,0xFF008574,24);
@@ -544,25 +544,32 @@ final class Conversation {
     private static boolean validCustomId(String value){
         return !value.isEmpty() && !value.equals("null") && !value.equals("0");
     }
-    private boolean confirmSilentSend(){
+    private boolean sendOptions(){
         if(!action.isLongClickable() || pending!=null || !host.canAttach(this))return false;
         String text=draft.getText().toString();
         if(text.trim().isEmpty())return false;
         long reply=replyId;
-        new AlertDialog.Builder(host).setTitle("Отправить без звука?")
+        new AlertDialog.Builder(host)
             .setNegativeButton("Отмена",null)
-            .setPositiveButton("Отправить",(d,i)->{
-                if(host.canAttach(this) && editId==0 && replyId==reply && text.contentEquals(draft.getText()))
-                    send(true);
+            .setItems(new String[]{"Отправить без звука","Отправить позже"},(d,i)->{
+                if(!sameDraft(text,reply))return;
+                if(i==0)send(true,null);
+                else SchedulePicker.show(host,this,seconds->{
+                    if(sameDraft(text,reply))send(false,seconds);
+                });
             }).show();
         return true;
     }
 
-    private void send(boolean silent){
+    private boolean sameDraft(String text,long reply){
+        return host.canAttach(this) && pending==null && editId==0 && replyId==reply && text.contentEquals(draft.getText());
+    }
+
+    private void send(boolean silent,Long sendAt){
         if(draft.length()==0){if(editId==0)host.microphone(0);else host.notice("Введите текст");return;}
         String text=draft.getText().toString();
         if(text.trim().isEmpty() || pending!=null)return;
-        if(detached && editId==0)host.cmd("latest");
+        if(detached && editId==0 && sendAt==null)host.cmd("latest");
         pending=text;
         token=SystemClock.elapsedRealtimeNanos();
         action.setEnabled(false);
@@ -577,7 +584,8 @@ final class Conversation {
         if(editId!=0){
             draft.setEnabled(false);reply.setEnabled(false);
             host.cmd("edit","chat",id,"id",editId,"text",text,"customEmoji",custom,"token",token);
-        }else host.cmd("text","chat",id,"text",text,"customEmoji",custom,"reply",replyId,"token",token,"silent",silent);
+        }else host.cmd("text","chat",id,"text",text,"customEmoji",custom,"reply",replyId,"token",token,
+            "silent",silent,"sendAt",sendAt);
         typing(false);
     }
     void sendVoice(File file,int seconds){
@@ -676,11 +684,13 @@ final class Conversation {
                 host.main.postDelayed(endTyping,5500);break;
             case "sent":
                 if(token!=e.optLong("token"))return;
+                long sendAt=e.optLong("sendAt");
                 if(e.optBoolean("ok")){
                     if(draft.getText().toString().equals(pending))draft.setText("");
                     clearReply();
-                    if(!detached)list.setSelection(rows.getCount());
-                }
+                    if(sendAt!=0)host.notice("Запланировано на "+SchedulePicker.label(host,sendAt));
+                    else if(!detached)list.setSelection(rows.getCount());
+                }else if(sendAt!=0)host.notice("Не удалось запланировать сообщение");
                 draft.setEnabled(true);reply.setEnabled(true);
                 pending=null;
                 action.setEnabled(true);break;

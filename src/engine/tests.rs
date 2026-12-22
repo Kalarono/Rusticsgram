@@ -625,6 +625,112 @@ fn rejected_text_always_releases_the_matching_composer() {
     );
 }
 #[test]
+fn scheduled_reply_is_hidden_until_telegram_delivers_it() {
+    let mut e = active();
+    open(&mut e, 77);
+    let date = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() + 3600;
+    e.command(
+        &json!({"cmd":"text","chat":77,"text":"**Утром**","reply":18,"sendAt":date,"token":42}),
+    );
+    let request = e.requests.last().unwrap();
+    let schedule =
+        json!({"@type":"messageSchedulingStateSendAtDate","send_date":date,"repeat_period":0});
+    assert_eq!(ty(request), "sendMessage");
+    assert_eq!(ty(&request["options"]), "messageSendOptions");
+    assert_eq!(request["options"]["scheduling_state"], schedule);
+    assert_eq!(request["reply_to"]["message_id"], 18);
+    assert_eq!(request["input_message_content"]["text"]["text"], "Утром");
+    let mut pending = msg(77, 33);
+    pending["scheduling_state"] = schedule.clone();
+    pending["sending_state"] = json!({"@type":"messageSendingStatePending"});
+    let extra = request["@extra"].clone();
+    post(&mut e, pending.clone());
+    pending["@extra"] = extra;
+    e.update(&pending);
+    assert!(!e.events.iter().any(|v| v["event"] == "sent"));
+    let mut queued = msg(77, 34);
+    queued["scheduling_state"] = schedule;
+    e.update(&json!({"@type":"updateMessageSendSucceeded","old_message_id":33,"message":queued}));
+    assert!(e
+        .events
+        .iter()
+        .any(|v| v["event"] == "sent" && v["token"] == 42 && v["ok"] == true));
+    assert!(e.history.rows.is_empty());
+    let mut delivered = msg(77, 35);
+    delivered["is_from_scheduled"] = json!(true);
+    post(&mut e, delivered);
+    assert!(e.history.rows.contains_key(&35));
+}
+
+#[test]
+fn rejected_schedules_never_fall_back_to_immediate_send() {
+    let mut e = active();
+    open(&mut e, 77);
+    e.requests.clear();
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+    for date in [now - 60, now + 5, now + 368 * 86400] {
+        e.command(&json!({"cmd":"text","chat":77,"text":"Позже","sendAt":date,"token":date}));
+        assert!(e
+            .events
+            .iter()
+            .any(|v| v["event"] == "sent" && v["token"] == date && v["ok"] == false));
+    }
+    e.chats.get_mut(&77).unwrap()["secret"] = json!(1);
+    e.command(&json!({"cmd":"text","chat":77,"text":"Секрет","sendAt":now+3600,"token":9}));
+    assert!(e
+        .events
+        .iter()
+        .any(|v| v["event"] == "sent" && v["token"] == 9 && v["ok"] == false));
+    assert!(e.requests.is_empty());
+}
+
+#[test]
+fn scheduling_in_another_chat_does_not_replace_an_in_flight_request() {
+    let mut e = active();
+    let date = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() + 3600;
+    let mut responses = Vec::new();
+    for chat in [77, 55] {
+        open(&mut e, chat);
+        e.command(&json!({"cmd":"text","chat":chat,"text":"Позже","sendAt":date,"token":chat}));
+        let req = e.requests.last().unwrap();
+        let mut m = msg(chat, 33);
+        m["scheduling_state"] = req["options"]["scheduling_state"].clone();
+        m["@extra"] = req["@extra"].clone();
+        responses.push(m);
+    }
+    for m in responses {
+        e.update(&m);
+        assert!(e
+            .events
+            .iter()
+            .any(|v| v["event"] == "sent" && v["token"] == m["chat_id"] && v["ok"] == true));
+    }
+}
+
+#[test]
+fn failed_schedule_matches_the_local_message_even_if_updates_arrive_first() {
+    let mut e = active();
+    open(&mut e, 77);
+    let date = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() + 3600;
+    e.command(&json!({"cmd":"text","chat":77,"text":"Позже","sendAt":date,"token":73}));
+    let req = e.requests.last().unwrap();
+    let mut m = msg(77, 41);
+    m["scheduling_state"] = req["options"]["scheduling_state"].clone();
+    let extra = req["@extra"].clone();
+    e.update(&json!({"@type":"updateMessageSendSucceeded","message":m,"old_message_id":40}));
+    e.update(&json!({"@type":"updateMessageSendFailed","message":m,"old_message_id":41}));
+    assert!(!e.events.iter().any(|v| v["event"] == "sent"));
+    m["sending_state"] = json!({"@type":"messageSendingStatePending"});
+    m["@extra"] = extra;
+    e.update(&m);
+    assert!(e
+        .events
+        .iter()
+        .any(|v| v["event"] == "sent" && v["token"] == 73 && v["ok"] == false));
+    assert!(e.history.rows.is_empty());
+}
+
+#[test]
 fn silent_send_applies_to_one_text_message() {
     let mut e = active();
     open(&mut e, 77);

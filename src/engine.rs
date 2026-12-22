@@ -7,6 +7,7 @@ mod inline;
 mod markdown;
 mod profile;
 mod reply_keyboard;
+mod schedule;
 mod sponsored;
 #[cfg(test)]
 mod tests;
@@ -42,6 +43,7 @@ pub struct Engine {
     reply_keyboard: Option<reply_keyboard::ReplyKeyboard>,
     reply_serial: u64,
     reply_pending: bool,
+    pending_schedules: HashMap<i64, schedule::PendingSchedule>,
     reply_hidden: HashMap<i64, i64>,
     comments: Option<comments::Thread>,
     history: History,
@@ -401,6 +403,12 @@ impl Engine {
         };
         if c["cmd"] == "text" && c["silent"] == true {
             req["options"] = json!({"@type":"messageSendOptions","disable_notification":true});
+        }
+        if let Some(date) = c.get("sendAt") {
+            if !self.schedule_text(c, &mut req, n(date)) {
+                self.reject_send(c);
+                return;
+            }
         }
         if n(&c["reply"]) != 0 {
             req["reply_to"] = json!({"@type":"inputMessageReplyToMessage","message_id":c["reply"]});
