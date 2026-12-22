@@ -90,6 +90,24 @@ pub fn with_custom_emoji(input: &str, enabled: bool, quotes: bool, emoji: Vec<Va
     }
     json!({"@type":"formattedText","text":p.text,"entities":valid})
 }
+
+fn link_url(s: &str) -> Option<&str> {
+    if !s.starts_with("https://") && !s.starts_with("http://") {
+        return None;
+    }
+    let mut depth = 0;
+    for (i, ch) in s.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' if depth == 0 => return Some(&s[..i]),
+            ')' => depth -= 1,
+            c if c.is_whitespace() => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
 struct Parser {
     text: String,
     entities: Vec<Value>,
@@ -157,15 +175,12 @@ impl Parser {
             }
             if tail.starts_with('[') {
                 if let Some(mid) = tail.find("](") {
-                    if let Some(end) = tail[mid + 2..].find(')') {
-                        let url = &tail[mid + 2..mid + 2 + end];
-                        if url.starts_with("https://") || url.starts_with("http://") {
-                            let start = self.offset;
-                            self.parse(&tail[1..mid], source + i + 1, depth + 1);
-                            self.entity(start, json!({"@type":"textEntityTypeTextUrl","url":url}));
-                            i += mid + 3 + end;
-                            continue;
-                        }
+                    if let Some(url) = link_url(&tail[mid + 2..]) {
+                        let start = self.offset;
+                        self.parse(&tail[1..mid], source + i + 1, depth + 1);
+                        self.entity(start, json!({"@type":"textEntityTypeTextUrl","url":url}));
+                        i += mid + 3 + url.len();
+                        continue;
                     }
                 }
             }
@@ -254,6 +269,40 @@ mod tests {
         assert_eq!(v["entities"][0]["length"], 11);
         assert_eq!(v["entities"][1]["offset"], 8);
     }
+    #[test]
+    fn link_keeps_parentheses_in_url() {
+        let v = formatted(
+            "🦀 [Rust](https://en.wikipedia.org/wiki/Rust_(programming_language)), **read more**",
+            true,
+            true,
+        );
+        assert_eq!(v["text"], "🦀 Rust, read more");
+        let link = &v["entities"][0];
+        assert_eq!(link["type"]["@type"], "textEntityTypeTextUrl");
+        assert_eq!(
+            link["type"]["url"],
+            "https://en.wikipedia.org/wiki/Rust_(programming_language)"
+        );
+        assert_eq!(link["offset"], 3);
+        assert_eq!(link["length"], 4);
+        assert_eq!(v["entities"][1]["offset"], 9);
+    }
+
+    #[test]
+    fn unclosed_link_does_not_consume_following_text() {
+        let v = formatted(
+            "([bad](https://example.org/a(b) and [ok](http://example.org/путь%20c(d(e))))",
+            true,
+            true,
+        );
+        assert_eq!(v["text"], "([bad](https://example.org/a(b) and ok)");
+        assert_eq!(v["entities"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            v["entities"][0]["type"]["url"],
+            "http://example.org/путь%20c(d(e))"
+        );
+    }
+
     #[test]
     fn disabled_and_unmatched_are_literal() {
         assert_eq!(formatted("**x**", false, true)["text"], "**x**");
