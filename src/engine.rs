@@ -399,6 +399,9 @@ impl Engine {
         } else {
             json!({"@type":"sendMessage","chat_id":id,"topic_id":self.topic_key(),"input_message_content":input,"@extra":extra})
         };
+        if c["cmd"] == "text" && c["silent"] == true {
+            req["options"] = json!({"@type":"messageSendOptions","disable_notification":true});
+        }
         if n(&c["reply"]) != 0 {
             req["reply_to"] = json!({"@type":"inputMessageReplyToMessage","message_id":c["reply"]});
         }

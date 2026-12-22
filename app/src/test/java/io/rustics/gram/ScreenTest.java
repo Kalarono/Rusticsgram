@@ -33,6 +33,7 @@ public class ScreenTest {
         JSONObject lastDelete;
         JSONObject lastInline;
         JSONObject lastBotKey;
+        JSONObject lastText;
         boolean noPhotoPicker;
         @Override public void startActivityForResult(android.content.Intent intent,int request){
             if(noPhotoPicker && android.provider.MediaStore.ACTION_PICK_IMAGES.equals(intent.getAction())){
@@ -54,6 +55,9 @@ public class ScreenTest {
                 lastInline=obj(fields);
             }else if(command.equals("replyKeyboardPress")){
                 lastBotKey=obj(fields);
+            }else if(command.equals("text")){
+                lastText=obj(fields);
+                super.cmd(command,fields);
             }else super.cmd(command,fields);
         }
         @Override void connect(){
@@ -366,6 +370,51 @@ public class ScreenTest {
         assertFalse(first(EditText.class).isSaveEnabled());
         assertTrue(secure());
     }
+    @Test public void longPressConfirmsSilentSendForOneMessageOnly(){
+        OfflineActivity host=(OfflineActivity)activity;
+        JSONObject chat=obj("id",7,"title","Диалог","user",42,"write",true);
+        host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",1));
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        ImageButton send=ReflectionHelpers.getField(room,"action");
+        EditText draft=first(EditText.class);
+        assertFalse(send.isLongClickable());
+        draft.setText("Доброй ночи");
+        assertTrue(send.performLongClick());
+        ShadowAlertDialog.getLatestAlertDialog().getButton(android.app.AlertDialog.BUTTON_NEGATIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertNull(host.lastText);
+        assertEquals("Доброй ночи",draft.getText().toString());
+
+        assertTrue(send.performLongClick());
+        ShadowAlertDialog.getLatestAlertDialog().getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertNotNull(host.lastText);
+        assertEquals("Доброй ночи",host.lastText.optString("text"));
+        assertTrue(host.lastText.optBoolean("silent"));
+        assertFalse(send.isEnabled());
+        host.onEvent(obj("event","sent","chat",7,"token",host.lastText.optLong("token"),"ok",true));
+        assertEquals("",draft.getText().toString());
+        draft.setText("Доброе утро");
+        send.performClick();
+        assertEquals("Доброе утро",host.lastText.optString("text"));
+        assertFalse(host.lastText.optBoolean("silent"));
+    }
+
+    @Test public void silentSendConfirmationExpiresWhenTopicChanges(){
+        OfflineActivity host=(OfflineActivity)activity;
+        JSONObject chat=obj("id",7,"title","Группа","write",true);
+        host.onEvent(obj("event","history","chat",chat,"topic",11,"items",new JSONArray(),"generation",1));
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        ImageButton send=ReflectionHelpers.getField(room,"action");
+        first(EditText.class).setText("Для первой темы");
+        assertTrue(send.performLongClick());
+        android.app.AlertDialog prompt=ShadowAlertDialog.getLatestAlertDialog();
+        host.onEvent(obj("event","history","chat",chat,"topic",12,"items",new JSONArray(),"generation",2));
+        prompt.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertNull(host.lastText);
+    }
+
     @Test public void acceptedMessageWhileDetachedCannotBeSentAgain(){
         JSONObject chat=obj("id",7,"title","Диалог","user",42,"write",true);
         activity.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",1));

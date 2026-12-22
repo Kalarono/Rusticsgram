@@ -625,6 +625,26 @@ fn rejected_text_always_releases_the_matching_composer() {
     );
 }
 #[test]
+fn silent_send_applies_to_one_text_message() {
+    let mut e = active();
+    open(&mut e, 77);
+    e.command(
+        &json!({"cmd":"text","chat":77,"text":"**Привет**","reply":18,"silent":true,"token":1}),
+    );
+    let request = e.requests.last().unwrap();
+    assert_eq!(ty(request), "sendMessage");
+    assert_eq!(ty(&request["options"]), "messageSendOptions");
+    assert_eq!(request["options"]["disable_notification"], true);
+    assert_eq!(request["reply_to"]["message_id"], 18);
+    assert_eq!(request["input_message_content"]["text"]["text"], "Привет");
+
+    e.command(&json!({"cmd":"text","chat":77,"text":"Обычно","token":2}));
+    let regular = e.requests.last().unwrap();
+    assert_eq!(ty(regular), "sendMessage");
+    assert!(regular.get("options").is_none());
+}
+
+#[test]
 fn send_reply_and_ack_replace_local_id() {
     let mut e = active();
     open(&mut e, 77);

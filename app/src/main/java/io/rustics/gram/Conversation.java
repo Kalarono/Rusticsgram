@@ -175,7 +175,9 @@ final class Conversation {
         botToggle.setVisibility(View.GONE);
         pill.addView(botToggle);
         ui.flex(compose,pill);
-        action=ui.icon(R.drawable.ic_mic,"Записать голосовое",this::send);
+        action=ui.icon(R.drawable.ic_mic,"Записать голосовое",()->send(false));
+        action.setOnLongClickListener(v->confirmSilentSend());
+        action.setLongClickable(false);
         action.setColorFilter(Color.WHITE);
         ui.touch(action,0xFF008574,24);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(ui.dp(48),ui.dp(48));
@@ -186,6 +188,7 @@ final class Conversation {
                 boolean has=s.length()>0;
                 action.setImageResource(has?R.drawable.ic_send2:R.drawable.ic_mic);
                 action.setContentDescription(has?"Отправить":"Записать голосовое");
+                action.setLongClickable(has && !secret && editId==0);
                 typing(has);
             }
         });
@@ -541,7 +544,21 @@ final class Conversation {
     private static boolean validCustomId(String value){
         return !value.isEmpty() && !value.equals("null") && !value.equals("0");
     }
-    private void send(){
+    private boolean confirmSilentSend(){
+        if(!action.isLongClickable() || pending!=null || !host.canAttach(this))return false;
+        String text=draft.getText().toString();
+        if(text.trim().isEmpty())return false;
+        long reply=replyId;
+        new AlertDialog.Builder(host).setTitle("Отправить без звука?")
+            .setNegativeButton("Отмена",null)
+            .setPositiveButton("Отправить",(d,i)->{
+                if(host.canAttach(this) && editId==0 && replyId==reply && text.contentEquals(draft.getText()))
+                    send(true);
+            }).show();
+        return true;
+    }
+
+    private void send(boolean silent){
         if(draft.length()==0){if(editId==0)host.microphone(0);else host.notice("Введите текст");return;}
         String text=draft.getText().toString();
         if(text.trim().isEmpty() || pending!=null)return;
@@ -560,7 +577,7 @@ final class Conversation {
         if(editId!=0){
             draft.setEnabled(false);reply.setEnabled(false);
             host.cmd("edit","chat",id,"id",editId,"text",text,"customEmoji",custom,"token",token);
-        }else host.cmd("text","chat",id,"text",text,"customEmoji",custom,"reply",replyId,"token",token);
+        }else host.cmd("text","chat",id,"text",text,"customEmoji",custom,"reply",replyId,"token",token,"silent",silent);
         typing(false);
     }
     void sendVoice(File file,int seconds){
