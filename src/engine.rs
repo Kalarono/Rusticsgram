@@ -7,6 +7,8 @@ mod inline;
 mod markdown;
 mod profile;
 mod reply_keyboard;
+mod schedule;
+mod scheduled_list;
 mod sponsored;
 #[cfg(test)]
 mod tests;
@@ -42,6 +44,8 @@ pub struct Engine {
     reply_keyboard: Option<reply_keyboard::ReplyKeyboard>,
     reply_serial: u64,
     reply_pending: bool,
+    pending_schedules: HashMap<i64, schedule::PendingSchedule>,
+    scheduled_view: scheduled_list::ScheduledView,
     reply_hidden: HashMap<i64, i64>,
     comments: Option<comments::Thread>,
     history: History,
@@ -190,6 +194,7 @@ impl Engine {
         self.send(req);
     }
     fn leave(&mut self) {
+        self.scheduled_view = Default::default();
         self.inline_pending = None;
         self.reply_keyboard = None;
         self.reply_pending = false;
@@ -399,6 +404,15 @@ impl Engine {
         } else {
             json!({"@type":"sendMessage","chat_id":id,"topic_id":self.topic_key(),"input_message_content":input,"@extra":extra})
         };
+        if c["cmd"] == "text" && c["silent"] == true {
+            req["options"] = json!({"@type":"messageSendOptions","disable_notification":true});
+        }
+        if let Some(date) = c.get("sendAt") {
+            if !self.schedule_text(c, &mut req, n(date)) {
+                self.reject_send(c);
+                return;
+            }
+        }
         if n(&c["reply"]) != 0 {
             req["reply_to"] = json!({"@type":"inputMessageReplyToMessage","message_id":c["reply"]});
         }
@@ -416,6 +430,7 @@ impl Engine {
             return;
         }
         match cmd {
+            "scheduledList" | "cancelScheduled" => self.scheduled_command(c),
             "replyKeyboardPress" => self.reply_keyboard_press(c),
             "profile" if self.auth == "Ready" && self.foreground && self.chat==n(&c["chat"]) =>
                 self.profile_open(n(&c["token"])),
@@ -438,7 +453,10 @@ impl Engine {
                 }
                 self.foreground = c["active"]==true;
                 if self.auth=="Ready" { self.online(); self.start_inbox(); }
-                if !self.foreground {self.cancel_media();}
+                if !self.foreground {
+                    self.scheduled_view = Default::default();
+                    self.cancel_media();
+                }
             }
             "auth" => {
                 let mut req=match self.auth.as_str() {
