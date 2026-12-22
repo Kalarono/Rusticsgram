@@ -23,6 +23,7 @@ final class Conversation {
     private final ImageButton action;
     private final ImageButton botToggle, formatButton;
     private final BotReplyKeyboard botKeyboard;
+    private final ScheduledMessages scheduled;
     private boolean showBotKeyboard=true;
     private ImageButton callButton;
     private final EditText draft;
@@ -61,6 +62,7 @@ final class Conversation {
         user=chat.optLong("user");
         secret=chat.optInt("secret")!=0;
         channel=chat.optBoolean("channel");
+        scheduled=new ScheduledMessages(host,this);
         LinearLayout bar=ui.row();
         ui.pad(bar,4,4);
         bar.addView(ui.icon(R.drawable.ic_back,"Назад",host::back));
@@ -93,10 +95,7 @@ final class Conversation {
                     }).show());
             bar.addView(callButton);
         }
-        if(user>0 && !secret)bar.addView(ui.icon(R.drawable.ic_more,"Действия с чатом",()->
-            new AlertDialog.Builder(host).setTitle("Начать секретный чат?")
-                .setMessage("Переписка будет доступна только на устройствах участников, с которых начат чат.")
-                .setNegativeButton("Отмена",null).setPositiveButton("Начать",(d,i)->host.cmd("secret","id",user)).show()));
+        if(!secret)bar.addView(ui.icon(R.drawable.ic_more,"Действия с чатом",this::chatMenu));
         page.addView(bar,FILL,WRAP);
         list=new ReplySwipeList(ui,new ReplySwipeList.ReplyAction(){
             @Override public boolean available(long mid){return swipeReplyTarget(mid)!=null;}
@@ -206,6 +205,18 @@ final class Conversation {
             }
             public void onDestroyActionMode(ActionMode m){}
         });
+    }
+
+    private void chatMenu(){
+        String[] actions=user>0?new String[]{"Отложенные сообщения","Начать секретный чат"}
+            :new String[]{"Отложенные сообщения"};
+        new AlertDialog.Builder(host).setItems(actions,(dialog,index)->{
+            if(!host.showsConversation(this))return;
+            if(index==0)scheduled.open(generation);
+            else new AlertDialog.Builder(host).setTitle("Начать секретный чат?")
+                .setMessage("Переписка будет доступна только на устройствах участников, с которых начат чат.")
+                .setNegativeButton("Отмена",null).setPositiveButton("Начать",(d,i)->host.cmd("secret","id",user)).show();
+        }).show();
     }
 
     private void secretMenu(){
@@ -485,6 +496,7 @@ final class Conversation {
         if(active)host.main.postDelayed(stopTyping,4500);
     }
     void pause(){
+        scheduled.close();
         deleteToken++;
         host.main.removeCallbacks(checkVisible);
         host.main.removeCallbacks(endTyping);
@@ -639,7 +651,7 @@ final class Conversation {
         boolean bottom=rows.getCount()==0 || generation!=e.optLong("generation") ||
                 (!detached && list.getLastVisiblePosition()>=rows.getCount() && start>0);
         long updatedGeneration=e.optLong("generation");
-        if(generation!=updatedGeneration){reactionToken++;deleteToken++;}
+        if(generation!=updatedGeneration){reactionToken++;deleteToken++;scheduled.close();}
         generation=updatedGeneration;
         long keyboardMessage=botKeyboard.message();
         botKeyboard.bind(e.optJSONObject("replyKeyboard"));
@@ -657,6 +669,7 @@ final class Conversation {
 
     void event(JSONObject e){
         switch(e.optString("event")){
+            case "scheduledList":case "scheduledCancelResult":scheduled.event(e);break;
             case "deleteChoices":deleteChoices(e);break;
             case "reactionPeople":showReactionPeople(e);break;
             case "reactionChoices":

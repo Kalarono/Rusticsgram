@@ -235,6 +235,10 @@ impl Engine {
         let extra = &u["@extra"];
         let tag = s(&extra[0]);
         let key = n(&extra[1]);
+        if tag.starts_with("scheduled") {
+            self.scheduled_response(u);
+            return;
+        }
         if tag == "schedule" {
             self.schedule_response(u);
             return;

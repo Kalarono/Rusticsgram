@@ -842,7 +842,7 @@ public class MainActivity extends Activity implements Native.Listener {
                 conversation.render(e);break;
             case "sent":case "typing":case "stickers":case "copied":case "forwardChoices":case "forwardResult":
             case "reactionChoices":case "reactionPeople":case "deleteChoices":case "stickerSets":
-            case "emojiSets":case "emojiSet":
+            case "emojiSets":case "emojiSet":case "scheduledList":case "scheduledCancelResult":
                 if(conversation!=null && conversation.id==e.optLong("chat"))conversation.event(e);
                 break;
             case "inlineAnswer":

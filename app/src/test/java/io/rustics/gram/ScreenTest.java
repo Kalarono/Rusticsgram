@@ -37,6 +37,7 @@ public class ScreenTest {
         JSONObject lastInline;
         JSONObject lastBotKey;
         JSONObject lastText;
+        JSONObject scheduledList, scheduledCancel;
         boolean noPhotoPicker;
         @Override public void startActivityForResult(android.content.Intent intent,int request){
             if(noPhotoPicker && android.provider.MediaStore.ACTION_PICK_IMAGES.equals(intent.getAction())){
@@ -58,6 +59,10 @@ public class ScreenTest {
                 lastInline=obj(fields);
             }else if(command.equals("replyKeyboardPress")){
                 lastBotKey=obj(fields);
+            }else if(command.equals("scheduledList")){
+                scheduledList=obj(fields);
+            }else if(command.equals("cancelScheduled")){
+                scheduledCancel=obj(fields);
             }else if(command.equals("text")){
                 lastText=obj(fields);
                 super.cmd(command,fields);
@@ -484,6 +489,77 @@ public class ScreenTest {
         prompt.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
         ShadowLooper.idleMainLooper();
         assertNull(host.lastText);
+    }
+
+    private android.app.AlertDialog openScheduled(OfflineActivity host){
+        JSONObject chat=obj("id",7,"title","Диалог","user",42,"write",true);
+        host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",5));
+        for(View v:views())if("Действия с чатом".contentEquals(String.valueOf(v.getContentDescription())))v.performClick();
+        android.app.AlertDialog menu=ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals("Отложенные сообщения",menu.getListView().getItemAtPosition(0));
+        Shadow.<ShadowAlertDialog>extract(menu).clickOnItem(0);
+        ShadowLooper.idleMainLooper();
+        assertEquals(7,host.scheduledList.optLong("chat"));
+        assertEquals(5,host.scheduledList.optLong("generation"));
+        long token=host.scheduledList.optLong("token");
+        JSONObject item=obj("id",82,"text","Напомнить про встречу","state",
+            obj("@type","messageSchedulingStateSendAtDate","send_date",1900000000));
+        host.onEvent(obj("event","scheduledList","chat",7,"token",token,"generation",5,
+            "ok",true,"items",new JSONArray().put(item)));
+        android.app.AlertDialog list=ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(list.getListView().getItemAtPosition(0).toString().contains("Напомнить про встречу"));
+        Shadow.<ShadowAlertDialog>extract(list).clickOnItem(0);
+        ShadowLooper.idleMainLooper();
+        assertNull(host.scheduledCancel);
+        return ShadowAlertDialog.getLatestAlertDialog();
+    }
+
+    @Test public void cancellingScheduledMessageRequiresConfirmationAndRefreshesTheList(){
+        OfflineActivity host=(OfflineActivity)activity;
+        android.app.AlertDialog detail=openScheduled(host);
+        long token=host.scheduledList.optLong("token");
+        detail.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertEquals(82,host.scheduledCancel.optLong("id"));
+        assertEquals(token,host.scheduledCancel.optLong("token"));
+        host.onEvent(obj("event","scheduledCancelResult","chat",7,"generation",5,"token",token,"ok",true));
+        assertNotEquals(token,host.scheduledList.optLong("token"));
+        host.onEvent(obj("event","scheduledList","chat",7,"token",host.scheduledList.optLong("token"),
+            "generation",5,"ok",true,"items",new JSONArray()));
+        assertEquals("Нет отложенных сообщений",Shadow.<ShadowAlertDialog>extract(
+            ShadowAlertDialog.getLatestAlertDialog()).getMessage().toString());
+    }
+
+    @Test public void scheduledConfirmationCannotCancelInAnotherChat(){
+        OfflineActivity host=(OfflineActivity)activity;
+        android.app.AlertDialog detail=openScheduled(host);
+        host.onEvent(obj("event","history","chat",obj("id",8,"title","Другой","write",true),
+            "generation",6,"items",new JSONArray()));
+        assertFalse(detail.isShowing());
+        detail.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertNull(host.scheduledCancel);
+    }
+
+    @Test public void backFromScheduledMessageKeepsItAndIgnoresStaleResults(){
+        OfflineActivity host=(OfflineActivity)activity;
+        android.app.AlertDialog detail=openScheduled(host);
+        long token=host.scheduledList.optLong("token");
+        detail.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertNull(host.scheduledCancel);
+        android.app.AlertDialog loading=ShadowAlertDialog.getLatestAlertDialog();
+        host.onEvent(obj("event","scheduledList","chat",7,"token",token,"generation",5,
+            "ok",true,"items",new JSONArray()));
+        assertSame(loading,ShadowAlertDialog.getLatestAlertDialog());
+        host.onEvent(obj("event","scheduledList","chat",7,"token",host.scheduledList.optLong("token"),
+            "generation",5,"ok",false,"items",new JSONArray()));
+        android.app.AlertDialog error=ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals("Не удалось загрузить отложенные сообщения",Shadow.<ShadowAlertDialog>extract(error).getMessage().toString());
+        error.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).performClick();
+        ShadowLooper.idleMainLooper();
+        assertNotSame(error,ShadowAlertDialog.getLatestAlertDialog());
+        assertNull(host.scheduledCancel);
     }
 
     @Test public void acceptedMessageWhileDetachedCannotBeSentAgain(){

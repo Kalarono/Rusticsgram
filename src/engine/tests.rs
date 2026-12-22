@@ -625,6 +625,151 @@ fn rejected_text_always_releases_the_matching_composer() {
     );
 }
 #[test]
+fn scheduled_list_stays_in_the_selected_topic_and_ignores_old_results() {
+    let mut e = active();
+    e.chats.get_mut(&77).unwrap()["supergroup"] = json!(42);
+    let lookup = open(&mut e, 77);
+    e.update(&json!({"@type":"supergroup","id":42,"is_forum":true,"@extra":lookup}));
+    let page = e.requests.last().unwrap()["@extra"].clone();
+    e.update(&json!({"@type":"forumTopics","@extra":page,"topics":[
+        {"info":{"forum_topic_id":2,"name":"Задачи"}},{"info":{"forum_topic_id":3,"name":"Встречи"}}
+    ]}));
+    e.command(&json!({"cmd":"forumOpen","chat":77,"id":2,"generation":e.generation}));
+    let mut item = scheduled(77, 12, 300);
+    item["topic_id"] = json!({"@type":"messageTopicForum","forum_topic_id":2});
+    let mut other = scheduled(77, 13, 400);
+    other["topic_id"] = json!({"@type":"messageTopicForum","forum_topic_id":3});
+    e.events.clear();
+    for token in [1, 2] {
+        e.command(&json!({"cmd":"scheduledList","chat":77,"generation":e.generation,"topic":2,"token":token}));
+    }
+    let fresh = e.requests.pop().unwrap();
+    let old = e.requests.pop().unwrap();
+    e.update(&json!({"@type":"messages","@extra":old["@extra"],"messages":[other]}));
+    assert!(e.events.is_empty());
+    e.update(&json!({"@type":"messages","@extra":fresh["@extra"],"messages":[other,item]}));
+    let event = e.events.last().unwrap();
+    assert_eq!(event["items"].as_array().unwrap().len(), 1);
+    assert_eq!(event["items"][0]["id"], 12);
+    e.requests.clear();
+    e.command(&json!({"cmd":"cancelScheduled","chat":77,"generation":e.generation,"topic":2,"token":2,"id":13}));
+    assert!(e.requests.is_empty());
+}
+
+#[test]
+fn scheduled_list_is_separate_from_history_and_sorted_by_delivery_time() {
+    let mut e = active();
+    open(&mut e, 77);
+    e.command(&json!({"cmd":"scheduledList","chat":77,"generation":e.generation,"token":9}));
+    let request = e.requests.last().unwrap();
+    assert_eq!(ty(request), "getChatScheduledMessages");
+    assert_eq!(request["chat_id"], 77);
+    let mut later = scheduled(77, 12, 300);
+    later["content"]["text"]["entities"] = json!([{"type":{"@type":"textEntityTypeSpoiler"}}]);
+    let mut incoming = scheduled(77, 15, 400);
+    incoming["is_outgoing"] = json!(false);
+    e.update(
+        &json!({"@type":"messages","@extra":request["@extra"],"messages":[
+            later, msg(77, 13), scheduled(55, 14, 100), incoming, scheduled(77, 11, 200)
+        ]}),
+    );
+    let event = e.events.last().unwrap();
+    assert_eq!(event["event"], "scheduledList");
+    assert_eq!(event["token"], 9);
+    assert_eq!(event["items"].as_array().unwrap().len(), 2);
+    assert_eq!(event["items"][0]["id"], 11);
+    assert_eq!(event["items"][0]["text"], "№ 11 🦀");
+    assert_eq!(event["items"][1]["text"], "Спойлер");
+    assert!(!event.to_string().contains("№ 12"));
+    assert!(e.history.rows.is_empty());
+}
+
+fn scheduled(chat: i64, id: i64, date: i64) -> V {
+    let mut m = msg(chat, id);
+    m["is_outgoing"] = json!(true);
+    m["scheduling_state"] = json!({"@type":"messageSchedulingStateSendAtDate","send_date":date});
+    m
+}
+
+fn select_scheduled(e: &mut Engine, item: &V) {
+    e.command(&json!({"cmd":"scheduledList","chat":77,"generation":e.generation,"token":9}));
+    let request = e.requests.pop().unwrap();
+    e.update(&json!({"@type":"messages","@extra":request["@extra"],"messages":[item]}));
+    e.command(&json!({"cmd":"cancelScheduled","chat":77,"generation":e.generation,"token":9,"id":item["id"]}));
+    assert_eq!(ty(e.requests.last().unwrap()), "getMessageProperties");
+}
+
+#[test]
+fn cancelling_uses_current_permissions_and_rechecks_the_scheduled_message() {
+    for revoke in [true, false] {
+        let mut e = active();
+        open(&mut e, 77);
+        let item = scheduled(77, 12, 300);
+        select_scheduled(&mut e, &item);
+        let permissions = e.requests.pop().unwrap();
+        assert_eq!(permissions["message_id"], 12);
+        e.update(
+            &json!({"@type":"messageProperties","@extra":permissions["@extra"],
+            "can_be_deleted_for_all_users":revoke,"can_be_deleted_only_for_self":!revoke}),
+        );
+        let fresh = e.requests.pop().unwrap();
+        assert_eq!(ty(&fresh), "getChatScheduledMessages");
+        e.update(&json!({"@type":"messages","@extra":fresh["@extra"],"messages":[scheduled(77, 13, 400),item]}));
+        let delete = e.requests.pop().unwrap();
+        assert_eq!(ty(&delete), "deleteMessages");
+        assert_eq!(delete["chat_id"], 77);
+        assert_eq!(delete["message_ids"], json!([12]));
+        assert_eq!(delete["revoke"], revoke);
+        e.update(&json!({"@type":"ok","@extra":delete["@extra"]}));
+        let result = e.events.last().unwrap();
+        assert_eq!(result["event"], "scheduledCancelResult");
+        assert_eq!(result["ok"], true);
+    }
+}
+
+#[test]
+fn scheduled_cancel_refuses_edited_delivered_and_missing_messages() {
+    let mut edited = scheduled(77, 12, 300);
+    edited["content"]["text"]["text"] = json!("Другая встреча");
+    for messages in [
+        json!([edited]),
+        json!([scheduled(77, 12, 400)]),
+        json!([msg(77, 12)]),
+        json!([]),
+    ] {
+        let mut e = active();
+        open(&mut e, 77);
+        select_scheduled(&mut e, &scheduled(77, 12, 300));
+        let permissions = e.requests.pop().unwrap();
+        e.update(&json!({"@type":"messageProperties","@extra":permissions["@extra"],"can_be_deleted_for_all_users":true}));
+        let fresh = e.requests.pop().unwrap();
+        e.update(&json!({"@type":"messages","@extra":fresh["@extra"],"messages":messages}));
+        assert!(!e.requests.iter().any(|r| ty(r) == "deleteMessages"));
+        let result = e.events.last().unwrap();
+        assert_eq!(result["event"], "scheduledCancelResult");
+        assert_eq!(result["ok"], false);
+    }
+}
+
+#[test]
+fn scheduled_cancel_requires_permission_and_the_original_chat() {
+    let mut e = active();
+    open(&mut e, 77);
+    select_scheduled(&mut e, &scheduled(77, 12, 300));
+    let permissions = e.requests.pop().unwrap();
+    e.requests.clear();
+    e.update(&json!({"@type":"messageProperties","@extra":permissions["@extra"]}));
+    assert!(e.requests.is_empty());
+    assert_eq!(e.events.last().unwrap()["ok"], false);
+    select_scheduled(&mut e, &scheduled(77, 12, 300));
+    let permissions = e.requests.pop().unwrap();
+    open(&mut e, 55);
+    e.requests.clear();
+    e.update(&json!({"@type":"messageProperties","@extra":permissions["@extra"],"can_be_deleted_for_all_users":true}));
+    assert!(e.requests.is_empty());
+}
+
+#[test]
 fn scheduled_reply_is_hidden_until_telegram_delivers_it() {
     let mut e = active();
     open(&mut e, 77);

@@ -144,7 +144,7 @@ pub fn description(c: &V) -> String {
     }
 }
 
-fn has_spoiler(formatted: &V) -> bool {
+pub(crate) fn has_spoiler(formatted: &V) -> bool {
     array(&formatted["entities"])
         .iter()
         .any(|e| ty(&e["type"]) == "textEntityTypeSpoiler")
