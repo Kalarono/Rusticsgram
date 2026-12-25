@@ -83,7 +83,7 @@ android {
             matchingFallbacks = ['release']
         }
     }
-    sourceSets.main.jniLibs.srcDir(engine)
+    sourceSets.main.jniLibs.srcDir(engine.get().asFile)
     testOptions {
         unitTests.includeAndroidResources = true
         unitTests.all {
@@ -106,7 +106,7 @@ dependencies {
     testImplementation 'org.robolectric:robolectric:4.14.1'
 }
 
-def ndkPath = android.ndkDirectory
+def ndkPath = androidComponents.sdkComponents.ndkDirectory
 def buildEngine = tasks.register('buildEngine', Exec) {
     inputs.files(rootProject.fileTree('src'), rootProject.file('Cargo.toml'),
             rootProject.file('Cargo.lock'), rootProject.file('tools/engine.py'))
@@ -115,8 +115,10 @@ def buildEngine = tasks.register('buildEngine', Exec) {
         ['libtdjson.so', 'librustics.so'].collect { name -> engine.get().file(abi + '/' + name) }
     })
     workingDir rootDir
-    commandLine System.getenv('PYTHON') ?: (System.getProperty('os.name').startsWith('Windows') ? 'python' : 'python3'),
-            'tools/engine.py', ndkPath, engine.get().asFile, *abis
+    doFirst {
+        commandLine System.getenv('PYTHON') ?: (System.getProperty('os.name').startsWith('Windows') ? 'python' : 'python3'),
+                'tools/engine.py', ndkPath.get().asFile, engine.get().asFile, *abis
+    }
 }
 tasks.named('preBuild').configure { dependsOn(buildEngine) }
 tasks.matching { it.name ==~ /pre(Lite|Calls)ReleaseBuild/ }.configureEach {
