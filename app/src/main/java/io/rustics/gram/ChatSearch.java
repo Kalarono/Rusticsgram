@@ -1,0 +1,80 @@
+package io.rustics.gram;
+
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.text.InputType;
+import android.os.Build;
+import android.widget.*;
+import org.json.JSONObject;
+
+/** Search controls retain only the currently active room and request. */
+final class ChatSearch {
+    private final MainActivity host;
+    private final Conversation room;
+    private final long generation;
+    private final boolean secret;
+    private int selected;
+    private final LinearLayout page;
+    private LinearLayout box;
+    private EditText query;
+    private TextView status;
+    private Button previous, next;
+    private static final java.util.concurrent.atomic.AtomicLong TOKENS=new java.util.concurrent.atomic.AtomicLong();
+    private long token;
+
+    ChatSearch(MainActivity host, Conversation room, long generation, LinearLayout page, boolean secret) {
+        this.host=host; this.room=room; this.generation=generation; this.page=page; this.secret=secret;
+    }
+    void open() {
+        box=host.ui.col();
+        query=new EditText(host); query.setSingleLine(true); query.setHint("Текст сообщения");
+        query.setSaveEnabled(false);
+        if(secret){
+            query.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            query.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+            if(Build.VERSION.SDK_INT>=26)query.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        }
+        box.addView(query);
+        Button find=host.ui.button("Найти",false,this::find); box.addView(find);
+        status=host.ui.text("",14,host.ui.muted,false); box.addView(status);
+        LinearLayout buttons=host.ui.row();
+        previous=host.ui.button("Новее",false,()->step(-1));
+        next=host.ui.button("Старее",false,()->step(1));
+        previous.setEnabled(false); next.setEnabled(false);
+        buttons.addView(previous); buttons.addView(next);
+        buttons.addView(host.ui.button("Закрыть",false,this::close)); box.addView(buttons);
+        page.addView(box,1);
+    }
+    private void find() {
+        if(!host.showsConversation(room))return;
+        selected=0;
+        token=TOKENS.incrementAndGet();
+        host.cmd("chatSearch","chat",room.id,"generation",generation,"token",token,"query",query.getText().toString());
+    }
+    private void step(int direction) {
+        if(host.showsConversation(room))host.cmd("chatSearchStep","chat",room.id,"generation",generation,"token",token,"direction",direction);
+    }
+    void event(JSONObject e) {
+        if(box==null || box.getVisibility()!=View.VISIBLE || e.optLong("generation")!=generation || e.optLong("token")!=token)return;
+        boolean loading=e.optBoolean("loading");
+        int index=e.optInt("index"), count=e.optInt("count");
+        String error=e.optString("error");
+        if(!loading && index>0 && index!=selected){
+            query.clearFocus();
+            InputMethodManager keyboard=(InputMethodManager)host.getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+            if(keyboard!=null)keyboard.hideSoftInputFromWindow(query.getWindowToken(),0);
+        }
+        if(index>0)selected=index;
+        status.setText(!error.isEmpty()?error:loading?"Поиск…":count==0?(e.optBoolean("more")?"Совпадений на этой странице нет":"Совпадений нет"):index+" / "+count+(e.optBoolean("limited")?" (первые 500)":e.optBoolean("more")?"+":""));
+        previous.setEnabled(!loading && index>1);
+        next.setEnabled(!loading && (index<count || e.optBoolean("more")));
+    }
+    void close() {
+        if(box==null)return;
+        query.setText("");
+        page.removeView(box); box=null;
+        if(host.showsConversation(room))host.cmd("chatSearchClose","chat",room.id,"generation",generation,"token",token);
+        token++;
+    }
+}

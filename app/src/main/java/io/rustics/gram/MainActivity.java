@@ -31,10 +31,12 @@ public class MainActivity extends Activity implements Native.Listener {
     private TextView error, connection, empty;
     private Button more;
     private EditText search;
+    private Button messageSearch;
     private Ui.Rows rows;
     private ListView chatList;
     private Conversation conversation;
     private ForumTopics forum;
+    private GlobalSearch globalSearch;
     private long roomTopic;
     private Comments comments;
     private Profile profile;
@@ -130,6 +132,7 @@ public class MainActivity extends Activity implements Native.Listener {
         if(Delivery.direct(this))Delivery.start(this);
     }
     @Override protected void onStop(){
+        if(globalSearch!=null){globalSearch.close();globalSearch=null;}
         started=false;
         closeComments();
         closeProfile();
@@ -191,6 +194,7 @@ public class MainActivity extends Activity implements Native.Listener {
         if(conversation!=null)conversation.imeVisibility(visible);
     }
     private void reset(String name,boolean secure){
+        if(globalSearch!=null){globalSearch.close();globalSearch=null;}
         closeComments();
         closeProfile();
         attachments.reset();
@@ -474,8 +478,10 @@ public class MainActivity extends Activity implements Native.Listener {
         bar.addView(ui.icon(R.drawable.ic_search,"Найти чат",()->{
             if(search.getVisibility()==View.VISIBLE) {
                 search.setText(""); search.setVisibility(View.GONE);hideKeyboard();
+                messageSearch.setVisibility(View.GONE);
             }else{
                 search.setVisibility(View.VISIBLE);search.requestFocus();
+                messageSearch.setVisibility(View.VISIBLE);
                 getSystemService(InputMethodManager.class).showSoftInput(search,InputMethodManager.SHOW_IMPLICIT);
             }
         }));
@@ -495,9 +501,21 @@ public class MainActivity extends Activity implements Native.Listener {
         search.addTextChangedListener(new Watch(){
             @Override public void afterTextChanged(Editable s) {main.removeCallbacks(find);main.postDelayed(find,250);}
         });
+        messageSearch=new Button(this);
+        messageSearch.setText("В сообщениях");
+        messageSearch.setVisibility(lastQuery.isEmpty()?View.GONE:View.VISIBLE);
+        messageSearch.setOnClickListener(v->{
+            hideKeyboard();
+            if(globalSearch!=null)globalSearch.close();
+            globalSearch=new GlobalSearch(this);
+            globalSearch.show(search.getText().toString().trim());
+        });
+        LinearLayout searchRow=ui.col();
+        searchRow.addView(search,new LinearLayout.LayoutParams(FILL,WRAP));
+        searchRow.addView(messageSearch,new LinearLayout.LayoutParams(WRAP,WRAP));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(FILL,WRAP);
         lp.setMargins(ui.dp(14),0,ui.dp(14),ui.dp(8));
-        page.addView(search,lp);
+        page.addView(searchRow,lp);
         HorizontalScrollView strip=new HorizontalScrollView(this);
         strip.setHorizontalScrollBarEnabled(false);
         tabs=ui.row();
@@ -818,6 +836,7 @@ public class MainActivity extends Activity implements Native.Listener {
             case "me":currentName=e.optString("name");break;
             case "proxy":Toast.makeText(this,e.optBoolean("active")?"Прокси включён":"Прокси отключён",Toast.LENGTH_SHORT).show();break;
             case "chats":list(e);break;
+            case "globalSearch":if(globalSearch!=null)globalSearch.render(e);break;
             case "forum":
                 long forumChat=e.optLong("chat");
                 if(forum==null || forum.chat!=forumChat){
@@ -835,6 +854,7 @@ public class MainActivity extends Activity implements Native.Listener {
                     conversation=new Conversation(this,page,chat);
                 }
                 conversation.render(e);break;
+            case "chatSearch":
             case "sent":case "typing":case "stickers":case "copied":case "forwardChoices":case "forwardResult":
             case "reactionChoices":case "reactionPeople":case "deleteChoices":case "stickerSets":
             case "emojiSets":case "emojiSet":case "scheduledList":case "scheduledCancelResult":case "scheduledMoveResult":

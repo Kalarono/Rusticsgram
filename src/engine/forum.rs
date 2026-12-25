@@ -99,6 +99,7 @@ impl Engine {
                     self.leave();
                 }
             }
+            self.global_forum_checked();
             return;
         }
         let Some(forum) = &mut self.forum else { return };
@@ -172,6 +173,7 @@ impl Engine {
     }
 
     pub(super) fn open_topic(&mut self, id: i64) {
+        self.clear_chat_search();
         let Some(forum) = &mut self.forum else { return };
         let Some(topic) = forum.topics.get(&id) else {
             return;
@@ -189,7 +191,32 @@ impl Engine {
         self.dirty_history = true;
     }
 
+    pub(super) fn global_topic(&mut self, value: &V) -> bool {
+        let info = &value["info"];
+        let id = n(&info["forum_topic_id"]);
+        let Some(forum) = &mut self.forum else {
+            return false;
+        };
+        if id <= 0 || info["is_hidden"] == true {
+            return false;
+        }
+        if forum.topics.len() >= TOPIC_LIMIT && !forum.topics.contains_key(&id) {
+            if let Some(victim) = forum.topics.keys().next().copied() {
+                forum.topics.remove(&victim);
+            }
+        }
+        forum.topics.insert(
+            id,
+            json!({"id":id,"title":clip(s(&info["name"]),128),
+            "closed":info["is_closed"]==true,"owned":info["is_outgoing"]==true,
+            "read":n(&value["last_read_inbox_message_id"])}),
+        );
+        self.open_topic(id);
+        true
+    }
+
     pub(super) fn back_from_topic(&mut self) -> bool {
+        self.clear_chat_search();
         let Some(forum) = &mut self.forum else {
             return false;
         };

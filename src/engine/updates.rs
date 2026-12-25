@@ -42,7 +42,7 @@ impl Engine {
         }
     }
 
-    fn remember_chat(&mut self, c: &V) {
+    pub(super) fn remember_chat(&mut self, c: &V) {
         let id = n(&c["id"]);
         let mut summary = chat(c);
         if let Some(bot) = self
@@ -236,6 +236,14 @@ impl Engine {
         let extra = &u["@extra"];
         let tag = s(&extra[0]);
         let key = n(&extra[1]);
+        if tag.starts_with("globalSearch") || tag.starts_with("globalOpen") {
+            self.global_response(u);
+            return;
+        }
+        if tag == "chatSearch" {
+            self.chat_search_response(u);
+            return;
+        }
         if tag.starts_with("scheduled") {
             self.scheduled_response(u);
             return;
@@ -336,6 +344,9 @@ impl Engine {
                     return;
                 }
                 self.history.loading = false;
+                if extra[4] == true {
+                    self.chat_search.pending_jump = false;
+                }
                 self.dirty_history = true;
             }
             "download" => self.download = 0,
@@ -535,6 +546,20 @@ impl Engine {
             "history" => {
                 let from = n(&extra[3]);
                 let page = array(&u["messages"]);
+                if extra[4] == true {
+                    if !page.iter().any(|m| {
+                        n(&m["id"]) == from
+                            && n(&m["chat_id"]) == self.chat
+                            && self.matches_topic(&m["topic_id"])
+                            && !self.history.deleted.contains(&from)
+                    }) {
+                        self.error("Сообщение не найдено в истории");
+                        return;
+                    }
+                    self.history.rows.clear();
+                    self.history.detached = true;
+                    self.chat_search.focus = from;
+                }
                 for m in page {
                     self.put_message(m, true);
                 }
@@ -1104,9 +1129,11 @@ impl Engine {
                     json!({"event":"history","chat":chat,"secretState":state,"keyHash":fingerprint,
                     "items":rows,"older":self.history.older,"loading":self.history.loading,
                     "detached":self.history.detached,"generation":self.generation,"topic":self.topic_id(),
+                    "focus":self.chat_search.focus,
                     "replyKeyboard":self.reply_keyboard_snapshot()}),
                 );
             }
+            self.chat_search.focus = 0;
             self.dirty_history = false;
         }
         std::mem::take(&mut self.events)

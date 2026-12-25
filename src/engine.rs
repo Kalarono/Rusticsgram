@@ -1,8 +1,10 @@
 use crate::model::*;
 use serde_json::{json, Value as V};
 use std::collections::HashMap;
+mod chat_search;
 mod comments;
 mod forum;
+mod global_search;
 mod inline;
 mod markdown;
 mod profile;
@@ -38,6 +40,7 @@ pub struct Engine {
     recovering: HashMap<String, bool>,
     chat: i64,
     forum: Option<forum::Forum>,
+    global_search: global_search::GlobalSearch,
     checking_forum: bool,
     inline_pending: Option<(u64, i64, u64)>,
     inline_serial: u64,
@@ -49,6 +52,7 @@ pub struct Engine {
     reply_hidden: HashMap<i64, i64>,
     comments: Option<comments::Thread>,
     history: History,
+    chat_search: chat_search::ChatSearch,
     ads: Vec<V>,
     ad_interval: usize,
     dirty_list: bool,
@@ -194,6 +198,8 @@ impl Engine {
         self.send(req);
     }
     fn leave(&mut self) {
+        self.clear_chat_search();
+        self.global_search.pending = None;
         self.scheduled_view = Default::default();
         self.inline_pending = None;
         self.reply_keyboard = None;
@@ -426,6 +432,8 @@ impl Engine {
             return;
         }
         match cmd {
+            "globalSearch" | "globalMore" | "globalOpen" | "globalClose" => self.global_command(c),
+            "chatSearch" | "chatSearchStep" | "chatSearchClose" => self.chat_search_command(c),
             "scheduledList" | "cancelScheduled" | "reschedule" => self.scheduled_command(c),
             "replyKeyboardPress" => self.reply_keyboard_press(c),
             "profile" if self.auth == "Ready" && self.foreground && self.chat==n(&c["chat"]) =>
@@ -439,8 +447,8 @@ impl Engine {
                     self.events.push(json!({"event":"avatar","id":id,"file":file,"token":c["token"],"path":""}));
                 }
             }
-            "close" => self.send(json!({"@type":"close"})),
-            "logout" => self.send(json!({"@type":"logOut"})),
+            "close" => { self.global_reset(); self.clear_chat_search(); self.send(json!({"@type":"close"})); },
+            "logout" => { self.global_reset(); self.send(json!({"@type":"logOut"})); },
             "idle" if !self.foreground && self.auth=="Ready" => self.idle_requested=true,
             "foreground" => {
                 if c["active"]==true { self.resume_network(); }
@@ -450,6 +458,8 @@ impl Engine {
                 self.foreground = c["active"]==true;
                 if self.auth=="Ready" { self.online(); self.start_inbox(); }
                 if !self.foreground {
+                    self.global_reset();
+                    self.clear_chat_search();
                     self.scheduled_view = Default::default();
                     self.cancel_media();
                 }
