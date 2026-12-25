@@ -48,15 +48,17 @@ impl Engine {
             searches: if query.is_empty() { 1 } else { 2 },
             ..Recipients::default()
         };
-        if query.is_empty() {
-            let mut rows: Vec<_> = self.chats.values().filter(|v| n(&v["order"]) > 0).collect();
-            rows.sort_by_key(|v| std::cmp::Reverse(n(&v["order"])));
-            for row in rows.into_iter().take(100) {
-                state.add(row);
-            }
-        }
-        if query.is_empty() {
+        if query.is_empty() && !forward {
+            // Reserve every existing folder entry before filling the remaining
+            // slots with recent chats. A failed lookup must still allow removal.
             for id in array(&c["selected"]).iter().map(n).filter(|id| *id != 0) {
+                if state.items.contains_key(&id) {
+                    continue;
+                }
+                state.ids.push(id);
+                state
+                    .items
+                    .insert(id, json!({"id":id,"title":format!("Чат {id}")}));
                 if let Some(row) = self.chats.get(&id) {
                     state.add(row);
                 } else if state.fetched < 30 && state.pending.insert(id) {
@@ -65,6 +67,13 @@ impl Engine {
                 } else if !state.pending.contains(&id) {
                     state.truncated = true;
                 }
+            }
+        }
+        if query.is_empty() {
+            let mut rows: Vec<_> = self.chats.values().filter(|v| n(&v["order"]) > 0).collect();
+            rows.sort_by_key(|v| std::cmp::Reverse(n(&v["order"])));
+            for row in rows.into_iter().take(101) {
+                state.add(row);
             }
         }
         self.recipients = state;
@@ -340,6 +349,45 @@ mod tests {
         );
         assert_eq!(ty(e.requests.last().unwrap()), "getChat");
     }
+    #[test]
+    fn existing_folder_selections_take_precedence_over_a_full_recent_list() {
+        let mut e = Engine::default();
+        for id in 1..=101 {
+            e.chats
+                .insert(id, json!({"id":id,"order":id,"title":format!("Chat {id}")}));
+        }
+        e.recipients_search(&json!({"session":4,"serial":5,"query":"","selected":[1,999]}));
+        e.recipient_response(
+            &json!({"@type":"chats","chat_ids":[101,100],"@extra":["recipientSearch",4,5]}),
+        );
+        e.recipient_response(
+            &json!({"@type":"chat","id":999,"title":"Older","@extra":["recipientChat",4,5,999]}),
+        );
+        let items = array(&e.events.last().unwrap()["items"]);
+        assert_eq!(items[0]["id"], 1);
+        assert_eq!(items[1]["title"], "Older");
+        assert_eq!(items.len(), 100);
+        assert!(e.recipients.truncated);
+    }
+
+    #[test]
+    fn selected_folder_entries_remain_removable_when_lookups_fail() {
+        let mut e = Engine::default();
+        let selected: Vec<i64> = (1..=105).collect();
+        e.recipients_search(&json!({"session":4,"serial":5,"query":"","selected":selected}));
+        assert_eq!(e.recipients.pending.len(), 30);
+        for id in 1..=30 {
+            e.recipient_response(&json!({"@type":"error","@extra":["recipientChat",4,5,id]}));
+        }
+        e.recipient_response(
+            &json!({"@type":"chats","chat_ids":[],"@extra":["recipientSearch",4,5]}),
+        );
+        let items = array(&e.events.last().unwrap()["items"]);
+        assert_eq!(items.len(), 105);
+        assert_eq!(items[104]["id"], 105);
+        assert_eq!(items[0]["title"], "Чат 1");
+    }
+
     #[test]
     fn unloaded_chat_stays_out_of_shared_cache_and_close_rejects_replies() {
         let mut e = Engine::default();
