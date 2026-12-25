@@ -157,6 +157,8 @@ impl Engine {
         };
         let channel = row["channel"] == true;
         let base_write = row["write"] == true;
+        // Media has independent send permissions. Let TDLib decide for each media type.
+        let text = self.history.rows[&ticket.message]["textMessage"] == true;
         let status = &u["status"];
         if ty(u) == "error" {
             self.recipients.forward_ticket = None;
@@ -171,11 +173,11 @@ impl Engine {
                 "chatMemberStatusAdministrator" => {
                     !channel || status["rights"]["can_post_messages"] == true
                 }
-                "chatMemberStatusMember" => !channel && base_write,
+                "chatMemberStatusMember" => !channel && (!text || base_write),
                 "chatMemberStatusRestricted" => {
                     !channel
                         && status["is_member"] == true
-                        && status["permissions"]["can_send_basic_messages"] == true
+                        && (!text || status["permissions"]["can_send_basic_messages"] == true)
                 }
                 _ => false,
             };
@@ -376,7 +378,13 @@ mod tests {
             5,
             json!({"id":5,"user":0,"secret":0,"supergroup":1,"channel":channel,"write":write}),
         );
-        e.history.rows.insert(8, json!({"id":8}));
+        e.history.rows.insert(
+            8,
+            message(
+                &json!({"id":8,"content":{"@type":"messageText","text":{"text":"hello"}}}),
+                "",
+            ),
+        );
         e
     }
     fn reply_member(e: &mut Engine, extra: V, status: V) {
@@ -432,6 +440,31 @@ mod tests {
         let mut folder = Recipients::default();
         folder.add(&json!({"id":10,"secret":99,"write":false}));
         assert_eq!(folder.ids, vec![10]);
+    }
+    #[test]
+    fn groups_can_allow_photos_when_basic_messages_are_disabled() {
+        for status in [
+            json!({"@type":"chatMemberStatusMember"}),
+            json!({"@type":"chatMemberStatusRestricted","is_member":true,
+                "permissions":{"can_send_basic_messages":false,"can_send_photos":true}}),
+        ] {
+            let mut e = group_engine(false, false);
+            e.recipient_forward(5, 8);
+            let extra = e.requests.last().unwrap()["@extra"].clone();
+            reply_member(&mut e, extra, status.clone());
+            assert_eq!(ty(e.requests.last().unwrap()), "getChatMember");
+            content(
+                e.history.rows.get_mut(&8).unwrap(),
+                &json!({"@type":"messagePhoto"}),
+            );
+            e.recipient_forward(5, 8);
+            let extra = e.requests.last().unwrap()["@extra"].clone();
+            reply_member(&mut e, extra, status);
+            let check = e.requests.last().unwrap().clone();
+            assert_eq!(ty(&check), "getMessageProperties");
+            e.update(&json!({"@type":"messageProperties","can_be_forwarded":true,"@extra":check["@extra"]}));
+            assert_eq!(ty(e.requests.last().unwrap()), "forwardMessages");
+        }
     }
     #[test]
     fn stale_permission_and_protected_message_do_not_forward() {

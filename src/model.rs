@@ -181,6 +181,7 @@ pub fn chat(c: &V) -> V {
 }
 
 pub fn content(row: &mut V, c: &V) {
+    row["textMessage"] = json!(ty(c) == "messageText");
     // Ephemeral media must never go through the ordinary download/viewer path.
     if row["ephemeral"] == true || c["is_secret"] == true {
         row["animatedEmoji"] = json!(false);
