@@ -44,4 +44,6 @@ jobs:
         run: ./gradlew :app:assembleLitePreview :app:assembleCallsPreview
 
       - name: Verify both variants and both ABIs
-        run: python3 -B tools/verify_apks.py
+        run: |
+          python3 -B tools/test_verify_apks.py
+          python3 -B tools/verify_apks.py
