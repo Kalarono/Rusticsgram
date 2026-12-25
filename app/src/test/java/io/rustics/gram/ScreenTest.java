@@ -558,6 +558,23 @@ public class ScreenTest {
             ShadowAlertDialog.getLatestAlertDialog()).getMessage().toString());
     }
 
+    @Test public void staleTimePickerCannotRescheduleAfterChangingChats(){
+        OfflineActivity host=controller.get();
+        android.app.AlertDialog detail=openScheduled(host);
+        detail.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).performClick();
+        ShadowLooper.idleMainLooper();
+        Calendar when=Calendar.getInstance();
+        when.add(Calendar.DAY_OF_YEAR,1);
+        pickTime(when);
+        android.app.AlertDialog confirm=ShadowAlertDialog.getLatestAlertDialog();
+        host.onEvent(obj("event","history","chat",obj("id",8,"title","Другой","write",true),
+            "generation",6,"items",new JSONArray()));
+        confirm.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertNull(host.rescheduled);
+        assertNull(host.scheduledCancel);
+    }
+
     @Test public void scheduledConfirmationCannotCancelInAnotherChat(){
         OfflineActivity host=(OfflineActivity)activity;
         android.app.AlertDialog detail=openScheduled(host);
@@ -792,17 +809,7 @@ public class ScreenTest {
         JSONObject chat=obj("id",7,"title","Test chat","user",42,"write",true);
         host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",1));
         Conversation room=ReflectionHelpers.getField(host,"conversation");
-        Attachments files=host.attachments;
-        files.offer(room);
-        Shadow.<ShadowAlertDialog>extract(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(1);
-        files.pause();
-        int ticket=ReflectionHelpers.getField(files,"generation");
-        UploadFile upload=ReflectionHelpers.callConstructor(UploadFile.class,
-            from(java.io.File.class,new java.io.File(host.getCacheDir(),"example.txt")),from(int.class,0),from(int.class,0));
-        ReflectionHelpers.callInstanceMethod(files,"confirm",from(int.class,ticket),from(UploadFile.class,upload),
-            from(android.graphics.Bitmap.class,null),from(String.class,"1 KB"));
-        android.app.AlertDialog prompt=ShadowAlertDialog.getLatestAlertDialog();
-        // The confirmation's neutral button opens the additional send modes.
+        android.app.AlertDialog prompt=attachmentPrompt(host,room,0,0);
         prompt.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).performClick();
         android.app.AlertDialog options=ShadowAlertDialog.getLatestAlertDialog();
         host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",2));
@@ -868,6 +875,34 @@ public class ScreenTest {
         assertTrue(label("Получить код").getHeight()>=48);
         assertTrue(first(EditText.class).getWidth()<=320);
     }
+    @Test public void scheduledCommentPreservesNewerDraftAndWaitsForConfirmation(){
+        OfflineActivity host=controller.get();
+        host.onEvent(obj("event","auth","stage","Ready"));
+        Comments comments=new Comments(host,-100,88);
+        long token=host.lastComment.optLong("token");
+        comments.event(obj("event","commentThread","token",token,"items",new JSONArray(),"write",true));
+        EditText draft=ReflectionHelpers.getField(comments,"draft");
+        Button send=ReflectionHelpers.getField(comments,"send");
+        draft.setText("Встречаемся завтра");
+        host.lastComment=null;
+        assertTrue(send.performLongClick());
+        Shadow.<ShadowAlertDialog>extract(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(1);
+        Calendar when=Calendar.getInstance();
+        when.add(Calendar.DAY_OF_YEAR,1);
+        when.set(Calendar.SECOND,0);
+        pickTime(when);
+        assertNull(host.lastComment);
+        ShadowAlertDialog.getLatestAlertDialog().getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertEquals(when.getTimeInMillis()/1000,host.lastComment.optLong("sendAt"));
+        assertFalse(send.isEnabled());
+        draft.setText("Другой комментарий");
+        comments.event(obj("event","commentSent","token",token,"ok",true));
+        assertEquals("Другой комментарий",draft.getText().toString());
+        assertTrue(send.isEnabled());
+        comments.close();
+    }
+
     @Test public void commentSendOptionsKeepDraftOnFailureAndIgnoreStaleChoice(){
         OfflineActivity host=controller.get();
         host.onEvent(obj("event","auth","stage","Ready"));

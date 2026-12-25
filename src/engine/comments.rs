@@ -299,7 +299,11 @@ impl Engine {
                 // A short page with older rows can still have more history.
                 let loaded: Vec<_> = array(&u["messages"])
                     .iter()
-                    .filter(|m| t.accepts(m) && (from == 0 || n(&m["id"]) < from))
+                    .filter(|m| {
+                        m["scheduling_state"].is_null()
+                            && t.accepts(m)
+                            && (from == 0 || n(&m["id"]) < from)
+                    })
                     .map(|m| (n(&m["id"]), self.comment_row(m)))
                     .collect();
                 let t = self.comments.as_mut().unwrap();

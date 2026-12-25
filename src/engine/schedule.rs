@@ -44,11 +44,11 @@ impl Engine {
     pub(super) fn delivery_options(&mut self, c: &V, req: &mut V) -> bool {
         let upload = matches!(s(&c["cmd"]), "photo" | "file" | "voice" | "videoNote");
         if (!upload && c["cmd"] != "text")
-            || (upload && c["generation"] != self.generation)
+            || (upload && (!self.foreground || c["generation"] != self.generation))
             || self
                 .chats
                 .get(&self.chat)
-                .is_none_or(|chat| n(&chat["secret"]) != 0)
+                .is_none_or(|chat| n(&chat["secret"]) != 0 || chat["write"] == false)
         {
             self.error("Этот способ отправки недоступен");
             return false;

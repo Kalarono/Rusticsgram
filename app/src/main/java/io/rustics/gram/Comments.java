@@ -37,7 +37,7 @@ final class Comments {
     private boolean retryLatest;
     private String sentText;
     private long sentReply;
-    private boolean sentScheduled;
+    private Long scheduledAt;
 
     Comments(MainActivity host,long chat,long post){
         this.host=host;
@@ -170,7 +170,7 @@ final class Comments {
         if(text.trim().isEmpty())return;
         sentText=text;
         sentReply=replyId;
-        sentScheduled=sendAt!=null;
+        scheduledAt=sendAt;
         sending=true;
         send.setEnabled(false);
         host.cmd("commentSend","token",token,"reply",replyId,"text",text,"markdown",host.markdown(),
@@ -208,11 +208,13 @@ final class Comments {
                         draft.setText("");
                         if(replyId==sentReply)clearReply();
                     }
-                    if(!sentScheduled && rows.getCount()>0)list.setSelection(rows.getCount());
+                    if(scheduledAt!=null)host.notice("Запланировано на "+SchedulePicker.label(host,scheduledAt));
+                    else if(rows.getCount()>0)list.setSelection(rows.getCount());
                 }else {
                     android.widget.Toast.makeText(host,"Не удалось отправить комментарий",android.widget.Toast.LENGTH_SHORT).show();
                 }
                 sentText=null;
+                scheduledAt=null;
                 break;
             case "commentThread":
                 render(event);
