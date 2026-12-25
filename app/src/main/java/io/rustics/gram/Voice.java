@@ -97,7 +97,7 @@ final class Voice {
 
     private void finish(Conversation target,int epoch,long generation,long reply,boolean options) {
         if (recorder == null || draft == null) return;
-        if(activity.client.epoch()!=epoch || !target.sameAttachmentContext(generation,reply)){
+        if(activity.client.epoch()!=epoch || !target.sameAttachmentContext(generation,reply) || !target.canUpload("voice")){
             cancel();
             return;
         }
@@ -119,14 +119,14 @@ final class Voice {
     }
 
     boolean retry(File file,int seconds,Conversation target) {
-        if(recorder!=null || dialog!=null || draft!=null || !target.attachmentOptionsAllowed())return false;
+        if(recorder!=null || dialog!=null || draft!=null || !target.attachmentOptionsAllowed() || !target.canUpload("voice"))return false;
         offerRecorded(file,seconds,target,activity.client.epoch(),target.attachmentGeneration(),target.attachmentReply());
         return draft==file;
     }
 
     private void offerRecorded(File file,int seconds,Conversation target,int epoch,long generation,long reply) {
         draft=file;
-        SchedulePicker.Guard guard=()->draft==file && activity.client.epoch()==epoch
+        SchedulePicker.Guard guard=()->draft==file && activity.client.epoch()==epoch && target.canUpload("voice")
             && target.sameAttachmentContext(generation,reply);
         if(!guard.valid()){discard();return;}
         AlertDialog preview=new AlertDialog.Builder(activity)

@@ -41,6 +41,27 @@ final class Attachments {
     }
     void offer(Conversation target){
         if(!host.canAttach(target))return;
+        if(target.mediaOnly()){
+            java.util.ArrayList<String> labels=new java.util.ArrayList<>();
+            java.util.ArrayList<Integer> codes=new java.util.ArrayList<>();
+            if(target.canUpload("photo")){labels.add("Фото со сжатием");codes.add(PHOTO);}
+            if(target.canUpload("file")){labels.add("Файл без изменений");codes.add(FILE);}
+            if(target.canUpload("videoNote")){
+                labels.add("Выбрать видеокружок");codes.add(VIDEO);
+                labels.add("Записать видеокружок");codes.add(CAMERA);
+            }
+            if(target.canUpload("voice")){labels.add("Записать голосовое");codes.add(0);}
+            if(labels.isEmpty())return;
+            long generation=target.attachmentGeneration();
+            new AlertDialog.Builder(host).setTitle("Доступные вложения")
+                .setItems(labels.toArray(new String[0]),(d,i)->{
+                    int code=codes.get(i);
+                    String kind=code==PHOTO?"photo":code==FILE?"file":code==0?"voice":"videoNote";
+                    if(!host.canAttach(target) || generation!=target.attachmentGeneration() || !target.canUpload(kind))return;
+                    if(code==0)host.microphone(0);else choose(code,target,0);
+                }).show();
+            return;
+        }
         new AlertDialog.Builder(host).setTitle("Вложение до 32 МиБ")
                 .setItems(new String[]{"Фото со сжатием","Файл без изменений","Недавние стикеры","Выбрать видеокружок","Записать видеокружок","Наборы стикеров"},(d,i)->{
                     if(!host.canAttach(target))return;
@@ -265,8 +286,10 @@ final class Attachments {
         Conversation target=room;
         long openedGeneration=story?0:target.attachmentGeneration();
         long openedReply=story?0:target.attachmentReply();
+        String kind=upload.duration>0?"videoNote":upload.width>0?"photo":"file";
         SchedulePicker.Delivery send=(silent,when)->{
             if(!valid(ticket) || submitted[0] || (!story && !target.sameAttachmentContext(openedGeneration,openedReply)))return;
+            if(!story && !target.canUpload(kind)){host.notice("Этот тип вложения больше недоступен");return;}
             submitted[0]=true;
             String text=caption.getText().toString();
             if(story)host.cmd("postStory","owner",owner,"file",upload.file.getPath(),"caption",text);
@@ -289,6 +312,7 @@ final class Attachments {
             previewDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
                 String text=caption.getText().toString();
                 SchedulePicker.Guard guard=()->valid(ticket) && !submitted[0] && dialog==previewDialog
+                    && target.canUpload(kind)
                     && target.sameAttachmentContext(openedGeneration,openedReply)
                     && text.contentEquals(caption.getText());
                 if(!guard.valid())return;

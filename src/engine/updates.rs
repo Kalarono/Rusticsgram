@@ -936,6 +936,7 @@ impl Engine {
                             c["order"] = json!(main_order(&u["positions"]));
                         }
                         "updateChatPermissions" => {
+                            c["mediaOnly"] = media_only_permissions(c, &u["permissions"]);
                             c["write"] = json!(
                                 u["permissions"]["can_send_basic_messages"] == true
                                     && c["channel"] != true
@@ -1141,6 +1142,7 @@ impl Engine {
                     chat["outbox"] = topic["outbox"].clone();
                     if self.topic_read_only(topic) {
                         chat["write"] = json!(false);
+                        chat["mediaOnly"] = V::Null;
                     }
                 }
                 let rows = self.timeline();

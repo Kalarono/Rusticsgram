@@ -709,7 +709,13 @@ public class ScreenTest {
     private android.app.AlertDialog attachmentPrompt(OfflineActivity host,Conversation room,int width,int duration){
         Attachments files=host.attachments;
         files.offer(room);
-        Shadow.<ShadowAlertDialog>extract(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(1);
+        android.app.AlertDialog options=ShadowAlertDialog.getLatestAlertDialog();
+        String label=duration>0?"Выбрать видеокружок":width>0?"Фото со сжатием":"Файл без изменений";
+        ListView list=options.getListView();
+        int index=0;
+        while(index<list.getCount() && !label.equals(list.getItemAtPosition(index)))index++;
+        assertTrue(label,index<list.getCount());
+        Shadow.<ShadowAlertDialog>extract(options).clickOnItem(index);
         files.pause();
         int ticket=ReflectionHelpers.getField(files,"generation");
         UploadFile upload=ReflectionHelpers.callConstructor(UploadFile.class,
@@ -740,6 +746,32 @@ public class ScreenTest {
         assertEquals("Caption",host.submitted.optString("caption"));
         assertEquals(7,host.submitted.optLong("generation"));
         assertFalse(prompt.isShowing());
+    }
+
+    @Test public void photoOnlyGroupShowsNoTextInputAndRespectsRevocation(){
+        OfflineActivity host=controller.get();
+        JSONObject chat=obj("id",7,"title","Group","write",false,"mediaOnly",obj("photo",true));
+        host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",7));
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        assertTrue(room.canAttach());
+        android.view.View compose=ReflectionHelpers.getField(room,"compose");
+        assertEquals(View.GONE,compose.getVisibility());
+        android.widget.Button media=ReflectionHelpers.getField(room,"mediaOnlyButton");
+        assertEquals(View.VISIBLE,media.getVisibility());
+        media.performClick();
+        android.app.AlertDialog options=ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals(1,options.getListView().getCount());
+        assertEquals("Фото со сжатием",options.getListView().getItemAtPosition(0));
+        options.dismiss();
+        android.app.AlertDialog prompt=attachmentPrompt(host,room,100,0);
+        prompt.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).performClick();
+        Shadow.<ShadowAlertDialog>extract(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(0);
+        assertEquals(1,host.uploads);
+        assertTrue(host.submitted.optBoolean("silent"));
+        chat.remove("mediaOnly");
+        host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",7));
+        assertFalse(room.canAttach());
+        assertEquals(View.GONE,media.getVisibility());
     }
 
     @Test public void attachmentScheduleWaitsForFinalConfirmation(){

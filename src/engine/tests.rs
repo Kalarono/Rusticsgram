@@ -1016,6 +1016,41 @@ fn scheduled_uploads_keep_the_file_until_the_server_decides() {
 }
 
 #[test]
+fn media_only_group_can_schedule_photos_but_cannot_send_text_or_revoked_media() {
+    let mut e = active();
+    open(&mut e, 77);
+    e.requests.clear();
+    let perms = json!({"can_send_basic_messages":false,"can_send_photos":true});
+    let row = chat(&json!({"id":77,"type":{"@type":"chatTypeBasicGroup"},"permissions":perms}));
+    assert_eq!(row["write"], false);
+    assert_eq!(row["mediaOnly"]["photo"], true);
+    e.chats.insert(77, row);
+    let channel = chat(
+        &json!({"id":77,"type":{"@type":"chatTypeSupergroup","is_channel":true},"permissions":perms}),
+    );
+    assert!(channel["mediaOnly"].is_null());
+    e.update(&json!({"@type":"updateChatPermissions","chat_id":77,"permissions":perms}));
+    let date = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() + 3600;
+    let photo = json!({"cmd":"photo","chat":77,"generation":e.generation,"file":"photo",
+        "width":10,"height":10,"silent":true,"sendAt":date});
+    e.command(&photo);
+    let req = e.requests.pop().unwrap();
+    assert_eq!(req["options"]["disable_notification"], true);
+    assert_eq!(req["options"]["scheduling_state"]["send_date"], date);
+    e.command(&json!({"cmd":"text","chat":77,"text":"no","silent":true}));
+    e.command(
+        &json!({"cmd":"file","chat":77,"generation":e.generation,"file":"doc","silent":true}),
+    );
+    assert!(e.requests.is_empty());
+    e.update(&json!({"@type":"updateChatPermissions","chat_id":77,"permissions":{"can_send_basic_messages":false}}));
+    assert!(e.chats[&77]["mediaOnly"].is_null());
+    e.command(
+        &json!({"cmd":"photo","chat":77,"generation":e.generation,"file":"second","silent":true}),
+    );
+    assert!(e.requests.is_empty());
+}
+
+#[test]
 fn failed_scheduled_voice_returns_to_the_same_conversation_only() {
     let date = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() + 3600;
     for changed in [false, true] {

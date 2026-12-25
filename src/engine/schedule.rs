@@ -52,10 +52,11 @@ impl Engine {
         let upload = matches!(s(&c["cmd"]), "photo" | "file" | "voice" | "videoNote");
         if (!upload && c["cmd"] != "text")
             || (upload && (!self.foreground || c["generation"] != self.generation))
-            || self
-                .chats
-                .get(&self.chat)
-                .is_none_or(|chat| n(&chat["secret"]) != 0 || chat["write"] == false)
+            || self.chats.get(&self.chat).is_none_or(|chat| {
+                n(&chat["secret"]) != 0
+                    || (chat["write"] == false
+                        && (!upload || chat["mediaOnly"][s(&c["cmd"])] != true))
+            })
         {
             self.error("Этот способ отправки недоступен");
             return false;

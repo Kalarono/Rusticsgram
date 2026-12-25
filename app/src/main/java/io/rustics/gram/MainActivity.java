@@ -745,7 +745,7 @@ public class MainActivity extends Activity implements Native.Listener {
     private void beginAudio(){
         if(!started || conversation==null || calls.active())return;
         if(callTarget!=0)calls.dial(callTarget);
-        else voice.start(conversation);
+        else if(conversation.canUpload("voice"))voice.start(conversation);
     }
     @Override public void onRequestPermissionsResult(int code,String[] perms,int[] results){
         super.onRequestPermissionsResult(code,perms,results);

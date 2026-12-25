@@ -20,7 +20,8 @@ final class Conversation {
     private final Ui ui;
     private final Ui.Rows rows;
     private final TextView title, status, reply;
-    private final Button older, latest;
+    private final Button older, latest, mediaOnlyButton;
+    private JSONObject mediaOnly;
     private final ImageButton action;
     private final ImageButton botToggle, formatButton;
     private final BotReplyKeyboard botKeyboard;
@@ -196,6 +197,9 @@ final class Conversation {
             }
         });
         page.addView(compose,FILL,WRAP);
+        mediaOnlyButton=ui.button("Отправить вложение",false,()->host.attachments.offer(this));
+        mediaOnlyButton.setVisibility(View.GONE);
+        page.addView(mediaOnlyButton,FILL,WRAP);
         botKeyboard=new BotReplyKeyboard(ui,this::pressBotKey);
         page.addView(botKeyboard,FILL,WRAP);
         draft.setCustomSelectionActionModeCallback(new ActionMode.Callback(){
@@ -431,7 +435,9 @@ final class Conversation {
         return item;
     }
     private boolean composeHidden(){return compose.getVisibility()!=View.VISIBLE;}
-    boolean canAttach(){return !composeHidden();}
+    boolean canAttach(){return !composeHidden() || mediaOnly!=null;}
+    boolean canUpload(String kind){return !composeHidden() || (mediaOnly!=null && mediaOnly.optBoolean(kind));}
+    boolean mediaOnly(){return mediaOnly!=null;}
     String destination(){return title.getText().toString();}
     boolean attachmentOptionsAllowed(){return !secret;}
     long attachmentGeneration(){return generation;}
@@ -575,7 +581,7 @@ final class Conversation {
     }
 
     private boolean sameDraft(String text,long reply){
-        return host.canAttach(this) && pending==null && editId==0 && replyId==reply && text.contentEquals(draft.getText());
+        return !composeHidden() && host.canAttach(this) && pending==null && editId==0 && replyId==reply && text.contentEquals(draft.getText());
     }
 
     private void send(boolean silent,Long sendAt){
@@ -644,6 +650,8 @@ final class Conversation {
         if(e.optBoolean("loading") && rows.getCount()==0)subtitle="Загрузка…";
         status.setText(subtitle);
         compose.setVisibility(writable?View.VISIBLE:View.GONE);
+        mediaOnly=writable || secret || channel?null:chat.optJSONObject("mediaOnly");
+        mediaOnlyButton.setVisibility(mediaOnly!=null?View.VISIBLE:View.GONE);
         int start=list.getFirstVisiblePosition();
         int anchorIndex=Math.max(1,start);
         View anchorView=list.getChildAt(anchorIndex-start);
