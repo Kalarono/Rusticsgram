@@ -457,8 +457,9 @@ final class Conversation {
         afterUpload(sendAt);
     }
     private void afterUpload(Long sendAt){
+        if(sendAt!=null)return; // Keep the reply until Telegram accepts the schedule.
         // Opening the latest page changes the generation used to validate the upload.
-        if(detached && sendAt==null)host.cmd("latest");
+        if(detached)host.cmd("latest");
         clearReply();
     }
     private void clearReply(){
@@ -610,7 +611,7 @@ final class Conversation {
     void sendVoice(File file,int seconds,boolean silent,Long sendAt){
         host.cmd("voice","chat",id,"file",file.getAbsolutePath(),"duration",seconds,"reply",replyId,
             "generation",generation,"silent",silent,"sendAt",sendAt);
-        if(sendAt==null)afterUpload(null);
+        afterUpload(sendAt);
     }
     private void scheduleRead(){
         host.main.removeCallbacks(checkVisible);
@@ -687,7 +688,7 @@ final class Conversation {
             case "scheduledList":case "scheduledCancelResult":case "scheduledMoveResult":scheduled.event(e);break;
             case "scheduledUploadResult":
                 if(e.optLong("generation")!=generation)return;
-                if(e.optBoolean("ok") && !e.isNull("voiceReply") && replyId==e.optLong("voiceReply")
+                if(e.optBoolean("ok") && !e.isNull("reply") && replyId==e.optLong("reply")
                         && replyId!=0 && editId==0)clearReply();
                 host.notice(e.optBoolean("ok")?"Запланировано на "+SchedulePicker.label(host,e.optLong("sendAt"))
                     :"Не удалось запланировать отправку вложения");

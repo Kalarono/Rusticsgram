@@ -246,7 +246,20 @@ final class Attachments {
             });
         } catch(IOException | RuntimeException e){reset();host.notice("Не удалось подготовить видеокружок");}
     }
+    boolean retry(Conversation target,JSONObject event,File file){
+        if(picker!=0 || dialog!=null || cancelVideo!=null || videoOutput!=null)return false;
+        reset();
+        room=target;
+        epoch=host.client.epoch();
+        UploadFile upload=UploadFile.restore(file,event.optString("kind"),event.optInt("width"),
+            event.optInt("height"),event.optInt("duration"));
+        confirm(generation,upload,null,Formatter.formatFileSize(app,file.length()),event.optString("caption"));
+        return true;
+    }
     private void confirm(int ticket,UploadFile upload,Bitmap preview,String size){
+        confirm(ticket,upload,preview,size,"");
+    }
+    private void confirm(int ticket,UploadFile upload,Bitmap preview,String size,String initialCaption){
         if(!valid(ticket)){
             if(ticket==generation)reset();
             discard(upload);
@@ -279,6 +292,7 @@ final class Attachments {
         if(upload.duration>0)form.addView(ui.text("Центр кадра обрезан до круга; использованы первые 60 секунд.",13,ui.muted,false));
         ui.gap(form,12);
         EditText caption=ui.field("Подпись",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,story?200:1024);
+        caption.setText(initialCaption);
         caption.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING|EditorInfo.IME_ACTION_DONE);
         form.addView(caption,FILL,WRAP);
         if(upload.duration>0)caption.setVisibility(android.view.View.GONE);

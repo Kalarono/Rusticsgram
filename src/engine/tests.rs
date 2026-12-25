@@ -1003,13 +1003,15 @@ fn scheduled_uploads_keep_the_file_until_the_server_decides() {
         } else {
             e.update(&result);
         }
-        assert_eq!(
-            e.events
-                .iter()
-                .filter(|v| v["event"] == "cleanup" && v["path"] == "copy")
-                .count(),
-            1
-        );
+        let mut actions = e.events.iter().filter(|v| v["path"] == "copy");
+        let action = actions.next().unwrap();
+        assert_eq!(action["event"], if ok { "cleanup" } else { "retryUpload" });
+        if !ok {
+            assert_eq!(action["kind"], kind);
+            assert_eq!(action["reply"], 14);
+            assert_eq!(action["caption"], "caption");
+        }
+        assert!(actions.next().is_none());
         assert!(e.history.rows.is_empty());
         assert!(e.uploads.is_empty() && e.pending_schedules.is_empty());
     }
@@ -1065,7 +1067,7 @@ fn failed_scheduled_voice_returns_to_the_same_conversation_only() {
         e.events.clear();
         e.update(&json!({"@type":"error","code":400,"@extra":req["@extra"]}));
         assert_eq!(e.events.iter().any(|e| e["event"] == "cleanup"), changed);
-        let retry = e.events.iter().find(|e| e["event"] == "retryVoice");
+        let retry = e.events.iter().find(|e| e["event"] == "retryUpload");
         assert_eq!(retry.is_some(), !changed);
         if let Some(event) = retry {
             assert_eq!(event["path"], "voice.ogg");
@@ -1098,10 +1100,15 @@ fn upload_options_reject_stale_secret_and_invalid_requests_without_fallback() {
         e.events.clear();
         e.command(&bad);
         assert!(e.requests.is_empty());
+        let expected = if field == "sendAt" {
+            "retryUpload"
+        } else {
+            "cleanup"
+        };
         assert!(e
             .events
             .iter()
-            .any(|v| v["event"] == "cleanup" && v["path"] == "copy"));
+            .any(|v| v["event"] == expected && v["path"] == "copy"));
     }
 }
 

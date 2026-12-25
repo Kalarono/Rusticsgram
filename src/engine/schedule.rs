@@ -36,18 +36,19 @@ pub(super) struct PendingSchedule {
     chat: i64,
     generation: u64,
     date: i64,
-    voice: Option<(i64, i64)>,
+    upload_draft: Option<V>,
     local_id: Option<i64>,
     early_results: HashMap<i64, bool>,
 }
 
-impl Engine {
-    pub(super) fn return_voice(&mut self, path: &str, duration: i64, reply: i64) {
-        self.events
-            .push(json!({"event":"retryVoice","chat":self.chat,
-            "generation":self.generation,"path":path,"duration":duration,"reply":reply}));
-    }
+pub(super) fn upload_draft(c: &V) -> V {
+    json!({"event":"retryUpload","kind":c["cmd"],"path":c["file"],
+        "chat":c["chat"],"generation":c["generation"],"reply":n(&c["reply"]),
+        "duration":n(&c["duration"]),"width":n(&c["width"]).max(n(&c["length"])),
+        "height":n(&c["height"]).max(n(&c["length"])),"caption":s(&c["caption"])})
+}
 
+impl Engine {
     pub(super) fn delivery_options(&mut self, c: &V, req: &mut V) -> bool {
         let upload = matches!(s(&c["cmd"]), "photo" | "file" | "voice" | "videoNote");
         if (!upload && c["cmd"] != "text")
@@ -81,7 +82,7 @@ impl Engine {
                 chat: self.chat,
                 generation: self.generation,
                 date: n(date),
-                voice: (c["cmd"] == "voice").then(|| (n(&c["duration"]), n(&c["reply"]))),
+                upload_draft: upload.then(|| upload_draft(c)),
                 ..Default::default()
             },
         );
@@ -106,8 +107,8 @@ impl Engine {
             ScheduleKey::Upload(path) => {
                 let current = self.chat == p.chat && self.generation == p.generation;
                 if current && self.foreground && !ok {
-                    if let Some((duration, reply)) = p.voice {
-                        self.return_voice(&path, duration, reply);
+                    if let Some(draft) = p.upload_draft {
+                        self.events.push(draft);
                         return;
                     }
                 }
@@ -116,7 +117,7 @@ impl Engine {
                     self.events
                         .push(json!({"event":"scheduledUploadResult","chat":p.chat,
                         "generation":p.generation,"sendAt":p.date,"ok":ok,
-                        "voiceReply":p.voice.map(|(_,reply)|reply)}));
+                        "reply":p.upload_draft.as_ref().map(|draft|n(&draft["reply"]))}));
                 }
             }
         }

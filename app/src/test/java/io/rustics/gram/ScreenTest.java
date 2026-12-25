@@ -819,6 +819,36 @@ public class ScreenTest {
         assertFalse(cancelled.exists());
     }
 
+    @Test public void rejectedPhotoRestoresCaptionAndReplyWithoutResending() throws Exception {
+        OfflineActivity host=controller.get();
+        JSONObject chat=obj("id",7,"title","Group","write",true);
+        host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",1));
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        ReflectionHelpers.setField(room,"replyId",42L);
+        java.io.File file=new java.io.File(UploadFile.newDirectory(host),"photo.jpg");
+        try(java.io.FileOutputStream out=new java.io.FileOutputStream(file)){out.write(1);}
+        try {
+            room.sendFile(UploadFile.restore(file,"photo",80,120,0),"Черновик",false,System.currentTimeMillis()/1000+3600);
+            assertEquals(42,room.attachmentReply());
+            assertTrue(UploadFile.mark(host,file,1));
+            assertTrue(UploadFile.reclaim(host,file,1));
+            JSONObject failure=obj("event","retryUpload","kind","photo","chat",7,"generation",1,
+                "path",file.getPath(),"reply",42,"width",80,"height",120,"caption","Черновик");
+            assertTrue(host.retryUpload(failure,file));
+            assertEquals(1,host.uploads);
+            android.app.AlertDialog prompt=ShadowAlertDialog.getLatestAlertDialog();
+            prompt.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            ShadowLooper.idleMainLooper();
+            assertEquals(2,host.uploads);
+            assertEquals(file.getPath(),host.submitted.optString("file"));
+            assertEquals("Черновик",host.submitted.optString("caption"));
+            assertEquals(42,host.submitted.optLong("reply"));
+            assertEquals(80,host.submitted.optLong("width"));
+            assertEquals(120,host.submitted.optLong("height"));
+            assertEquals(0,room.attachmentReply());
+        } finally {UploadFile.cleanup(host,file);}
+    }
+
     @Test public void failedScheduledVoiceCanBeRetriedOnlyAfterConfirmation() throws Exception {
         OfflineActivity host=controller.get();
         JSONObject chat=obj("id",7,"title","Chat","user",42,"write",true);
@@ -827,12 +857,12 @@ public class ScreenTest {
         try(java.io.FileOutputStream out=new java.io.FileOutputStream(file)){out.write(1);}
         try {
             assertTrue(UploadFile.mark(host,file,1));
-            assertFalse(UploadFile.reclaimVoice(host,file,2));
-            JSONObject failure=obj("event","retryVoice","chat",7,"generation",1,"path",file.getPath(),"duration",3,"reply",0);
-            assertFalse(host.retryVoice(obj("chat",7,"generation",2),file));
-            assertFalse(host.retryVoice(obj("chat",8,"generation",1),file));
-            assertTrue(UploadFile.reclaimVoice(host,file,1));
-            assertTrue(host.retryVoice(failure,file));
+            assertFalse(UploadFile.reclaim(host,file,2));
+            JSONObject failure=obj("event","retryUpload","kind","voice","chat",7,"generation",1,"path",file.getPath(),"duration",3,"reply",0);
+            assertFalse(host.retryUpload(obj("chat",7,"generation",2),file));
+            assertFalse(host.retryUpload(obj("chat",8,"generation",1),file));
+            assertTrue(UploadFile.reclaim(host,file,1));
+            assertTrue(host.retryUpload(failure,file));
             assertEquals(0,host.uploads);
             assertFalse("released marker",new java.io.File(file.getParentFile(),".pending-1").exists());
             assertEquals(file,ReflectionHelpers.getField(host.voice,"draft"));
