@@ -44,7 +44,7 @@ pub struct Engine {
     reply_keyboard: Option<reply_keyboard::ReplyKeyboard>,
     reply_serial: u64,
     reply_pending: bool,
-    pending_schedules: HashMap<i64, schedule::PendingSchedule>,
+    pending_schedules: HashMap<schedule::ScheduleKey, schedule::PendingSchedule>,
     scheduled_view: scheduled_list::ScheduledView,
     reply_hidden: HashMap<i64, i64>,
     comments: Option<comments::Thread>,
@@ -404,14 +404,10 @@ impl Engine {
         } else {
             json!({"@type":"sendMessage","chat_id":id,"topic_id":self.topic_key(),"input_message_content":input,"@extra":extra})
         };
-        if c["cmd"] == "text" && c["silent"] == true {
-            req["options"] = json!({"@type":"messageSendOptions","disable_notification":true});
-        }
-        if let Some(date) = c.get("sendAt") {
-            if !self.schedule_text(c, &mut req, n(date)) {
-                self.reject_send(c);
-                return;
-            }
+        if (c["silent"] == true || c.get("sendAt").is_some()) && !self.delivery_options(c, &mut req)
+        {
+            self.reject_send(c);
+            return;
         }
         if n(&c["reply"]) != 0 {
             req["reply_to"] = json!({"@type":"inputMessageReplyToMessage","message_id":c["reply"]});
@@ -430,7 +426,7 @@ impl Engine {
             return;
         }
         match cmd {
-            "scheduledList" | "cancelScheduled" => self.scheduled_command(c),
+            "scheduledList" | "cancelScheduled" | "reschedule" => self.scheduled_command(c),
             "replyKeyboardPress" => self.reply_keyboard_press(c),
             "profile" if self.auth == "Ready" && self.foreground && self.chat==n(&c["chat"]) =>
                 self.profile_open(n(&c["token"])),

@@ -262,21 +262,41 @@ final class Attachments {
         form.addView(caption,FILL,WRAP);
         if(upload.duration>0)caption.setVisibility(android.view.View.GONE);
         boolean[] submitted={false};
-        dialog=new AlertDialog.Builder(host).setTitle(story?"Новая история":"Отправить вложение?")
+        Conversation target=room;
+        long openedGeneration=story?0:target.attachmentGeneration();
+        long openedReply=story?0:target.attachmentReply();
+        SchedulePicker.Delivery send=(silent,when)->{
+            if(!valid(ticket) || submitted[0] || (!story && !target.sameAttachmentContext(openedGeneration,openedReply)))return;
+            submitted[0]=true;
+            String text=caption.getText().toString();
+            if(story)host.cmd("postStory","owner",owner,"file",upload.file.getPath(),"caption",text);
+            else if(upload.duration>0)target.sendVideoNote(upload,silent,when);
+            else target.sendFile(upload,text,silent,when);
+        };
+        AlertDialog.Builder builder=new AlertDialog.Builder(host).setTitle(story?"Новая история":"Отправить вложение?")
                 .setView(scroll).setNegativeButton("Отмена",null)
-                .setPositiveButton(story?"Опубликовать":"Отправить",(d,w)->{
-                    if(!valid(ticket) || submitted[0])return;
-                    submitted[0]=true;
-                    String text=caption.getText().toString();
-                    if(story)host.cmd("postStory","owner",owner,"file",upload.file.getPath(),"caption",text);
-                    else if(upload.duration>0)room.sendVideoNote(upload);
-                    else room.sendFile(upload,text);
-                }).create();
+                .setPositiveButton(story?"Опубликовать":"Отправить",(d,w)->send.send(false,null));
+        if(!story && target.attachmentOptionsAllowed())builder.setNeutralButton("Ещё",null);
+        dialog=builder.create();
         dialog.setOnDismissListener(d->{
             if(!submitted[0])discard(upload);
             if(dialog==d){dialog=null;room=null;owner=0;generation++;}
         });
         if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dialog.show();
+        if(!story && target.attachmentOptionsAllowed()){
+            AlertDialog previewDialog=dialog;
+            previewDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
+                String text=caption.getText().toString();
+                SchedulePicker.Guard guard=()->valid(ticket) && !submitted[0] && dialog==previewDialog
+                    && target.sameAttachmentContext(openedGeneration,openedReply)
+                    && text.contentEquals(caption.getText());
+                if(!guard.valid())return;
+                SchedulePicker.options(host,guard,(silent,when)->{
+                    send.send(silent,when);
+                    previewDialog.dismiss();
+                });
+            });
+        }
     }
 }

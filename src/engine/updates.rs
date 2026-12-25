@@ -182,6 +182,7 @@ impl Engine {
                 .unwrap_or_default(),
             "messageDocument" => s(&c["document"]["document"]["local"]["path"]),
             "messageVoiceNote" => s(&c["voice_note"]["voice"]["local"]["path"]),
+            "messageVideoNote" => s(&c["video_note"]["video"]["local"]["path"]),
             _ => return,
         };
         if let Some((owned, _)) = self.recovering.remove_entry(path) {
@@ -239,7 +240,7 @@ impl Engine {
             self.scheduled_response(u);
             return;
         }
-        if tag == "schedule" {
+        if matches!(tag, "schedule" | "scheduleUpload") {
             self.schedule_response(u);
             return;
         }
@@ -701,6 +702,7 @@ impl Engine {
     }
     pub fn update(&mut self, u: &V) {
         let kind = ty(u);
+        self.comment_update(u);
         if matches!(
             kind,
             "updateMessageSendSucceeded" | "updateMessageSendFailed"
@@ -712,9 +714,17 @@ impl Engine {
             "updateNewMessage" | "updateMessageSendSucceeded" | "updateMessageSendFailed"
         ) && !u["message"]["scheduling_state"].is_null()
         {
+            // After a restart a pending upload can already belong to TDLib's scheduled queue.
+            let m = &u["message"];
+            if kind == "updateNewMessage" {
+                if ty(&m["sending_state"]) == "messageSendingStatePending" {
+                    self.restore_upload(m, false);
+                }
+            } else {
+                self.done_upload(n(&m["chat_id"]), n(&u["old_message_id"]));
+            }
             return;
         }
-        self.comment_update(u);
         let id = n(&u["chat_id"]);
         if s(&u["@extra"]).starts_with("rustics-call-")
             || matches!(kind, "updateCall" | "updateNewCallSignalingData")
@@ -1007,6 +1017,7 @@ impl Engine {
             && !self.foreground
             && !self.network_paused
             && self.uploads.is_empty()
+            && !self.scheduling_upload()
             && self.story_uploads.is_empty()
             && !self.closed
         {

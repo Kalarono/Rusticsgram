@@ -437,15 +437,26 @@ final class Conversation {
     private boolean composeHidden(){return compose.getVisibility()!=View.VISIBLE;}
     boolean canAttach(){return !composeHidden();}
     String destination(){return title.getText().toString();}
-    void sendFile(UploadFile upload,String caption){
-        if(detached)host.cmd("latest");
-        host.cmd(upload.width>0?"photo":"file","chat",id,"file",upload.file.getAbsolutePath(),
-            "width",upload.width,"height",upload.height,"caption",caption,"reply",replyId);
-        clearReply();
+    boolean attachmentOptionsAllowed(){return !secret;}
+    long attachmentGeneration(){return generation;}
+    long attachmentReply(){return replyId;}
+    boolean sameAttachmentContext(long openedGeneration,long openedReply){
+        return generation==openedGeneration && replyId==openedReply && host.canAttach(this);
     }
-    void sendVideoNote(UploadFile upload){
-        if(detached)host.cmd("latest");
-        host.cmd("videoNote","chat",id,"file",upload.file.getAbsolutePath(),"duration",upload.duration,"length",upload.width,"reply",replyId);
+    void sendFile(UploadFile upload,String caption,boolean silent,Long sendAt){
+        host.cmd(upload.width>0?"photo":"file","chat",id,"file",upload.file.getAbsolutePath(),
+            "width",upload.width,"height",upload.height,"caption",caption,"reply",replyId,
+            "generation",generation,"silent",silent,"sendAt",sendAt);
+        afterUpload(sendAt);
+    }
+    void sendVideoNote(UploadFile upload,boolean silent,Long sendAt){
+        host.cmd("videoNote","chat",id,"file",upload.file.getAbsolutePath(),"duration",upload.duration,"length",upload.width,"reply",replyId,
+            "generation",generation,"silent",silent,"sendAt",sendAt);
+        afterUpload(sendAt);
+    }
+    private void afterUpload(Long sendAt){
+        // Opening the latest page changes the generation used to validate the upload.
+        if(detached && sendAt==null)host.cmd("latest");
         clearReply();
     }
     private void clearReply(){
@@ -561,15 +572,8 @@ final class Conversation {
         String text=draft.getText().toString();
         if(text.trim().isEmpty())return false;
         long reply=replyId;
-        new AlertDialog.Builder(host)
-            .setNegativeButton("Отмена",null)
-            .setItems(new String[]{"Отправить без звука","Отправить позже"},(d,i)->{
-                if(!sameDraft(text,reply))return;
-                if(i==0)send(true,null);
-                else SchedulePicker.show(host,this,seconds->{
-                    if(sameDraft(text,reply))send(false,seconds);
-                });
-            }).show();
+        long openedGeneration=generation;
+        SchedulePicker.options(host,()->generation==openedGeneration && sameDraft(text,reply),this::send);
         return true;
     }
 
@@ -600,10 +604,10 @@ final class Conversation {
             "silent",silent,"sendAt",sendAt);
         typing(false);
     }
-    void sendVoice(File file,int seconds){
-        if(detached)host.cmd("latest");
-        host.cmd("voice","chat",id,"file",file.getAbsolutePath(),"duration",seconds,"reply",replyId);
-        clearReply();
+    void sendVoice(File file,int seconds,boolean silent,Long sendAt){
+        host.cmd("voice","chat",id,"file",file.getAbsolutePath(),"duration",seconds,"reply",replyId,
+            "generation",generation,"silent",silent,"sendAt",sendAt);
+        afterUpload(sendAt);
     }
     private void scheduleRead(){
         host.main.removeCallbacks(checkVisible);
@@ -669,7 +673,12 @@ final class Conversation {
 
     void event(JSONObject e){
         switch(e.optString("event")){
-            case "scheduledList":case "scheduledCancelResult":scheduled.event(e);break;
+            case "scheduledList":case "scheduledCancelResult":case "scheduledMoveResult":scheduled.event(e);break;
+            case "scheduledUploadResult":
+                if(e.optLong("generation")==generation)host.notice(e.optBoolean("ok")
+                    ?"Запланировано на "+SchedulePicker.label(host,e.optLong("sendAt"))
+                    :"Не удалось запланировать отправку вложения");
+                break;
             case "deleteChoices":deleteChoices(e);break;
             case "reactionPeople":showReactionPeople(e);break;
             case "reactionChoices":

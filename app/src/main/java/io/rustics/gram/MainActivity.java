@@ -11,7 +11,6 @@ import android.view.*;
 import android.view.inputmethod.*;
 import android.widget.*;
 import org.json.*;
-import java.io.File;
 import java.util.ArrayList;
 
 import static io.rustics.gram.Native.obj;
@@ -74,12 +73,7 @@ public class MainActivity extends Activity implements Native.Listener {
         client = Native.get(this);
         attachments = new Attachments(this);
         media = new Media(this,this::notice);
-        voice = new Voice(this,new Voice.Listener(){
-            public void ready(File file, int seconds) {
-                if (conversation != null) conversation.sendVoice(file,seconds);
-            }
-            public void error(String text) {notice(text);}
-        });
+        voice = new Voice(this);
         calls = new Calls(this,new Calls.Sink(){
             public void send(JSONObject request) {cmd("call","request",request);}
             public void error(String text) {notice(text);}
@@ -200,6 +194,7 @@ public class MainActivity extends Activity implements Native.Listener {
         closeComments();
         closeProfile();
         attachments.reset();
+        if(voice!=null)voice.cancel();
         lastList=null;
         main.removeCallbacks(find);
         if (conversation!=null) conversation.pause();
@@ -729,7 +724,7 @@ public class MainActivity extends Activity implements Native.Listener {
     private void beginAudio(){
         if(!started || conversation==null || calls.active())return;
         if(callTarget!=0)calls.dial(callTarget);
-        else voice.start();
+        else voice.start(conversation);
     }
     @Override public void onRequestPermissionsResult(int code,String[] perms,int[] results){
         super.onRequestPermissionsResult(code,perms,results);
@@ -842,7 +837,8 @@ public class MainActivity extends Activity implements Native.Listener {
                 conversation.render(e);break;
             case "sent":case "typing":case "stickers":case "copied":case "forwardChoices":case "forwardResult":
             case "reactionChoices":case "reactionPeople":case "deleteChoices":case "stickerSets":
-            case "emojiSets":case "emojiSet":case "scheduledList":case "scheduledCancelResult":
+            case "emojiSets":case "emojiSet":case "scheduledList":case "scheduledCancelResult":case "scheduledMoveResult":
+            case "scheduledUploadResult":
                 if(conversation!=null && conversation.id==e.optLong("chat"))conversation.event(e);
                 break;
             case "inlineAnswer":
