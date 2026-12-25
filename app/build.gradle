@@ -89,7 +89,13 @@ android {
         unitTests.all {
             maxHeapSize = '512m'
             maxParallelForks = 1
-            systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+            def runtimeDir = project.findProperty('robolectricDir')
+            if (runtimeDir) {
+                systemProperty 'robolectric.offline', 'true'
+                systemProperty 'robolectric.dependency.dir', runtimeDir
+            } else {
+                systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+            }
         }
     }
     packaging.jniLibs.useLegacyPackaging = true
