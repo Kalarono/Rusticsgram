@@ -16,6 +16,19 @@ import static io.rustics.gram.Native.obj;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=34, qualifiers="w360dp-h720dp-mdpi")
 public class ChatSearchTest {
+    @Test public void searchFocusIsVisibleAndDoesNotFollowRecycledRows() {
+        ScreenTest.OfflineActivity host=Robolectric.buildActivity(ScreenTest.OfflineActivity.class).setup().get();
+        JSONArray items=new JSONArray().put(obj("id",10,"text","before")).put(obj("id",11,"text","hit"));
+        host.onEvent(obj("event","history","chat",obj("id",77,"title","Chat"),"items",items,
+            "generation",3,"focus",11,"detached",true));
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        Ui.Rows rows=ReflectionHelpers.getField(room,"rows");
+        android.widget.ListView list=ReflectionHelpers.getField(room,"list");
+        android.view.View hit=rows.getView(1,null,list);
+        assertNotNull(hit.getBackground());
+        assertNull(rows.getView(0,hit,list).getBackground());
+    }
+
     @Test public void controlsIgnoreStaleResultsAndClose() {
         ScreenTest.OfflineActivity host=Robolectric.buildActivity(ScreenTest.OfflineActivity.class).setup().get();
         host.onEvent(obj("event","history","chat",obj("id",77,"title","Chat"),"items",new JSONArray(),"generation",3));

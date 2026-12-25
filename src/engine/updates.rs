@@ -240,8 +240,25 @@ impl Engine {
             self.global_response(u);
             return;
         }
+        if tag == "recipientForward" {
+            self.recipient_forward_response(u);
+            return;
+        }
+        if tag == "forwardCheck"
+            && !self.recipient_forward_matches(n(&extra[3]), n(&extra[2]), &extra[5])
+        {
+            return;
+        }
+        if matches!(tag, "recipientSearch" | "recipientChat") {
+            self.recipient_response(u);
+            return;
+        }
         if tag == "chatSearch" {
             self.chat_search_response(u);
+            return;
+        }
+        if tag == "sharedMedia" {
+            self.shared_media_response(u);
             return;
         }
         if tag.starts_with("scheduled") {
@@ -382,6 +399,12 @@ impl Engine {
             return;
         }
         if ty(u) == "error" {
+            if tag == "forwardCheck" {
+                self.recipient_forward_allowed(n(&extra[3]), n(&extra[2]), &extra[5]);
+            }
+            if tag == "history" && extra[4] == true && self.history.rows.is_empty() {
+                self.history_page(0);
+            }
             if matches!(tag, "deleteChoices" | "deleteConfirm" | "deleteResult")
                 && (!self.foreground
                     || key != self.generation as i64
@@ -554,6 +577,9 @@ impl Engine {
                             && !self.history.deleted.contains(&from)
                     }) {
                         self.error("Сообщение не найдено в истории");
+                        if self.history.rows.is_empty() {
+                            self.history_page(0);
+                        }
                         return;
                     }
                     self.history.rows.clear();
@@ -626,9 +652,7 @@ impl Engine {
                     .chats
                     .get(&self.chat)
                     .is_some_and(|chat| n(&chat["secret"]) == 0)
-                    && self.chats.get(&target).is_some_and(|chat| {
-                        n(&chat["secret"]) == 0 && chat["write"] == true && n(&chat["order"]) > 0
-                    });
+                    && self.recipient_forward_allowed(target, mid, &extra[5]);
                 if u["can_be_forwarded"] == true && allowed {
                     self.send(
                         json!({"@type":"forwardMessages","chat_id":target,"from_chat_id":self.chat,

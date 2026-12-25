@@ -48,6 +48,7 @@ public class MainActivity extends Activity implements Native.Listener {
     private JSONObject lastList;
     private LinearLayout tabs;
     private String folderTabState="";
+    Recipients recipients;
     private final String[] categories={"Все","Непрочитанные","Личные","Группы","Каналы"};
     private String lastQuery = "";
     private final Runnable find = () -> {
@@ -132,6 +133,7 @@ public class MainActivity extends Activity implements Native.Listener {
         if(Delivery.direct(this))Delivery.start(this);
     }
     @Override protected void onStop(){
+        if(recipients!=null)recipients.dismiss();
         if(globalSearch!=null){globalSearch.close();globalSearch=null;}
         started=false;
         closeComments();
@@ -194,6 +196,7 @@ public class MainActivity extends Activity implements Native.Listener {
         if(conversation!=null)conversation.imeVisibility(visible);
     }
     private void reset(String name,boolean secure){
+        if(recipients!=null)recipients.dismiss();
         if(globalSearch!=null){globalSearch.close();globalSearch=null;}
         closeComments();
         closeProfile();
@@ -854,7 +857,7 @@ public class MainActivity extends Activity implements Native.Listener {
                     conversation=new Conversation(this,page,chat);
                 }
                 conversation.render(e);break;
-            case "chatSearch":
+            case "chatSearch":case "sharedMedia":
             case "sent":case "typing":case "stickers":case "copied":case "forwardChoices":case "forwardResult":
             case "reactionChoices":case "reactionPeople":case "deleteChoices":case "stickerSets":
             case "emojiSets":case "emojiSet":case "scheduledList":case "scheduledCancelResult":case "scheduledMoveResult":
@@ -872,6 +875,7 @@ public class MainActivity extends Activity implements Native.Listener {
             case "commentThread":case "commentError":case "commentSent":case "commentPageError":
                 if(comments!=null)comments.event(e);
                 break;
+            case "recipients":Recipients.event(this,e);break;
             case "folderEditor":
                 if(screen.equals("list"))FolderEditor.show(this,e);
                 break;

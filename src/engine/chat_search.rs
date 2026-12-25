@@ -247,6 +247,28 @@ mod tests {
         assert_eq!(e.chat_search.ids, vec![60]);
     }
     #[test]
+    fn missing_search_hit_restores_initial_history_once() {
+        for reply in [
+            json!({"@type":"messages","messages":[]}),
+            json!({"@type":"error","code":404}),
+        ] {
+            let mut e = engine();
+            e.history_page(0);
+            e.jump_to_message(42);
+            let mut response = reply;
+            response["@extra"] = e.requests.last().unwrap()["@extra"].clone();
+            e.update(&response);
+            let req = e.requests.last().unwrap();
+            assert_eq!(ty(req), "getChatHistory");
+            assert_eq!(req["from_message_id"], 0);
+            let extra = req["@extra"].clone();
+            let count = e.requests.len();
+            e.update(&json!({"@type":"messages","@extra":extra,"messages":[]}));
+            assert_eq!(e.requests.len(), count);
+            assert!(!e.history.loading);
+        }
+    }
+    #[test]
     fn jump_loads_context_and_latest_invalidates_pending_page() {
         let mut e = engine();
         e.jump_to_message(42);

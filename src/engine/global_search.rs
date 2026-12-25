@@ -10,6 +10,7 @@ pub(super) struct GlobalSearch {
     rows: Vec<V>,
     offset: String,
     loading: bool,
+    error: bool,
     more: bool,
     pub(super) pending: Option<(i64, i64, i64)>,
     nav_serial: u64,
@@ -25,14 +26,17 @@ impl Engine {
         self.global_search.rows.clear();
         self.global_search.offset.clear();
         self.global_search.loading = false;
+        self.global_search.error = false;
         self.global_search.more = false;
         self.global_search.lookups.clear();
     }
     fn global_emit(&mut self, error: bool) {
+        self.global_search.error = error;
         self.events.push(
             json!({"event":"globalSearch","query":self.global_search.query,
             "items":self.global_search.rows,"loading":self.global_search.loading,
-            "more":self.global_search.more,"error":error}),
+            "more":self.global_search.more,"error":error,
+            "limitReached":self.global_search.rows.len()>=MAX_RESULTS}),
         );
     }
 
@@ -56,14 +60,8 @@ impl Engine {
         }
         match s(&c["cmd"]) {
             "globalSearch" => {
-                self.global_search.pending = None;
-                self.global_search.nav_serial = self.global_search.nav_serial.wrapping_add(1);
-                self.global_search.serial = self.global_search.serial.wrapping_add(1);
+                self.global_reset();
                 self.global_search.query = clip(s(&c["value"]).trim(), 128);
-                self.global_search.rows.clear();
-                self.global_search.lookups.clear();
-                self.global_search.offset.clear();
-                self.global_search.loading = false;
                 self.global_search.more = !self.global_search.query.is_empty();
                 if self.global_search.more {
                     self.global_page();
@@ -167,18 +165,21 @@ impl Engine {
                     return;
                 }
                 let id = n(&extra[2]);
-                self.global_search.lookups.remove(&id);
-                if ty(value) != "chat" || n(&value["id"]) != id {
+                if !self.global_search.lookups.remove(&id) {
                     return;
                 }
-                let title = clip(s(&value["title"]), 128);
-                self.remember_chat(value);
-                for row in &mut self.global_search.rows {
-                    if n(&row["chat"]) == id && !title.is_empty() {
-                        row["title"] = json!(title);
+                if ty(value) == "chat" && n(&value["id"]) == id {
+                    let title = clip(s(&value["title"]), 128);
+                    for row in &mut self.global_search.rows {
+                        if n(&row["chat"]) == id && !title.is_empty() {
+                            row["title"] = json!(title);
+                        }
                     }
                 }
-                self.global_emit(false);
+                // Refresh titles once per batch without inserting search hits into the inbox.
+                if self.global_search.lookups.is_empty() {
+                    self.global_emit(self.global_search.error);
+                }
             }
             "globalOpenChat" => {
                 let target = (n(&extra[2]), n(&extra[3]), n(&extra[4]));
@@ -292,6 +293,25 @@ mod tests {
         assert_eq!(e.global_search.rows.len(), 2);
         assert!(!e.global_search.more);
     }
+    #[test]
+    fn title_lookups_update_the_page_together_without_populating_the_inbox() {
+        let mut e = ready();
+        e.global_command(&json!({"cmd":"globalSearch","value":"query"}));
+        let request = e.requests.pop().unwrap();
+        let mut other = message(7, "second");
+        other["chat_id"] = json!(11);
+        e.global_response(&response(&request, json!([message(9, "first"), other]), ""));
+        let lookups = std::mem::take(&mut e.requests);
+        e.events.clear();
+        for request in lookups {
+            e.global_response(&json!({"@type":"chat","id":request["chat_id"],"title":"Название","@extra":request["@extra"]}));
+        }
+        assert_eq!(e.events.len(), 1);
+        assert_eq!(e.events[0]["items"][0]["title"], "Название");
+        assert_eq!(e.events[0]["items"][1]["title"], "Название");
+        assert!(e.chats.is_empty());
+    }
+
     #[test]
     fn hides_spoilers_and_errors_can_be_retried() {
         let mut e = ready();

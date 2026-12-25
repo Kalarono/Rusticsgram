@@ -28,23 +28,34 @@ final class ChatSearch {
     }
     void open() {
         box=host.ui.col();
-        query=new EditText(host); query.setSingleLine(true); query.setHint("Текст сообщения");
+        query=host.ui.field("Текст сообщения",InputType.TYPE_CLASS_TEXT,256);
         query.setSaveEnabled(false);
         if(secret){
             query.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
             query.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
             if(Build.VERSION.SDK_INT>=26)query.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         }
-        box.addView(query);
-        Button find=host.ui.button("Найти",false,this::find); box.addView(find);
+        query.setImeOptions(query.getImeOptions() | EditorInfo.IME_ACTION_SEARCH);
+        query.setOnEditorActionListener((v,action,key)->{
+            if(action!=EditorInfo.IME_ACTION_SEARCH)return false;
+            find();
+            return true;
+        });
+        LinearLayout input=host.ui.row();
+        host.ui.flex(input,query);
+        input.addView(host.ui.button("Найти",false,this::find));
+        box.addView(input);
         status=host.ui.text("",14,host.ui.muted,false); box.addView(status);
         LinearLayout buttons=host.ui.row();
         previous=host.ui.button("Новее",false,()->step(-1));
         next=host.ui.button("Старее",false,()->step(1));
         previous.setEnabled(false); next.setEnabled(false);
-        buttons.addView(previous); buttons.addView(next);
-        buttons.addView(host.ui.button("Закрыть",false,this::close)); box.addView(buttons);
+        host.ui.flex(buttons,previous);
+        host.ui.flex(buttons,next);
+        host.ui.flex(buttons,host.ui.button("Закрыть",false,this::close));
+        box.addView(buttons);
         page.addView(box,1);
+        query.requestFocus();
     }
     private void find() {
         if(!host.showsConversation(room))return;

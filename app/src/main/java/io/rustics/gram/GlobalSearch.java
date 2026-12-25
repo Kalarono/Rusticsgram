@@ -99,14 +99,17 @@ final class GlobalSearch {
         if (closed || !event.optString("query").equals(query.getText().toString().trim())) return;
         JSONArray found = event.optJSONArray("items");
         items = found == null ? new JSONArray() : found;
+        adapter.setNotifyOnChange(false);
         adapter.clear();
         for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.optJSONObject(i);
             if (item != null) adapter.add(item.optString("title", "Чат") + "\n" + item.optString("text"));
         }
+        adapter.notifyDataSetChanged();
         boolean loading = event.optBoolean("loading");
         status.setText(event.optBoolean("error") ? "Не удалось выполнить поиск. Попробуйте ещё раз." :
-                loading ? "Поиск…" : items.length() == 0 ? "Ничего не найдено" : "Найденные сообщения");
+                loading ? "Поиск…" : items.length() == 0 ? "Ничего не найдено" :
+                event.optBoolean("limitReached") ? "Уточните запрос, чтобы найти больше сообщений" : "Найденные сообщения");
         more.setVisibility(event.optBoolean("more") && !loading ? View.VISIBLE : View.GONE);
         more.setText(event.optBoolean("error") ? "Повторить" : "Ещё");
     }

@@ -26,6 +26,7 @@ final class Conversation {
     private final BotReplyKeyboard botKeyboard;
     private final ScheduledMessages scheduled;
     private ChatSearch search;
+    private SharedMedia sharedMedia;
     private boolean showBotKeyboard=true;
     private ImageButton callButton;
     private final EditText draft;
@@ -211,12 +212,13 @@ final class Conversation {
     }
 
     private void chatMenu(){
-        String[] actions=user>0?new String[]{"Отложенные сообщения","Начать секретный чат","Поиск в переписке"}
-            :new String[]{"Отложенные сообщения","Поиск в переписке"};
+        String[] actions=user>0?new String[]{"Отложенные сообщения","Начать секретный чат","Поиск в переписке","Общие материалы"}
+            :new String[]{"Отложенные сообщения","Поиск в переписке","Общие материалы"};
         new AlertDialog.Builder(host).setItems(actions,(dialog,index)->{
             if(!host.showsConversation(this))return;
             if(index==0)scheduled.open(generation);
-            else if(index==(user>0?2:1)){ if(search!=null)search.close(); search=new ChatSearch(host,this,generation,page,secret); search.open(); }
+            else if(index==(user>0?2:1))openChatSearch();
+            else if(index==actions.length-1)openSharedMedia();
             else new AlertDialog.Builder(host).setTitle("Начать секретный чат?")
                 .setMessage("Переписка будет доступна только на устройствах участников, с которых начат чат.")
                 .setNegativeButton("Отмена",null).setPositiveButton("Начать",(d,i)->host.cmd("secret","id",user)).show();
@@ -229,9 +231,10 @@ final class Conversation {
         String now=timer+" с";
         for(int i=0;i<seconds.length;i++)if(seconds[i]==timer)now=times[i];
         new AlertDialog.Builder(host).setTitle("Секретный чат")
-            .setItems(new String[]{"Сверить отпечаток ключа","Самоуничтожение · "+now,"Поиск в переписке"},(d,i)->{
+            .setItems(new String[]{"Сверить отпечаток ключа","Самоуничтожение · "+now,"Поиск в переписке","Общие материалы"},(d,i)->{
                 if(i==0){fingerprint();return;}
-                if(i==2){if(search!=null)search.close(); search=new ChatSearch(host,this,generation,page,secret); search.open(); return;}
+                if(i==2){openChatSearch();return;}
+                if(i==3){openSharedMedia();return;}
                 new AlertDialog.Builder(host).setTitle("Самоуничтожение сообщений")
                     .setItems(times,(d2,j)->{
                         if(seconds[j]==timer)return;
@@ -241,6 +244,20 @@ final class Conversation {
                             .setPositiveButton("Изменить",(dd,w)->host.cmd("timer","chat",id,"seconds",seconds[j])).show();
                     }).show();
             }).show();
+    }
+    private void closeSearchPanels(){
+        if(search!=null){search.close();search=null;}
+        if(sharedMedia!=null){sharedMedia.close();sharedMedia=null;}
+    }
+    private void openChatSearch(){
+        if(!host.showsConversation(this))return;
+        closeSearchPanels();
+        search=new ChatSearch(host,this,generation,page,secret); search.open();
+    }
+    private void openSharedMedia(){
+        if(!host.showsConversation(this))return;
+        closeSearchPanels();
+        sharedMedia=new SharedMedia(host,this,generation,page); sharedMedia.open();
     }
     private void fingerprint(){
         if(keyHash.isEmpty()){host.notice("Ключ пока недоступен");return;}
@@ -362,43 +379,17 @@ final class Conversation {
     }
 
     private void forwardChoices(JSONObject e){
-        JSONArray items=e.optJSONArray("items");
-        if(items==null || items.length()==0){host.notice("Нет доступных чатов");return;}
-        android.widget.LinearLayout box=new android.widget.LinearLayout(host);
-        box.setOrientation(android.widget.LinearLayout.VERTICAL);
-        android.widget.EditText search=new android.widget.EditText(host);
-        search.setHint("Поиск чата");box.addView(search);
-        android.widget.ListView choices=new android.widget.ListView(host);box.addView(choices);
-        java.util.ArrayList<JSONObject> visible=new java.util.ArrayList<>();
-        java.util.ArrayList<String> names=new java.util.ArrayList<>();
-        android.widget.ArrayAdapter<String> adapter=new android.widget.ArrayAdapter<>(host,android.R.layout.simple_list_item_1,names);
-        choices.setAdapter(adapter);
-        Runnable filter=()->{
-            visible.clear();names.clear();String q=search.getText().toString().toLowerCase(java.util.Locale.ROOT);
-            for(int i=0;i<items.length();i++){
-                JSONObject chat=items.optJSONObject(i);
-                if(chat!=null && chat.optString("title").toLowerCase(java.util.Locale.ROOT).contains(q)){
-                    visible.add(chat);names.add(chat.optString("title"));
-                }
-            }
-            adapter.notifyDataSetChanged();
-        };
-        search.addTextChangedListener(new android.text.TextWatcher(){
-            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
-            public void onTextChanged(CharSequence s,int start,int before,int count){filter.run();}
-            public void afterTextChanged(android.text.Editable s){}
-        });
-        filter.run();
-        AlertDialog dialog=new AlertDialog.Builder(host).setTitle("Переслать в чат").setView(box).setNegativeButton("Отмена",null).create();
-        choices.setOnItemClickListener((parent,view,position,rowId)->{
-            JSONObject target=visible.get(position);dialog.dismiss();
+        int epoch=host.client.epoch();
+        Recipients.show(host,"Переслать в чат",true,new java.util.LinkedHashSet<>(),new java.util.LinkedHashSet<>(),null,target->{
+            if(epoch!=host.client.epoch())return;
             new AlertDialog.Builder(host).setTitle("Переслать сообщение?")
                 .setMessage("Получатель: "+target.optString("title"))
                 .setNegativeButton("Отмена",null)
-                .setPositiveButton("Переслать",(d,w)->host.cmd("forward","chat",id,"id",e.optLong("message"),
-                    "generation",e.optLong("generation"),"target",target.optLong("id"))).show();
+                .setPositiveButton("Переслать",(d,w)->{
+                    if(epoch==host.client.epoch())host.cmd("forward","chat",id,"id",e.optLong("message"),
+                        "generation",e.optLong("generation"),"target",target.optLong("id"));
+                }).show();
         });
-        dialog.show();
     }
     private void format(){
         int a=Math.max(0,Math.min(draft.getSelectionStart(),draft.getSelectionEnd()));
@@ -513,7 +504,7 @@ final class Conversation {
     }
     void pause(){
         scheduled.close();
-        if(search!=null)search.close();
+        closeSearchPanels();
         deleteToken++;
         host.main.removeCallbacks(checkVisible);
         host.main.removeCallbacks(endTyping);
@@ -661,7 +652,9 @@ final class Conversation {
         boolean bottom=rows.getCount()==0 || generation!=e.optLong("generation") ||
                 (!detached && list.getLastVisiblePosition()>=rows.getCount() && start>0);
         long updatedGeneration=e.optLong("generation");
-        if(generation!=updatedGeneration){reactionToken++;deleteToken++;scheduled.close();if(search!=null)search.close();}
+        long focusId=e.optLong("focus");
+        if(focusId!=0 || generation!=updatedGeneration)rows.focus(focusId,list);
+        if(generation!=updatedGeneration){reactionToken++;deleteToken++;scheduled.close();closeSearchPanels();}
         generation=updatedGeneration;
         long keyboardMessage=botKeyboard.message();
         botKeyboard.bind(e.optJSONObject("replyKeyboard"));
@@ -671,7 +664,6 @@ final class Conversation {
         older.setVisibility(e.optBoolean("older")&&!e.optBoolean("loading")?View.VISIBLE:View.GONE);
         latest.setVisibility(detached?View.VISIBLE:View.GONE);
         rows.set(e.optJSONArray("items"));
-        long focusId=e.optLong("focus");
         int focus=focusId>0?rows.index(focusId):-1;
         int found=rows.index(anchor);
         if(focus>=0)list.setSelectionFromTop(focus+1,ui.dp(60));
@@ -683,6 +675,7 @@ final class Conversation {
     void event(JSONObject e){
         switch(e.optString("event")){
             case "chatSearch":if(search!=null)search.event(e);break;
+            case "sharedMedia":if(sharedMedia!=null)sharedMedia.event(e);break;
             case "scheduledList":case "scheduledCancelResult":case "scheduledMoveResult":scheduled.event(e);break;
             case "scheduledUploadResult":
                 if(e.optLong("generation")==generation)host.notice(e.optBoolean("ok")

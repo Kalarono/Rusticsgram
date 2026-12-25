@@ -1,0 +1,289 @@
+use super::*;
+
+#[derive(Default)]
+pub(super) struct SharedMedia {
+    serial: u64,
+    token: i64,
+    category: String,
+    next: i64,
+    loading: bool,
+    items: Vec<V>,
+}
+
+fn filter(category: &str) -> Option<&'static str> {
+    match category {
+        "media" => Some("searchMessagesFilterPhotoAndVideo"),
+        "files" => Some("searchMessagesFilterDocument"),
+        "links" => Some("searchMessagesFilterUrl"),
+        "audio" => Some("searchMessagesFilterAudio"),
+        "voice" => Some("searchMessagesFilterVoiceNote"),
+        _ => None,
+    }
+}
+
+fn item_text(m: &V, category: &str) -> String {
+    let c = &m["content"];
+    if c["has_spoiler"] == true
+        || c["is_secret"] == true
+        || !m["ephemeral_content"].is_null()
+        || !m["self_destruct_type"].is_null()
+        || m["self_destruct_in"].as_f64().unwrap_or_default() > 0.0
+    {
+        return "Скрытое сообщение".into();
+    }
+    if has_spoiler(&c["text"]) || has_spoiler(&c["caption"]) {
+        return "Спойлер".into();
+    }
+    let mut text = preview(m);
+    if category == "audio" {
+        if s(&c["audio"]["title"]).is_empty() && !s(&c["audio"]["file_name"]).is_empty() {
+            text = format!("Аудио · {}", clip(s(&c["audio"]["file_name"]), 100));
+        }
+        let duration = n(&c["audio"]["duration"]);
+        if duration > 0 {
+            text.push_str(&format!(" · {} с", duration));
+        }
+    }
+    if category == "links" {
+        for formatted in [&c["text"], &c["caption"]] {
+            if let Some(url) = array(&formatted["entities"])
+                .iter()
+                .find(|e| ty(&e["type"]) == "textEntityTypeTextUrl")
+                .map(|e| s(&e["type"]["url"]))
+                .filter(|url| !url.is_empty() && !text.contains(url))
+            {
+                text.push_str(" · ");
+                text.push_str(&clip(url, 140));
+                break;
+            }
+        }
+    }
+    let text = clip(&text, 140).replace(['\n', '\r'], " ");
+    if text.trim().is_empty() {
+        "Сообщение".into()
+    } else {
+        text
+    }
+}
+
+impl Engine {
+    pub(super) fn clear_shared_media(&mut self) {
+        self.shared_media.serial = self.shared_media.serial.wrapping_add(1);
+        self.shared_media.token = 0;
+        self.shared_media.category.clear();
+        self.shared_media.next = 0;
+        self.shared_media.loading = false;
+        self.shared_media.items.clear();
+    }
+
+    pub(super) fn shared_media_command(&mut self, c: &V) {
+        if self.auth != "Ready"
+            || !self.foreground
+            || self.chat == 0
+            || self.chat != n(&c["chat"])
+            || self.generation != c["generation"].as_u64().unwrap_or_default()
+        {
+            return;
+        }
+        match s(&c["cmd"]) {
+            "sharedMedia" if filter(s(&c["category"])).is_some() => {
+                self.clear_shared_media();
+                self.shared_media.token = n(&c["token"]);
+                self.shared_media.category = s(&c["category"]).to_owned();
+                self.shared_media_page(0);
+            }
+            "sharedMediaNext"
+                if n(&c["token"]) == self.shared_media.token
+                    && !self.shared_media.loading
+                    && self.shared_media.next != 0 =>
+            {
+                self.shared_media_page(self.shared_media.next);
+            }
+            "sharedMediaJump"
+                if n(&c["token"]) == self.shared_media.token
+                    && self
+                        .shared_media
+                        .items
+                        .iter()
+                        .any(|item| n(&item["id"]) == n(&c["id"])) =>
+            {
+                self.jump_to_message(n(&c["id"]));
+            }
+            "sharedMediaClose" if n(&c["token"]) == self.shared_media.token => {
+                self.clear_shared_media()
+            }
+            _ => {}
+        }
+    }
+
+    fn shared_media_page(&mut self, from: i64) {
+        let Some(filter) = filter(&self.shared_media.category) else {
+            return;
+        };
+        self.shared_media.serial = self.shared_media.serial.wrapping_add(1);
+        self.shared_media.loading = true;
+        self.send(json!({"@type":"searchChatMessages", "chat_id":self.chat,
+            "topic_id":self.topic_key(), "query":"", "sender_id":null,
+            "from_message_id":from, "offset":0, "limit":50, "filter":{"@type":filter},
+            "@extra":["sharedMedia",self.generation,self.shared_media.serial,from,self.chat]}));
+        self.shared_media_event("");
+    }
+
+    fn shared_media_event(&mut self, error: &str) {
+        self.events.push(json!({"event":"sharedMedia", "chat":self.chat,
+            "generation":self.generation, "token":self.shared_media.token,
+            "category":self.shared_media.category, "items":self.shared_media.items,
+            "loading":self.shared_media.loading, "more":self.shared_media.next != 0, "error":error}));
+    }
+
+    pub(super) fn shared_media_response(&mut self, u: &V) {
+        let e = &u["@extra"];
+        if self.auth != "Ready"
+            || !self.foreground
+            || !self.shared_media.loading
+            || n(&e[1]) != self.generation as i64
+            || n(&e[2]) != self.shared_media.serial as i64
+            || n(&e[4]) != self.chat
+        {
+            return;
+        }
+        self.shared_media.loading = false;
+        if ty(u) != "foundChatMessages" {
+            self.shared_media_event("Не удалось загрузить. Повторите попытку.");
+            return;
+        }
+        let mut items = Vec::new();
+        for m in array(&u["messages"]).iter().take(50) {
+            let id = n(&m["id"]);
+            if id > 0
+                && n(&m["chat_id"]) == self.chat
+                && self.matches_topic(&m["topic_id"])
+                && !items.iter().any(|v: &V| n(&v["id"]) == id)
+            {
+                items.push(json!({"id":id,"date":n(&m["date"]),
+                    "text":item_text(m, &self.shared_media.category)}));
+            }
+        }
+        self.shared_media.items = items;
+        let next = n(&u["next_from_message_id"]);
+        self.shared_media.next = if next > 0 && next != n(&e[3]) {
+            next
+        } else {
+            0
+        };
+        self.shared_media_event("");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn engine() -> Engine {
+        let mut e = Engine {
+            auth: "Ready".into(),
+            foreground: true,
+            chat: 77,
+            generation: 3,
+            ..Engine::default()
+        };
+        e.chats.insert(77, json!({"id":77,"secret":9}));
+        e
+    }
+    fn command(e: &mut Engine, cmd: &str, token: i64, category: &str, id: i64) {
+        e.command(
+            &json!({"cmd":cmd,"chat":77,"generation":3,"token":token,"category":category,"id":id}),
+        );
+    }
+    fn result(e: &mut Engine, req: &V, messages: V, next: i64) {
+        e.update(&json!({"@type":"foundChatMessages","@extra":req["@extra"],"messages":messages,"next_from_message_id":next}));
+    }
+    #[test]
+    fn filters_and_secret_chat_use_empty_chat_search() {
+        let mut e = engine();
+        for (i, (category, expected)) in [
+            ("media", "searchMessagesFilterPhotoAndVideo"),
+            ("files", "searchMessagesFilterDocument"),
+            ("links", "searchMessagesFilterUrl"),
+            ("audio", "searchMessagesFilterAudio"),
+            ("voice", "searchMessagesFilterVoiceNote"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            command(&mut e, "sharedMedia", i as i64 + 1, category, 0);
+            let req = e.requests.last().unwrap();
+            assert_eq!(ty(req), "searchChatMessages");
+            assert_eq!(req["query"], "");
+            assert_eq!(req["filter"]["@type"], *expected);
+            assert_eq!(req["topic_id"], V::Null);
+        }
+    }
+    #[test]
+    fn stale_pages_empty_pages_retry_and_jump_are_scoped() {
+        let mut e = engine();
+        command(&mut e, "sharedMedia", 1, "media", 0);
+        let old = e.requests.last().unwrap().clone();
+        command(&mut e, "sharedMedia", 2, "links", 0);
+        result(&mut e, &old, json!([{"id":9,"chat_id":77}]), 0);
+        assert!(e.shared_media.items.is_empty());
+        let req = e.requests.last().unwrap().clone();
+        result(&mut e, &req, json!([]), 50);
+        command(&mut e, "sharedMediaNext", 2, "", 0);
+        let page = e.requests.last().unwrap().clone();
+        assert_eq!(page["from_message_id"], 50);
+        e.update(&json!({"@type":"error","@extra":page["@extra"],"code":500}));
+        command(&mut e, "sharedMediaNext", 2, "", 0);
+        let retry = e.requests.last().unwrap().clone();
+        assert_eq!(retry["from_message_id"], 50);
+        result(
+            &mut e,
+            &retry,
+            json!([{"id":40,"chat_id":77,"date":10,"content":{"text":"secret"}},
+            {"id":39,"chat_id":88}]),
+            50,
+        );
+        assert_eq!(
+            e.shared_media.items,
+            vec![json!({"id":40,"date":10,"text":"Сообщение"})]
+        );
+        assert_eq!(e.shared_media.next, 0);
+        command(&mut e, "sharedMediaJump", 2, "", 39);
+        assert_eq!(ty(e.requests.last().unwrap()), "searchChatMessages");
+        command(&mut e, "sharedMediaJump", 2, "", 40);
+        assert_eq!(ty(e.requests.last().unwrap()), "getChatHistory");
+        command(&mut e, "sharedMediaClose", 2, "", 0);
+        result(&mut e, &retry, json!([{"id":20,"chat_id":77}]), 0);
+        assert!(e.shared_media.items.is_empty());
+    }
+    #[test]
+    fn previews_hide_spoilers_and_expiring_content() {
+        let plain =
+            json!({"content":{"@type":"messageDocument","document":{"file_name":"report.pdf"}}});
+        assert!(item_text(&plain, "files").contains("report.pdf"));
+        let audio = json!({"content":{"@type":"messageAudio","audio":{"file_name":"song.ogg","duration":43}}});
+        assert!(item_text(&audio, "audio").contains("song.ogg"));
+        assert!(item_text(&audio, "audio").contains("43 с"));
+        let mut hidden = plain.clone();
+        hidden["content"]["has_spoiler"] = json!(true);
+        assert!(!item_text(&hidden, "files").contains("report.pdf"));
+        hidden = plain.clone();
+        hidden["content"]["is_secret"] = json!(true);
+        assert!(!item_text(&hidden, "files").contains("report.pdf"));
+        hidden = plain.clone();
+        hidden["ephemeral_content"] = json!({"@type":"ephemeralMessageContent"});
+        assert!(!item_text(&hidden, "files").contains("report.pdf"));
+        hidden = plain.clone();
+        hidden["self_destruct_type"] = json!({"@type":"messageSelfDestructTypeTimer"});
+        assert!(!item_text(&hidden, "files").contains("report.pdf"));
+        hidden = plain.clone();
+        hidden["content"]["caption"] =
+            json!({"text":"hidden","entities":[{"type":{"@type":"textEntityTypeSpoiler"}}]});
+        assert_eq!(item_text(&hidden, "files"), "Спойлер");
+        let link = json!({"content":{"@type":"messageText","text":{"text":"site","entities":[{"type":{"@type":"textEntityTypeTextUrl","url":"https://example.org"}}]}}});
+        assert!(item_text(&link, "links").contains("https://example.org"));
+        let mut secret_link = link.clone();
+        secret_link["content"]["text"]["entities"][0]["type"] =
+            json!({"@type":"textEntityTypeSpoiler"});
+        assert_eq!(item_text(&secret_link, "links"), "Спойлер");
+    }
+}

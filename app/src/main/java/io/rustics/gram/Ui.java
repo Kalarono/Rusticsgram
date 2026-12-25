@@ -132,6 +132,16 @@ class Ui {
         private final SimpleDateFormat dayLabel = new SimpleDateFormat("d MMMM",Locale.getDefault());
         private final Runnable ready;
         long readOutbox;
+        private long focusedId;
+        private final Runnable clearFocus=()->{
+            focusedId=0;
+            notifyDataSetChanged();
+        };
+        void focus(long id,View list){
+            list.removeCallbacks(clearFocus);
+            focusedId=id;
+            if(id!=0)list.postDelayed(clearFocus,2300);
+        }
         OpenComments openComments;
         OpenComments openReactions;
         InlineButtons.Press openInline;
@@ -255,6 +265,8 @@ class Ui {
             String body=item.optString("text");
             if (messages) {
                 long id=item.optLong("id");
+                if(id!=0 && focusedId==id)h.outer.setBackgroundColor(0x4437BBA2);
+                else h.outer.setBackground(null);
                 if(h.boundId!=id)h.outer.setTranslationX(0);
                 h.boundId=id;
                 boolean mine=item.optBoolean("out");
