@@ -33,7 +33,8 @@ jobs:
 
       - name: Prepare Android SDK and JDK
         run: |
-          sdkmanager "platforms;android-37.0" "build-tools;35.0.0" "build-tools;36.0.0" "ndk;29.0.14206865"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-37.0" "build-tools;35.0.0" "build-tools;36.0.0" "ndk;29.0.14206865"
           echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
 
       - name: Test Lite and Calls
