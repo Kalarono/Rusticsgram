@@ -15,7 +15,10 @@ import java.util.concurrent.LinkedBlockingQueue;
 final class Native {
     static native String step(String command, int timeoutMs);
     private static native void wake();
-    interface Listener { void onEvent(JSONObject event); }
+    interface Listener {
+        void onEvent(JSONObject event);
+        default boolean retryVoice(JSONObject event, File file) { return false; }
+    }
     private static Native instance;
     static Native get(Context context) {
         if (instance == null) instance = new Native(context.getApplicationContext());
@@ -261,6 +264,18 @@ final class Native {
         }
     }
 
+    private void returnVoice(JSONObject e, int generation, int account) {
+        File file=new File(e.optString("path"));
+        if(!UploadFile.reclaimVoice(app,file,account)){
+            main.post(()->deliver(obj("event","error","text","Не удалось восстановить запись"),generation));
+            return;
+        }
+        main.post(()->{
+            if(generation==epoch && !switching && listener!=null && listener.retryVoice(e,file))return;
+            Media.DECODER.execute(()->UploadFile.discardDraft(app,file));
+        });
+    }
+
     private void run() {
         boolean active = false, coldStart = true;
         int generation = 0, account = 0;
@@ -301,6 +316,7 @@ final class Native {
                     JSONObject e = events.getJSONObject(i);
                     if ("auth".equals(e.optString("event")) && "Closed".equals(e.optString("stage"))) active = false;
                     if ("cleanup".equals(e.optString("event"))) UploadFile.cleanup(app,new File(e.optString("path")));
+                    else if ("retryVoice".equals(e.optString("event"))) returnVoice(e,current,account);
                     else main.post(() -> deliver(e,current));
                 }
             } catch (InterruptedException stopped) {

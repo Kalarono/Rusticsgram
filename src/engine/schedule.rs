@@ -36,11 +36,18 @@ pub(super) struct PendingSchedule {
     chat: i64,
     generation: u64,
     date: i64,
+    voice: Option<(i64, i64)>,
     local_id: Option<i64>,
     early_results: HashMap<i64, bool>,
 }
 
 impl Engine {
+    pub(super) fn return_voice(&mut self, path: &str, duration: i64, reply: i64) {
+        self.events
+            .push(json!({"event":"retryVoice","chat":self.chat,
+            "generation":self.generation,"path":path,"duration":duration,"reply":reply}));
+    }
+
     pub(super) fn delivery_options(&mut self, c: &V, req: &mut V) -> bool {
         let upload = matches!(s(&c["cmd"]), "photo" | "file" | "voice" | "videoNote");
         if (!upload && c["cmd"] != "text")
@@ -73,6 +80,7 @@ impl Engine {
                 chat: self.chat,
                 generation: self.generation,
                 date: n(date),
+                voice: (c["cmd"] == "voice").then(|| (n(&c["duration"]), n(&c["reply"]))),
                 ..Default::default()
             },
         );
@@ -95,11 +103,19 @@ impl Engine {
                 .push(json!({"event":"sent","chat":p.chat,"token":token,
                 "sendAt":p.date,"ok":ok})),
             ScheduleKey::Upload(path) => {
+                let current = self.chat == p.chat && self.generation == p.generation;
+                if current && self.foreground && !ok {
+                    if let Some((duration, reply)) = p.voice {
+                        self.return_voice(&path, duration, reply);
+                        return;
+                    }
+                }
                 self.events.push(json!({"event":"cleanup","path":path}));
-                if self.chat == p.chat && self.generation == p.generation {
+                if current {
                     self.events
                         .push(json!({"event":"scheduledUploadResult","chat":p.chat,
-                        "generation":p.generation,"sendAt":p.date,"ok":ok}));
+                        "generation":p.generation,"sendAt":p.date,"ok":ok,
+                        "voiceReply":p.voice.map(|(_,reply)|reply)}));
                 }
             }
         }

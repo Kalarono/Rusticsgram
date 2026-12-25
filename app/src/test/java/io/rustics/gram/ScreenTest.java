@@ -787,6 +787,33 @@ public class ScreenTest {
         assertFalse(cancelled.exists());
     }
 
+    @Test public void failedScheduledVoiceCanBeRetriedOnlyAfterConfirmation() throws Exception {
+        OfflineActivity host=controller.get();
+        JSONObject chat=obj("id",7,"title","Chat","user",42,"write",true);
+        host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",1));
+        java.io.File file=new java.io.File(UploadFile.newDirectory(host),"voice.ogg");
+        try(java.io.FileOutputStream out=new java.io.FileOutputStream(file)){out.write(1);}
+        try {
+            assertTrue(UploadFile.mark(host,file,1));
+            assertFalse(UploadFile.reclaimVoice(host,file,2));
+            JSONObject failure=obj("event","retryVoice","chat",7,"generation",1,"path",file.getPath(),"duration",3,"reply",0);
+            assertFalse(host.retryVoice(obj("chat",7,"generation",2),file));
+            assertFalse(host.retryVoice(obj("chat",8,"generation",1),file));
+            assertTrue(UploadFile.reclaimVoice(host,file,1));
+            assertTrue(host.retryVoice(failure,file));
+            assertEquals(0,host.uploads);
+            assertFalse("released marker",new java.io.File(file.getParentFile(),".pending-1").exists());
+            assertEquals(file,ReflectionHelpers.getField(host.voice,"draft"));
+            assertTrue(file.exists());
+            android.app.AlertDialog prompt=ShadowAlertDialog.getLatestAlertDialog();
+            assertTrue(prompt.isShowing());
+            prompt.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).performClick();
+            assertEquals(1,host.uploads);
+            assertEquals(file.getPath(),host.submitted.optString("file"));
+            assertTrue(UploadFile.mark(host,file,1));
+        } finally {UploadFile.cleanup(host,file);}
+    }
+
     @Test public void recordedVoiceOptionsRejectChangedGeneration(){
         OfflineActivity host=controller.get();
         JSONObject chat=obj("id",7,"title","Chat","user",42,"write",true);

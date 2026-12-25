@@ -118,6 +118,12 @@ final class Voice {
         else target.sendVoice(result,seconds,false,null);
     }
 
+    boolean retry(File file,int seconds,Conversation target) {
+        if(recorder!=null || dialog!=null || draft!=null || !target.attachmentOptionsAllowed())return false;
+        offerRecorded(file,seconds,target,activity.client.epoch(),target.attachmentGeneration(),target.attachmentReply());
+        return draft==file;
+    }
+
     private void offerRecorded(File file,int seconds,Conversation target,int epoch,long generation,long reply) {
         draft=file;
         SchedulePicker.Guard guard=()->draft==file && activity.client.epoch()==epoch

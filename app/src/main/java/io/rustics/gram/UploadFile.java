@@ -209,6 +209,16 @@ public final class UploadFile {
         } catch (IOException | SecurityException ex) { return false; }
     }
 
+    // A failed scheduled recording belongs to the recorder again. Only its
+    // original account may remove the marker and make an explicit retry possible.
+    static boolean reclaimVoice(Context context, File file, int account) {
+        try {
+            return account>=1 && account<=3 && owned(context,file) && file.isFile()
+                    && ("voice.ogg".equals(file.getName()) || "voice.m4a".equals(file.getName()))
+                    && new File(file.getParentFile(),".pending-"+account).delete();
+        } catch (IOException | SecurityException ex) { return false; }
+    }
+
     static JSONArray recover(Context context, int account, boolean coldStart) {
         JSONArray pending=new JSONArray();
         long cutoff=System.currentTimeMillis()-7L*24*60*60*1000;

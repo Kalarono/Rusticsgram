@@ -604,7 +604,7 @@ final class Conversation {
     void sendVoice(File file,int seconds,boolean silent,Long sendAt){
         host.cmd("voice","chat",id,"file",file.getAbsolutePath(),"duration",seconds,"reply",replyId,
             "generation",generation,"silent",silent,"sendAt",sendAt);
-        afterUpload(sendAt);
+        if(sendAt==null)afterUpload(null);
     }
     private void scheduleRead(){
         host.main.removeCallbacks(checkVisible);
@@ -678,8 +678,10 @@ final class Conversation {
             case "sharedMedia":if(sharedMedia!=null)sharedMedia.event(e);break;
             case "scheduledList":case "scheduledCancelResult":case "scheduledMoveResult":scheduled.event(e);break;
             case "scheduledUploadResult":
-                if(e.optLong("generation")==generation)host.notice(e.optBoolean("ok")
-                    ?"Запланировано на "+SchedulePicker.label(host,e.optLong("sendAt"))
+                if(e.optLong("generation")!=generation)return;
+                if(e.optBoolean("ok") && !e.isNull("voiceReply") && replyId==e.optLong("voiceReply")
+                        && replyId!=0 && editId==0)clearReply();
+                host.notice(e.optBoolean("ok")?"Запланировано на "+SchedulePicker.label(host,e.optLong("sendAt"))
                     :"Не удалось запланировать отправку вложения");
                 break;
             case "deleteChoices":deleteChoices(e);break;

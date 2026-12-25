@@ -296,7 +296,17 @@ impl Engine {
 
     // Finish the matching pending action even if the request never reaches TDLib.
     fn reject_send(&mut self, c: &V) {
-        if matches!(s(&c["cmd"]), "text" | "edit") {
+        if c["cmd"] == "voice"
+            && c.get("sendAt").is_some()
+            && self.auth == "Ready"
+            && self.foreground
+            && self.chat != 0
+            && n(&c["chat"]) == self.chat
+            && c["generation"] == self.generation
+            && n(&c["topic"]) == self.topic_id()
+        {
+            self.return_voice(s(&c["file"]), n(&c["duration"]), n(&c["reply"]));
+        } else if matches!(s(&c["cmd"]), "text" | "edit") {
             self.events
                 .push(json!({"event":"sent","chat":c["chat"],"token":c["token"],"ok":false}));
         } else if matches!(

@@ -1016,6 +1016,31 @@ fn scheduled_uploads_keep_the_file_until_the_server_decides() {
 }
 
 #[test]
+fn failed_scheduled_voice_returns_to_the_same_conversation_only() {
+    let date = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() + 3600;
+    for changed in [false, true] {
+        let mut e = active();
+        open(&mut e, 77);
+        e.command(&json!({"cmd":"voice","chat":77,"generation":e.generation,
+            "file":"voice.ogg","duration":5,"reply":14,"sendAt":date}));
+        let req = e.requests.pop().unwrap();
+        if changed {
+            open(&mut e, 55);
+        }
+        e.events.clear();
+        e.update(&json!({"@type":"error","code":400,"@extra":req["@extra"]}));
+        assert_eq!(e.events.iter().any(|e| e["event"] == "cleanup"), changed);
+        let retry = e.events.iter().find(|e| e["event"] == "retryVoice");
+        assert_eq!(retry.is_some(), !changed);
+        if let Some(event) = retry {
+            assert_eq!(event["path"], "voice.ogg");
+            assert_eq!(event["duration"], 5);
+            assert_eq!(event["reply"], 14);
+        }
+    }
+}
+
+#[test]
 fn upload_options_reject_stale_secret_and_invalid_requests_without_fallback() {
     let mut e = active();
     open(&mut e, 77);

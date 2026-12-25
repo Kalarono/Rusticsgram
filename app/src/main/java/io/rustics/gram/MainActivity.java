@@ -814,6 +814,12 @@ public class MainActivity extends Activity implements Native.Listener {
         });
         if(story>0)media.onClosed=()->{if(viewed[0])cmd("hidden","chat",chat,"story",story);};
     }
+    @Override public boolean retryVoice(JSONObject event, java.io.File file){
+        if(conversation==null || conversation.id!=event.optLong("chat")
+                || !conversation.sameAttachmentContext(event.optLong("generation"),event.optLong("reply")))return false;
+        notice("Не удалось запланировать голосовое сообщение");
+        return voice.retry(file,event.optInt("duration"),conversation);
+    }
     @Override public void onEvent(JSONObject e){
         if(!started || isFinishing())return;
         if("failure".equals(e.optString("event")) || ("auth".equals(e.optString("event")) &&
