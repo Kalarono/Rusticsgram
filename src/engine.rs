@@ -27,6 +27,7 @@ mod recipients;
 mod reply_keyboard;
 mod schedule;
 mod scheduled_list;
+mod secret_media;
 mod selection;
 mod shared_media;
 mod sign_in;
@@ -34,6 +35,8 @@ mod sponsored;
 mod sticker_catalog;
 #[cfg(test)]
 mod sticker_catalog_tests;
+#[cfg(test)]
+mod story_video_tests;
 #[cfg(test)]
 mod tests;
 mod unread;
@@ -81,6 +84,8 @@ pub struct Engine {
     stories: HashMap<i64, V>,
     me: i64,
     story_uploads: HashMap<(i64, i64), String>,
+    story_requests: HashMap<String, i64>,
+    early_story_results: HashMap<(i64, i64), bool>,
     // TDLib can assign a different temporary ID after replaying its durable queue.
     // Match only paths staged and marked for this account before the process stopped.
     recovering: HashMap<String, bool>,
@@ -137,6 +142,7 @@ pub struct Engine {
     download: i64,
     download_limit: i64,
     media_token: u64,
+    secret_view: Option<secret_media::Viewer>,
     music: music::Music,
     cache: cache::Cache,
     auto: auto_download::AutoDownload,
@@ -178,7 +184,7 @@ impl Engine {
         }
         if ty(&req) == "downloadFile"
             && req["synchronous"] == true
-            && req["@extra"][0] != "download"
+            && !matches!(s(&req["@extra"][0]), "download" | "secretMedia")
         {
             let file = n(&req["file_id"]);
             if self.download == file {
@@ -237,6 +243,7 @@ impl Engine {
         self.clear_panels();
     }
     fn clear_message_actions(&mut self) {
+        self.dismiss_secret_media();
         self.clear_auto_visible();
         self.attachment_sends.clear();
         self.polls.clear();
@@ -414,6 +421,7 @@ impl Engine {
     }
 
     fn cancel_media(&mut self) {
+        self.drop_secret_view("closed");
         self.media_token += 1;
         let file = std::mem::take(&mut self.download);
         if file != 0 {
@@ -700,6 +708,7 @@ impl Engine {
             "logout" => { self.close_proxies(); self.diagnostics_invalidate(); self.stop_music(); self.clear_transient_views(); self.send(json!({"@type":"logOut"})); },
             "idle" if !self.foreground && self.auth=="Ready" => self.idle_requested=true,
             "foreground" => {
+                if c["active"] != true {self.dismiss_secret_media();}
                 if c["active"]==true { self.resume_network(); }
                 if self.chat!=0 && self.foreground!=(c["active"]==true) && self.auth=="Ready" {
                     self.send(json!({"@type":if c["active"]==true {"openChat"}else{"closeChat"},"chat_id":self.chat,"@extra":["quiet"]}));
@@ -877,7 +886,7 @@ impl Engine {
             "sendCard" => self.card_command(c),
             "votePoll"|"sendPoll" => self.poll_command(c),
             "text"|"edit"|"voice"|"videoNote"|"sticker"|"photo"|"file" => self.compose(c),
-            "checkStory" if self.chat==0 => {
+            "checkStory" if self.foreground && self.chat==0 => {
                 if self.me<=0 { self.error("Профиль ещё загружается. Попробуйте через несколько секунд"); return; }
                 self.send(json!({"@type":"createPrivateChat","user_id":self.me,"force":false,
                     "@extra":["storySelf",self.generation,c["token"]]}));
@@ -888,9 +897,32 @@ impl Engine {
                     self.error("Аккаунт изменился. История не опубликована");
                     return;
                 }
+                if s(&c["file"]).trim().is_empty() {
+                    self.error("Файл истории недоступен");
+                    return;
+                }
+                let kind = c.get("storyKind").map_or("photo", |v| v.as_str().unwrap_or_default());
+                let content = match kind {
+                    "photo" => json!({"@type":"inputStoryContentPhoto",
+                        "photo":{"@type":"inputFileLocal","path":c["file"]},"added_sticker_file_ids":[]}),
+                    "video" if c["duration"].as_f64().is_some_and(|d| d.is_finite() && d>0.0 && d<=60.0)
+                        && c["animation"].is_boolean() => json!({"@type":"inputStoryContentVideo",
+                            "video":{"@type":"inputFileLocal","path":c["file"]},"added_sticker_file_ids":[],
+                            "duration":c["duration"],"cover_frame_timestamp":0.0,"is_animation":c["animation"]}),
+                    _ => {
+                        self.events.push(json!({"event":"cleanup","path":c["file"]}));
+                        self.error("Некорректное видео истории");
+                        return;
+                    }
+                };
+                let path=s(&c["file"]).to_owned();
+                if self.story_requests.contains_key(&path) || self.story_uploads.values().any(|p| p==&path) {
+                    return;
+                }
+                self.story_requests.insert(path,self.me);
                 self.send(json!({"@type":"postStory","chat_id":self.me,
-                    "content":{"@type":"inputStoryContentPhoto","photo":{"@type":"inputFileLocal","path":c["file"]},
-                        "added_sticker_file_ids":[]},
+                    "content":content,
+                    "areas":null,"music":null,"from_story_full_id":null,
                     "caption":{"@type":"formattedText","text":s(&c["caption"]),"entities":[]},
                     "privacy_settings":{"@type":"storyPrivacySettingsContacts","except_user_ids":[]},
                     "active_period":86400,"is_posted_to_chat_page":false,"protect_content":true,
@@ -983,12 +1015,14 @@ impl Engine {
                 }
                 self.recipient_forward(target,id);
             }
+            "secretMedia" => self.secret_media_command(c),
             "media" if self.foreground && self.chat != 0 => {
                 if c["playlist"] == true && (c["chat"] != self.chat || c["generation"] != self.generation
                     || n(&c["topic"]) != self.topic_id()) {return;}
                 self.cancel_media();
                 if c["playlist"] == true && self.start_music(id) { return; }
                 if let Some(row)=self.history.rows.get(&id) {
+                    if row["ephemeral"] == true || row["timed"] == true {return;}
                     if row["media"]["kind"]=="document" {
                         if !self.can_export_document(id, &row["media"]["file"]) {
                             self.error("Сохранение этого файла недоступно");
@@ -1033,7 +1067,8 @@ impl Engine {
                 self.send(json!({"@type":if cmd=="shown" {"openStory"}else{"closeStory"},
                     "story_poster_chat_id":c["chat"],"story_id":c["story"],"@extra":["quiet"]}));
             }
-            "shown" if n(&c["message"])!=0 && self.chat==n(&c["chat"]) => {
+            "shown" if n(&c["message"])!=0 && self.chat==n(&c["chat"])
+                && !self.history.rows.get(&n(&c["message"])).is_some_and(|r| r["ephemeral"] == true) => {
                 self.send(json!({"@type":"openMessageContent","chat_id":self.chat,"message_id":c["message"],"@extra":["quiet"]}));
             }
             "cancel" => self.cancel_media(),

@@ -574,7 +574,7 @@ public class MainActivity extends Activity implements Native.Listener {
         bar.addView(ui.icon(R.drawable.ic_bell,"Уведомления и звонки",this::toggleAlerts));
         bar.addView(ui.icon(R.drawable.ic_story,"Истории",()->
                 new AlertDialog.Builder(this).setTitle("Истории")
-                    .setItems(new String[]{"Посмотреть истории","Добавить фото"},(d,i)->{
+                    .setItems(new String[]{"Посмотреть истории","Добавить историю"},(d,i)->{
                         if(i==0){wantStories=true;cmd("stories");}else attachments.checkStory();
                     }).show()));
         bar.addView(ui.icon(R.drawable.ic_search,"Найти чат",()->{

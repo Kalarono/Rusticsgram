@@ -536,6 +536,7 @@ fn add(e: &mut Engine, id: i64, order: i64) {
 mod auto_download;
 mod cache;
 mod proxy_list;
+mod secret_media;
 mod sign_in;
 
 fn active() -> Engine {
