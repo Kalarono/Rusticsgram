@@ -27,7 +27,7 @@ import static org.junit.Assert.*;
 @Config(sdk=34, qualifiers="w320dp-h640dp-mdpi")
 public class MessageActionsTest {
     public static class Host extends ScreenTest.OfflineActivity {
-        JSONObject pin, media, selection, chooserRequest;
+        JSONObject pin, media, jump, selection, chooserRequest;
         String notice;
         @Override void notice(String text){notice=text;}
         @Override void cmd(String command,Object... fields){
@@ -35,6 +35,7 @@ public class MessageActionsTest {
             else if(command.equals("selection"))selection=obj(fields);
             else if(command.equals("recipientsSearch"))chooserRequest=obj(fields);
             else if(command.equals("sharedMedia"))media=obj(fields);
+            else if(command.equals("sharedMediaJump"))jump=obj(fields);
             else super.cmd(command,fields);
         }
     }
@@ -330,11 +331,31 @@ public class MessageActionsTest {
         assertEquals("Удаление не подтверждено",host.notice);
     }
 
-    @Test public void opensPinnedMessagesDirectlyFromChatMenu(){
+    @Test public void opensPinnedMessagesFromChatMenuAndJumpsToTheRefreshedRow(){
         tap("Действия с чатом");
         choose("Закреплённые сообщения");
         assertEquals("pinned",host.media.optString("category"));
         assertEquals(77,host.media.optLong("chat"));
         assertEquals(3,host.media.optLong("generation"));
+        long token=host.media.optLong("token");
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        SharedMedia pins=ReflectionHelpers.getField(room,"sharedMedia");
+        ListView results=ReflectionHelpers.getField(pins,"items");
+        JSONArray old=new JSONArray().put(obj("id",12,"text","Первое"));
+        host.onEvent(obj("event","sharedMedia","chat",77,"generation",3,"category","pinned",
+            "token",token,"items",old));
+        assertTrue(results.getItemAtPosition(0).toString().startsWith("Первое"));
+        host.onEvent(obj("event","sharedMedia","chat",77,"generation",3,"category","pinned",
+            "token",token,"items",old,"loading",true));
+        assertFalse(results.isEnabled());
+        host.onEvent(obj("event","sharedMedia","chat",77,"generation",3,"category","pinned",
+            "token",token,"items",new JSONArray().put(obj("id",23,"text","Второе"))));
+        host.onEvent(obj("event","sharedMedia","chat",77,"generation",3,"category","pinned",
+            "token",token-1,"items",old));
+        assertTrue(results.isEnabled());
+        assertTrue(results.getItemAtPosition(0).toString().startsWith("Второе"));
+        assertTrue(results.performItemClick(results.getAdapter().getView(0,null,results),0,0));
+        assertEquals(23,host.jump.optLong("id"));
+        assertEquals(token,host.jump.optLong("token"));
     }
 }

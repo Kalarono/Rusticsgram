@@ -1067,6 +1067,8 @@ impl Engine {
             "updateMessageIsPinned" if id == self.chat => {
                 if u["is_pinned"] == false {
                     self.remove_pins(std::slice::from_ref(&u["message_id"]));
+                } else if u["is_pinned"] == true {
+                    self.note_new_pin(n(&u["message_id"]));
                 }
                 if let Some(row) = self.history.rows.get_mut(&n(&u["message_id"])) {
                     row["pinned"] = json!(u["is_pinned"] == true);
@@ -1122,6 +1124,7 @@ impl Engine {
         }
         self.flush_comments();
         self.flush_forum();
+        self.flush_pins();
         if self.dirty_list && self.chat == 0 && self.auth == "Ready" {
             let mut list: Vec<&V>;
             if self.query.is_empty() {

@@ -5,8 +5,10 @@ pub(super) struct SharedMedia {
     serial: u64,
     token: i64,
     category: String,
+    from: i64,
     next: i64,
     loading: bool,
+    pins_changed: bool,
     items: Vec<V>,
     removed_pins: Vec<i64>,
 }
@@ -73,10 +75,30 @@ impl Engine {
         self.shared_media.serial = self.shared_media.serial.wrapping_add(1);
         self.shared_media.token = 0;
         self.shared_media.category.clear();
+        self.shared_media.from = 0;
         self.shared_media.next = 0;
         self.shared_media.loading = false;
+        self.shared_media.pins_changed = false;
         self.shared_media.items.clear();
         self.shared_media.removed_pins.clear();
+    }
+
+    pub(super) fn note_new_pin(&mut self, id: i64) {
+        let view = &mut self.shared_media;
+        if view.category == "pinned"
+            && id > 0
+            && (view.from == 0 || id <= view.from)
+            && !view.items.iter().any(|item| item["id"] == id)
+        {
+            // The update has no topic or preview. Re-query this page once per batch.
+            view.pins_changed = true;
+        }
+    }
+
+    pub(super) fn flush_pins(&mut self) {
+        if self.shared_media.pins_changed && !self.shared_media.loading {
+            self.shared_media_page(self.shared_media.from);
+        }
     }
 
     pub(super) fn remove_pins(&mut self, ids: &[V]) {
@@ -153,7 +175,10 @@ impl Engine {
             return;
         };
         self.shared_media.serial = self.shared_media.serial.wrapping_add(1);
+        self.shared_media.from = from;
+        self.shared_media.next = from; // Retry the same page if refreshing it fails.
         self.shared_media.loading = true;
+        self.shared_media.pins_changed = false;
         self.shared_media.removed_pins.clear();
         self.send(json!({"@type":"searchChatMessages", "chat_id":self.chat,
             "topic_id":self.topic_key(), "query":"", "sender_id":null,
@@ -181,6 +206,10 @@ impl Engine {
             return;
         }
         self.shared_media.loading = false;
+        if self.shared_media.pins_changed {
+            // A newer pin arrived while this page was in flight. Wait for the refresh.
+            return;
+        }
         if ty(u) != "foundChatMessages" {
             self.shared_media_event("Не удалось загрузить. Повторите попытку.");
             return;
@@ -259,6 +288,77 @@ mod tests {
         assert!(e.requests.is_empty());
         command(&mut e, "sharedMediaJump", 2, "pinned", 5);
         assert_eq!(e.requests.last().unwrap()["from_message_id"], 5);
+    }
+
+    #[test]
+    fn incoming_pins_refresh_the_open_page_once_and_ignore_stale_results() {
+        let mut e = engine();
+        e.chats.insert(77, json!({"id":77,"secret":0}));
+        let pin = |chat: i64, id: i64| {
+            json!({"@type":"updateMessageIsPinned",
+            "chat_id":chat,"message_id":id,"is_pinned":true})
+        };
+        command(&mut e, "sharedMedia", 1, "pinned", 0);
+        let req = e.requests.pop().unwrap();
+        result(&mut e, &req, json!([]), 0);
+        e.flush();
+        e.update(&pin(77, 9));
+        e.update(&pin(77, 8));
+        e.flush();
+        assert_eq!(e.requests.len(), 1);
+        let refresh = e.requests.pop().unwrap();
+        assert_eq!(refresh["filter"]["@type"], "searchMessagesFilterPinned");
+        assert_eq!(refresh["from_message_id"], 0);
+        e.update(&pin(77, 10));
+        e.flush();
+        assert!(e.requests.is_empty(), "one page request at a time");
+        result(&mut e, &refresh, json!([]), 0);
+        let events = e.flush();
+        assert!(!events
+            .iter()
+            .any(|v| v["event"] == "sharedMedia" && v["loading"] == false));
+        let latest = e.requests.pop().unwrap();
+        result(
+            &mut e,
+            &latest,
+            json!([{"id":10,"chat_id":77,"is_pinned":true}]),
+            7,
+        );
+        assert_eq!(e.shared_media.items[0]["id"], 10);
+        command(&mut e, "sharedMediaNext", 1, "pinned", 0);
+        let older = e.requests.pop().unwrap();
+        result(&mut e, &older, json!([]), 0);
+        e.update(&pin(77, 6));
+        e.flush();
+        let page = e.requests.pop().unwrap();
+        assert_eq!(page["from_message_id"], 7);
+        e.update(&json!({"@type":"error","@extra":page["@extra"],"code":500}));
+        command(&mut e, "sharedMediaNext", 1, "", 0);
+        let retry = e.requests.pop().unwrap();
+        assert_eq!(retry["from_message_id"], 7);
+        result(
+            &mut e,
+            &retry,
+            json!([{"id":6,"chat_id":77,"is_pinned":true}]),
+            0,
+        );
+        e.update(&pin(88, 5));
+        e.update(&pin(77, 15));
+        e.flush();
+        assert!(
+            e.requests.is_empty(),
+            "unrelated chat or newer than this page"
+        );
+        e.update(&pin(77, 5));
+        command(&mut e, "sharedMediaClose", 1, "", 0);
+        e.flush();
+        assert!(e.requests.is_empty());
+        command(&mut e, "sharedMedia", 2, "media", 0);
+        let media = e.requests.pop().unwrap();
+        e.update(&pin(77, 9));
+        result(&mut e, &media, json!([]), 0);
+        e.flush();
+        assert!(e.requests.is_empty(), "other media tabs do not follow pins");
     }
 
     #[test]

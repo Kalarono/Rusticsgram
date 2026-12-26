@@ -650,6 +650,17 @@ fn pinned_search_and_message_actions_follow_the_selected_topic() {
         &json!({"@type":"foundChatMessages","messages":[item,other],"@extra":search["@extra"]}),
     );
     assert_eq!(array(&e.events.last().unwrap()["items"]).len(), 1);
+    e.update(
+        &json!({"@type":"updateMessageIsPinned","chat_id":77,"message_id":13,"is_pinned":true}),
+    );
+    e.flush();
+    let refresh = e.requests.pop().unwrap();
+    assert_eq!(refresh["filter"]["@type"], "searchMessagesFilterPinned");
+    assert_eq!(refresh["topic_id"], item["topic_id"]);
+    e.update(
+        &json!({"@type":"foundChatMessages","messages":[item,other],"@extra":refresh["@extra"]}),
+    );
+    assert_eq!(array(&e.events.last().unwrap()["items"]).len(), 1);
     e.command(
         &json!({"cmd":"pinMessage","id":12,"chat":77,"generation":generation,"pinned":false}),
     );
