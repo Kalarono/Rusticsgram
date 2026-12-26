@@ -87,6 +87,98 @@ public class PushDeliveryTest {
                 i->(Push.DISTRIBUTOR+"REGISTER").equals(i.getAction())).count();
     }
 
+    // A distributor can report NETWORK during registration. Once NEW_ENDPOINT
+    // has been received for this same token, the connector must ignore failures.
+    @Test public void delayedRegistrationErrorCannotInvalidateAnAnnouncedEndpoint(){
+        seed();
+        prefs.edit().putBoolean("push.registered",true).apply();
+        Push.refresh(app);
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+"REGISTRATION_FAILED")
+                .putExtra("token","old-token").putExtra("reason","NETWORK"));
+        assertTrue(Push.active(app));
+        assertEquals(ENDPOINT,prefs.getString("push.endpoint",""));
+        assertEquals("old-token",Push.token(app));
+        assertTrue(app.getSystemService(JobScheduler.class).getAllPendingJobs().isEmpty());
+        Shadow.<ShadowLooper>extract(Looper.getMainLooper()).idleFor(Duration.ofMinutes(2));
+        assertEquals(1,registrations());
+    }
+
+    @Test public void failedGatewayProbeDoesNotUndoTheDistributorsEarlierAnnouncement(){
+        seed();
+        prefs.edit().putString("push.app",Push.EMBEDDED).apply();
+        ReflectionHelpers.callStaticMethod(Push.class,"checkFailed",
+                from(Context.class,app),from(String.class,"old-revision"),from(String.class,"Timeout"));
+        assertFalse(prefs.contains("push.endpoint"));
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+"REGISTRATION_FAILED")
+                .putExtra("token","old-token").putExtra("reason","NETWORK"));
+        assertEquals("old-token",Push.token(app));
+        assertTrue(app.getSystemService(JobScheduler.class).getAllPendingJobs().isEmpty());
+        Push.disconnect(app);
+        prefs.edit().putString("push.app",PROVIDER).putString("push.token","another").apply();
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+"REGISTRATION_FAILED")
+                .putExtra("token","another").putExtra("reason","NETWORK"));
+        assertNotEquals("another",Push.token(app));
+        assertEquals(30000,pendingRetry().getMinLatencyMillis());
+    }
+
+    private Runnable refuseScheduling(){
+        org.robolectric.shadows.ShadowJobScheduler scheduler=Shadow.extract(app.getSystemService(JobScheduler.class));
+        int id=ReflectionHelpers.getStaticField(Push.class,"RETRY_JOB");
+        scheduler.failOnJob(id);
+        return ()->ReflectionHelpers.<java.util.Set<Integer>>getField(scheduler,"jobsToFail").remove(id);
+    }
+
+    @Test public void aRejectedSystemJobIsReofferedOnForegroundWithoutResettingTheDeadline(){
+        seed();
+        Runnable accept=refuseScheduling();
+        Push.registrationRejected(app,true,90);
+        assertTrue(app.getSystemService(JobScheduler.class).getAllPendingJobs().isEmpty());
+        ShadowLooper clock=Shadow.extract(Looper.getMainLooper());
+        clock.idleFor(Duration.ofSeconds(25));
+        accept.run();
+        client.attach(event->{});
+        JobInfo job=pendingRetry();
+        assertEquals(65000,job.getMinLatencyMillis());
+        assertEquals(0,registrations());
+        clock.idleFor(Duration.ofSeconds(66));
+        runJob(job);
+        assertEquals(1,registrations());
+    }
+
+    @Test public void coldStartRestoresARejectedDistributorJobWithoutAnEarlyRegistration(){
+        seed();
+        prefs.edit().remove("push.endpoint").apply();
+        Runnable accept=refuseScheduling();
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+"REGISTRATION_FAILED")
+                .putExtra("token","old-token").putExtra("reason","NETWORK"));
+        assertTrue(app.getSystemService(JobScheduler.class).getAllPendingJobs().isEmpty());
+        loseProcessTimer();
+        ShadowLooper clock=Shadow.extract(Looper.getMainLooper());
+        clock.idleFor(Duration.ofSeconds(12));
+        accept.run();
+        Push.refresh(app);
+        assertEquals(0,registrations());
+        JobInfo job=pendingRetry();
+        assertEquals(18000,job.getMinLatencyMillis());
+        clock.idleFor(Duration.ofSeconds(19));
+        runJob(job);
+        assertEquals(1,registrations());
+    }
+
+    @Test public void rejectedDistributorJobStillRetriesOnceIfTheProcessWasGoneUntilAfterTheDeadline(){
+        seed();
+        prefs.edit().remove("push.endpoint").apply();
+        refuseScheduling();
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+"REGISTRATION_FAILED")
+                .putExtra("token","old-token").putExtra("reason","NETWORK"));
+        loseProcessTimer();
+        ShadowLooper clock=Shadow.extract(Looper.getMainLooper());
+        clock.idleFor(Duration.ofSeconds(60));
+        Push.refresh(app);
+        assertFalse(prefs.contains("push.wake.ticket"));
+        assertEquals(1,registrations());
+    }
+
     @Test public void systemRetrySurvivesProcessLossAndConsumesOnlyOneTicket(){
         seed();
         Push.registrationRejected(app,true,90);
