@@ -74,6 +74,8 @@ pub struct Engine {
     params: V,
     foreground: bool,
     alerts: bool,
+    // TDLib has separate subscriptions for Simple Push and Web Push.
+    pending_push: [Option<V>; 2],
     inbox_started: bool,
     network_paused: bool,
     idle_requested: bool,
@@ -267,6 +269,7 @@ impl Engine {
             self.diagnostics_invalidate();
         }
         if self.auth == "Ready" && ty(a) != "authorizationStateReady" {
+            self.pending_push = Default::default();
             self.me = 0;
             self.stop_music();
             self.leave();
@@ -780,14 +783,21 @@ impl Engine {
                 self.configure_alerts();
             }
             "push" if value.is_empty() || value.starts_with("https://") => {
-                let device = if c["web"]==true {
+                let web = c["web"]==true;
+                let tag = json!(["push",c["token"],c["revision"],value.is_empty(),web]);
+                let pending = &mut self.pending_push[usize::from(web)];
+                if pending.as_ref() == Some(&tag) {
+                    return;
+                }
+                *pending = Some(tag.clone());
+                let device = if web {
                     json!({"@type":"deviceTokenWebPush","endpoint":value,
                         "p256dh_base64url":s(&c["publicKey"]),"auth_base64url":s(&c["authKey"])})
                 } else {
                     json!({"@type":"deviceTokenSimplePush","endpoint":value})
                 };
                 self.send(json!({"@type":"registerDevice","device_token":device,
-                    "other_user_ids":[],"@extra":["push",c["token"],c["revision"]]}));
+                    "other_user_ids":[],"@extra":tag}));
             }
             "call" => {
                 let r=&c["request"];

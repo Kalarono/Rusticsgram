@@ -176,12 +176,35 @@ public class PushDeliveryTest {
         prefs.edit().putString("push.endpoint",replacement).putBoolean("push.verified",true)
                 .putString("push.revision","new").apply();
         Push.registerEndpoint(app);
+        assertEquals(before+1,captured().size());
+        reply("",old.optString("revision"));
+        assertEquals(before+2,captured().size());
         reply("old-token","new");
         reply("",old.optString("revision"));
         Push.resumeForProfile(app);
         for(int i=before+1;i<captured().size();i++)assertEquals(replacement,captured().get(i).getString("value"));
         assertTrue(captured().size()>=before+2);
         assertTrue(Push.active(app));
+    }
+
+    @Test @Config(shadows=Capture.class)
+    public void anUnconfirmedRetirementNeverReregistersAnObsoleteGatewayOrClaimsSuccess(){
+        deliver(obj("event","auth","stage","Ready"),client.epoch());
+        replaceRegisteredGateway();
+        JSONObject old=captured().get(0);
+        deliver(obj("event","push","ok",false,"retryable",true,"retryAfter",75,
+                "token","","revision",old.optString("revision")),client.epoch());
+        assertTrue(prefs.getString("push.status","").contains("не подтвердил"));
+        assertFalse(Push.active(app));
+        Push.resumeForProfile(app);
+        assertEquals(1,captured().size());
+        reply("",old.optString("revision"));
+        assertTrue(prefs.getString("push.status","").contains("не подтвердил"));
+        assertFalse(prefs.contains("push.endpoint"));
+        seed();
+        Push.registerEndpoint(app);
+        assertEquals(1,captured().size());
+        assertEquals(75000,pendingRetry().getMinLatencyMillis());
     }
 
     @Test @Config(shadows=Capture.class)
