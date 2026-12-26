@@ -5,9 +5,12 @@ pub(super) struct SharedMedia {
     serial: u64,
     token: i64,
     category: String,
+    from: i64,
     next: i64,
     loading: bool,
+    pins_changed: bool,
     items: Vec<V>,
+    removed_pins: Vec<i64>,
 }
 
 fn filter(category: &str) -> Option<&'static str> {
@@ -17,6 +20,7 @@ fn filter(category: &str) -> Option<&'static str> {
         "links" => Some("searchMessagesFilterUrl"),
         "audio" => Some("searchMessagesFilterAudio"),
         "voice" => Some("searchMessagesFilterVoiceNote"),
+        "pinned" => Some("searchMessagesFilterPinned"),
         _ => None,
     }
 }
@@ -71,9 +75,51 @@ impl Engine {
         self.shared_media.serial = self.shared_media.serial.wrapping_add(1);
         self.shared_media.token = 0;
         self.shared_media.category.clear();
+        self.shared_media.from = 0;
         self.shared_media.next = 0;
         self.shared_media.loading = false;
+        self.shared_media.pins_changed = false;
         self.shared_media.items.clear();
+        self.shared_media.removed_pins.clear();
+    }
+
+    pub(super) fn note_new_pin(&mut self, id: i64) {
+        let view = &mut self.shared_media;
+        if view.category == "pinned"
+            && id > 0
+            && (view.from == 0 || id <= view.from)
+            && !view.items.iter().any(|item| item["id"] == id)
+        {
+            // The update has no topic or preview. Re-query this page once per batch.
+            view.pins_changed = true;
+        }
+    }
+
+    pub(super) fn flush_pins(&mut self) {
+        if self.shared_media.pins_changed && !self.shared_media.loading {
+            self.shared_media_page(self.shared_media.from);
+        }
+    }
+
+    pub(super) fn remove_pins(&mut self, ids: &[V]) {
+        let view = &mut self.shared_media;
+        if view.category != "pinned" {
+            return;
+        }
+        let before = view.items.len();
+        view.items.retain(|item| !ids.contains(&item["id"]));
+        // A pending page can still contain the old pin. Drop an obsolete page on mass unpin.
+        if view.loading {
+            if view.removed_pins.len() + ids.len() > WINDOW {
+                view.loading = false;
+                self.shared_media_event("Список закреплений изменился. Обновите его.");
+                return;
+            }
+            view.removed_pins.extend(ids.iter().map(n));
+        }
+        if view.items.len() != before {
+            self.shared_media_event("");
+        }
     }
 
     pub(super) fn shared_media_command(&mut self, c: &V) {
@@ -87,6 +133,14 @@ impl Engine {
         }
         match s(&c["cmd"]) {
             "sharedMedia" if filter(s(&c["category"])).is_some() => {
+                if c["category"] == "pinned"
+                    && !self
+                        .chats
+                        .get(&self.chat)
+                        .is_some_and(|chat| n(&chat["secret"]) == 0)
+                {
+                    return;
+                }
                 self.clear_shared_media();
                 self.shared_media.token = n(&c["token"]);
                 self.shared_media.category = s(&c["category"]).to_owned();
@@ -121,7 +175,11 @@ impl Engine {
             return;
         };
         self.shared_media.serial = self.shared_media.serial.wrapping_add(1);
+        self.shared_media.from = from;
+        self.shared_media.next = from; // Retry the same page if refreshing it fails.
         self.shared_media.loading = true;
+        self.shared_media.pins_changed = false;
+        self.shared_media.removed_pins.clear();
         self.send(json!({"@type":"searchChatMessages", "chat_id":self.chat,
             "topic_id":self.topic_key(), "query":"", "sender_id":null,
             "from_message_id":from, "offset":0, "limit":50, "filter":{"@type":filter},
@@ -148,6 +206,10 @@ impl Engine {
             return;
         }
         self.shared_media.loading = false;
+        if self.shared_media.pins_changed {
+            // A newer pin arrived while this page was in flight. Wait for the refresh.
+            return;
+        }
         if ty(u) != "foundChatMessages" {
             self.shared_media_event("Не удалось загрузить. Повторите попытку.");
             return;
@@ -157,6 +219,8 @@ impl Engine {
             let id = n(&m["id"]);
             if id > 0
                 && n(&m["chat_id"]) == self.chat
+                && (self.shared_media.category != "pinned"
+                    || (m["is_pinned"] == true && !self.shared_media.removed_pins.contains(&id)))
                 && self.matches_topic(&m["topic_id"])
                 && !items.iter().any(|v: &V| n(&v["id"]) == id)
             {
@@ -197,6 +261,143 @@ mod tests {
     fn result(e: &mut Engine, req: &V, messages: V, next: i64) {
         e.update(&json!({"@type":"foundChatMessages","@extra":req["@extra"],"messages":messages,"next_from_message_id":next}));
     }
+    #[test]
+    fn pinned_messages_use_the_current_chat_and_only_link_to_pinned_results() {
+        let mut e = engine();
+        command(&mut e, "sharedMedia", 1, "pinned", 0);
+        assert!(e.requests.is_empty(), "secret chats have no pinned list");
+        e.chats.insert(77, json!({"id":77,"secret":0}));
+        command(&mut e, "sharedMedia", 2, "pinned", 0);
+        let req = e.requests.pop().unwrap();
+        assert_eq!(req["filter"]["@type"], "searchMessagesFilterPinned");
+        assert_eq!(req["chat_id"], 77);
+        result(
+            &mut e,
+            &req,
+            json!([
+                {"id":5,"chat_id":77,"is_pinned":true,"content":{"@type":"messageText","text":{"text":"First"}}},
+                {"id":6,"chat_id":77,"is_pinned":false},
+                {"id":7,"chat_id":88,"is_pinned":true}
+            ]),
+            0,
+        );
+        let rows = &e.events.last().unwrap()["items"];
+        assert_eq!(array(rows).len(), 1);
+        assert_eq!(rows[0]["text"], "First");
+        command(&mut e, "sharedMediaJump", 2, "pinned", 6);
+        assert!(e.requests.is_empty());
+        command(&mut e, "sharedMediaJump", 2, "pinned", 5);
+        assert_eq!(e.requests.last().unwrap()["from_message_id"], 5);
+    }
+
+    #[test]
+    fn incoming_pins_refresh_the_open_page_once_and_ignore_stale_results() {
+        let mut e = engine();
+        e.chats.insert(77, json!({"id":77,"secret":0}));
+        let pin = |chat: i64, id: i64| {
+            json!({"@type":"updateMessageIsPinned",
+            "chat_id":chat,"message_id":id,"is_pinned":true})
+        };
+        command(&mut e, "sharedMedia", 1, "pinned", 0);
+        let req = e.requests.pop().unwrap();
+        result(&mut e, &req, json!([]), 0);
+        e.flush();
+        e.update(&pin(77, 9));
+        e.update(&pin(77, 8));
+        e.flush();
+        assert_eq!(e.requests.len(), 1);
+        let refresh = e.requests.pop().unwrap();
+        assert_eq!(refresh["filter"]["@type"], "searchMessagesFilterPinned");
+        assert_eq!(refresh["from_message_id"], 0);
+        e.update(&pin(77, 10));
+        e.flush();
+        assert!(e.requests.is_empty(), "one page request at a time");
+        result(&mut e, &refresh, json!([]), 0);
+        let events = e.flush();
+        assert!(!events
+            .iter()
+            .any(|v| v["event"] == "sharedMedia" && v["loading"] == false));
+        let latest = e.requests.pop().unwrap();
+        result(
+            &mut e,
+            &latest,
+            json!([{"id":10,"chat_id":77,"is_pinned":true}]),
+            7,
+        );
+        assert_eq!(e.shared_media.items[0]["id"], 10);
+        command(&mut e, "sharedMediaNext", 1, "pinned", 0);
+        let older = e.requests.pop().unwrap();
+        result(&mut e, &older, json!([]), 0);
+        e.update(&pin(77, 6));
+        e.flush();
+        let page = e.requests.pop().unwrap();
+        assert_eq!(page["from_message_id"], 7);
+        e.update(&json!({"@type":"error","@extra":page["@extra"],"code":500}));
+        command(&mut e, "sharedMediaNext", 1, "", 0);
+        let retry = e.requests.pop().unwrap();
+        assert_eq!(retry["from_message_id"], 7);
+        result(
+            &mut e,
+            &retry,
+            json!([{"id":6,"chat_id":77,"is_pinned":true}]),
+            0,
+        );
+        e.update(&pin(88, 5));
+        e.update(&pin(77, 15));
+        e.flush();
+        assert!(
+            e.requests.is_empty(),
+            "unrelated chat or newer than this page"
+        );
+        e.update(&pin(77, 5));
+        command(&mut e, "sharedMediaClose", 1, "", 0);
+        e.flush();
+        assert!(e.requests.is_empty());
+        command(&mut e, "sharedMedia", 2, "media", 0);
+        let media = e.requests.pop().unwrap();
+        e.update(&pin(77, 9));
+        result(&mut e, &media, json!([]), 0);
+        e.flush();
+        assert!(e.requests.is_empty(), "other media tabs do not follow pins");
+    }
+
+    #[test]
+    fn deleted_or_unpinned_messages_cannot_reappear_from_pending_pages() {
+        let mut e = engine();
+        e.chats.insert(77, json!({"id":77,"secret":0}));
+        command(&mut e, "sharedMedia", 1, "pinned", 0);
+        let req = e.requests.pop().unwrap();
+        e.update(
+            &json!({"@type":"updateMessageIsPinned","chat_id":77,"message_id":5,"is_pinned":false}),
+        );
+        e.update(&json!({"@type":"updateDeleteMessages","chat_id":77,"message_ids":[6,7],"from_cache":false}));
+        result(
+            &mut e,
+            &req,
+            json!([
+                {"id":5,"chat_id":77,"is_pinned":true},
+                {"id":6,"chat_id":77,"is_pinned":true},
+                {"id":7,"chat_id":77,"is_pinned":true},
+                {"id":8,"chat_id":77,"is_pinned":true},
+                {"id":9,"chat_id":77,"is_pinned":true}
+            ]),
+            0,
+        );
+        let rows = &e.events.last().unwrap()["items"];
+        assert_eq!(array(rows).len(), 2);
+        assert_eq!(rows[0]["id"], 8);
+        e.events.clear();
+        e.update(&json!({"@type":"updateDeleteMessages","chat_id":77,"message_ids":[8,9],"from_cache":false}));
+        assert_eq!(
+            e.events
+                .iter()
+                .filter(|v| v["event"] == "sharedMedia")
+                .count(),
+            1
+        );
+        assert_eq!(e.events.last().unwrap()["items"], json!([]));
+    }
+
     #[test]
     fn filters_and_secret_chat_use_empty_chat_search() {
         let mut e = engine();

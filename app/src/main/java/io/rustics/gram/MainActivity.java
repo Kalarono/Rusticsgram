@@ -160,6 +160,7 @@ public class MainActivity extends Activity implements Native.Listener {
     @Override public void onBackPressed(){back();}
     void back(){
         if(conversation!=null){
+            if(conversation.clearSelection())return;
             pauseMedia();
             conversation.pause();
             hideKeyboard();
@@ -586,23 +587,36 @@ public class MainActivity extends Activity implements Native.Listener {
             cmd("open","id",rows.getItemId(i));
         });
         chatList.setOnItemLongClickListener((l,v,i,id)->{
-            if(i>=rows.getCount())return false;
+            if(i<0 || i>=rows.getCount())return false;
             JSONObject chat=rows.getItem(i);
-            JSONArray positions=chat.optJSONArray("positions");
-            boolean archived=false;
-            if(positions!=null)for(int j=0;j<positions.length();j++){
-                JSONObject position=positions.optJSONObject(j);
-                if(position==null)continue;
-                JSONObject list=position.optJSONObject("list");
-                if(list!=null && list.optString("@type").equals("chatListArchive")
-                        && !position.optString("order","0").equals("0")){archived=true;break;}
-            }
-            final boolean restore=archived;
-            new AlertDialog.Builder(this).setItems(new String[]{restore?"Вернуть из архива":"В архив"},
-                    (dialog,which)->cmd("archiveChat","id",chat.optLong("id"),"restore",restore)).show();
+            if(chat==null)return false;
+            long chatId=chat.optLong("id");
+            int epoch=client.epoch();
+            long folder=lastList==null?Long.MIN_VALUE:lastList.optLong("folder",Long.MIN_VALUE);
+            Boolean pinState=lastQuery.isEmpty()?ChatPins.state(chat,folder):null;
+            boolean restore=ChatPins.position(chat,-1)!=null;
+            String archive=restore?"Вернуть из архива":"В архив";
+            String[] actions=pinState==null?new String[]{archive}:
+                    new String[]{pinState?"Открепить чат":"Закрепить чат",archive};
+            new AlertDialog.Builder(this).setItems(actions,(dialog,which)->{
+                if(epoch!=client.epoch() || !started || !screen.equals("list"))return;
+                JSONObject current=currentListChat(chatId);
+                if(current==null)return;
+                if(pinState!=null && which==0){
+                    if(lastQuery.isEmpty() && ChatPins.canApply(lastList,current,folder,pinState))
+                        cmd("pinChat","id",chatId,"folder",folder,"wasPinned",pinState);
+                }else if((ChatPins.position(current,-1)!=null)==restore){
+                    cmd("archiveChat","id",chatId,"restore",restore);
+                }
+            }).show();
             return true;
         });
         ui.flex(page,chatList);
+    }
+    private JSONObject currentListChat(long id){
+        if(rows==null || id==0)return null;
+        int index=rows.index(id);
+        return index<0?null:rows.getItem(index);
     }
     private void folderTab(String title,long id,long selected,JSONObject counts){
         long unread=counts==null?0:counts.optLong(Long.toString(id));
@@ -716,6 +730,7 @@ public class MainActivity extends Activity implements Native.Listener {
         lastList=e;
         folderTabs(e);
         JSONArray items=e.optJSONArray("items");
+        rows.setChatListContext(e.optLong("folder",Long.MIN_VALUE),e.optString("query"));
         if(filter==0)rows.set(items);
         else {
             JSONArray shown=new JSONArray();
@@ -867,7 +882,7 @@ public class MainActivity extends Activity implements Native.Listener {
                     conversation=new Conversation(this,page,chat);
                 }
                 conversation.render(e);break;
-            case "chatSearch":case "sharedMedia":
+            case "chatSearch":case "sharedMedia":case "selectionResult":case "selectionDeleteChoices":
             case "sent":case "typing":case "stickers":case "copied":case "forwardChoices":case "forwardResult":
             case "reactionChoices":case "reactionPeople":case "deleteChoices":case "stickerSets":
             case "emojiSets":case "emojiSet":case "scheduledList":case "scheduledCancelResult":case "scheduledMoveResult":

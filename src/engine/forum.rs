@@ -174,6 +174,8 @@ impl Engine {
 
     pub(super) fn open_topic(&mut self, id: i64) {
         self.clear_chat_search();
+        self.clear_shared_media();
+        self.selection = None;
         let Some(forum) = &mut self.forum else { return };
         let Some(topic) = forum.topics.get(&id) else {
             return;
@@ -186,6 +188,7 @@ impl Engine {
         forum.loading = false;
         forum.page_updates.clear();
         forum.count_requests.clear();
+        self.pending_pins.clear();
         self.generation += 1;
         self.history_page(0);
         self.dirty_history = true;
@@ -217,6 +220,8 @@ impl Engine {
 
     pub(super) fn back_from_topic(&mut self) -> bool {
         self.clear_chat_search();
+        self.clear_shared_media();
+        self.selection = None;
         let Some(forum) = &mut self.forum else {
             return false;
         };
@@ -226,6 +231,7 @@ impl Engine {
         forum.selected = 0;
         forum.count_requests.clear();
         forum.dirty = true;
+        self.pending_pins.clear();
         self.generation += 1;
         self.history = History::default();
         self.dirty_history = false;

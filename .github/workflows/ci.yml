@@ -62,7 +62,8 @@ jobs:
         run: ./gradlew --stacktrace -ProbolectricDir="$RUNNER_TEMP/robolectric" :app:testLiteDebugUnitTest :app:testCallsDebugUnitTest
 
       - name: Build preview APKs
-        run: ./gradlew --stacktrace :app:assembleLitePreview :app:assembleCallsPreview
+        # Compressing native libraries for both ABIs can exceed the local 768 MiB heap.
+        run: ./gradlew --stacktrace -Dorg.gradle.jvmargs="-Xmx1536m -Dfile.encoding=UTF-8" :app:assembleLitePreview :app:assembleCallsPreview
 
       - name: Verify both variants and both ABIs
         run: |

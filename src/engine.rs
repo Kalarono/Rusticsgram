@@ -1,17 +1,20 @@
 use crate::model::*;
 use serde_json::{json, Value as V};
 use std::collections::HashMap;
+mod chat_pins;
 mod chat_search;
 mod comments;
 mod forum;
 mod global_search;
 mod inline;
 mod markdown;
+mod message_pins;
 mod profile;
 mod recipients;
 mod reply_keyboard;
 mod schedule;
 mod scheduled_list;
+mod selection;
 mod shared_media;
 mod sponsored;
 #[cfg(test)]
@@ -55,6 +58,11 @@ pub struct Engine {
     comments: Option<comments::Thread>,
     history: History,
     chat_search: chat_search::ChatSearch,
+    pin_serial: u64,
+    pending_pins: HashMap<(i64, bool), u64>,
+    selection: Option<selection::Selection>,
+    selection_serial: u64,
+    last_selection_token: i64,
     recipients: recipients::Recipients,
     recipient_forward_serial: u64,
     shared_media: shared_media::SharedMedia,
@@ -127,6 +135,11 @@ impl Engine {
         );
     }
     fn clear_transient_views(&mut self) {
+        self.selection = None;
+        self.clear_panels();
+    }
+    fn clear_panels(&mut self) {
+        self.pending_pins.clear();
         self.global_reset();
         self.clear_chat_search();
         self.clear_shared_media();
@@ -207,6 +220,8 @@ impl Engine {
         self.send(req);
     }
     fn leave(&mut self) {
+        self.selection = None;
+        self.pending_pins.clear();
         self.clear_chat_search();
         self.clear_shared_media();
         self.global_search.pending = None;
@@ -481,7 +496,8 @@ impl Engine {
                 self.foreground = c["active"]==true;
                 if self.auth=="Ready" { self.online(); self.start_inbox(); }
                 if !self.foreground {
-                    self.clear_transient_views();
+                    self.pause_selection();
+                    self.clear_panels();
                     self.cancel_media();
                 }
             }
@@ -601,6 +617,9 @@ impl Engine {
                 self.dirty_list=true;
                 self.send(json!({"@type":"searchPublicChat","username":name,"@extra":["public",self.query]}));
             }
+            "pinChat" => self.pin_chat(c),
+            "pinMessage" => self.pin_message(c),
+            "selection" => self.selection_command(c),
             "archiveChat" if self.foreground && self.auth=="Ready" && id!=0 => {
                 if let Some(chat)=self.chats.get(&id) {
                     let archived=array(&chat["positions"]).iter().any(|position|
@@ -720,14 +739,13 @@ impl Engine {
                 self.send(json!({"@type":"getMessageProperties","chat_id":self.chat,"message_id":id,"@extra":["deleteConfirm",self.generation,id,self.chat,c["revoke"]]}));
             }
             "forwardList" if self.foreground && self.chat!=0 && self.chat==n(&c["chat"]) && self.history.rows.contains_key(&id) => {
-                if self.chats.get(&self.chat).is_some_and(|chat| n(&chat["secret"])!=0) { self.error("Пересылка из секретного чата недоступна"); return; }
+                if !self.export_allowed() { self.error("Пересылка из этого чата недоступна"); return; }
                 self.events.push(json!({"event":"forwardChoices","chat":self.chat,"message":id,"generation":self.generation}));
             }
             "forward" if self.foreground && self.chat!=0 && self.chat==n(&c["chat"]) && self.generation as i64==n(&c["generation"]) && self.history.rows.contains_key(&id) => {
                 let target=n(&c["target"]);
-                let source_ok=self.chats.get(&self.chat).is_some_and(|chat|n(&chat["secret"])==0);
                 let row=&self.history.rows[&id];
-                if !source_ok || row["timed"]==true || row["ephemeral"]==true || row["pending"]==true {
+                if !self.export_allowed() || row["timed"]==true || row["ephemeral"]==true || row["pending"]==true {
                     self.error("Пересылка недоступна"); return;
                 }
                 self.recipient_forward(target,id);
