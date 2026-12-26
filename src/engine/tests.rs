@@ -1873,7 +1873,7 @@ fn background_start_stays_offline_and_registers_only_selected_endpoint() {
     assert_eq!(e.requests.last().unwrap()["device_token"]["endpoint"], "");
 }
 #[test]
-fn push_registration_only_retries_server_errors() {
+fn push_registration_retries_rate_limits_and_server_errors() {
     let mut e = active();
     for (code, retryable) in [
         (500, true),
@@ -1881,11 +1881,18 @@ fn push_registration_only_retries_server_errors() {
         (400, false),
         (401, false),
         (403, false),
-        (429, false),
+        (429, true),
     ] {
         e.update(&json!({"@type":"error","code":code,"message":"synthetic","@extra":["push","token","revision"]}));
         assert_eq!(e.flush()[0]["retryable"], retryable, "error {code}");
     }
+    e.update(
+        &json!({"@type":"error","code":429,"message":"Too Many Requests: retry after 90",
+        "@extra":["push","token","revision"]}),
+    );
+    let response = e.flush().pop().unwrap();
+    assert_eq!(response["retryAfter"], 90);
+    assert!(!response.to_string().contains("Too Many Requests"));
 }
 #[test]
 fn deletion_checks_permissions_again_and_ignores_stale_chat() {

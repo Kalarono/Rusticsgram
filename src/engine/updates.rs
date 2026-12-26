@@ -472,10 +472,23 @@ impl Engine {
             return;
         }
         if tag == "push" {
-            let retryable = ty(u) == "error" && (500..600).contains(&n(&u["code"]));
-            self.events
-                .push(json!({"event":"push","ok":ty(u)=="pushReceiverId",
-                "retryable":retryable,"token":extra[1],"revision":extra[2]}));
+            let code = n(&u["code"]);
+            let retryable = ty(u) == "error" && matches!(code, 429 | 500..=599);
+            let mut event = json!({"event":"push","ok":ty(u)=="pushReceiverId",
+                "retryable":retryable,"token":extra[1],"revision":extra[2]});
+            if retryable && code == 429 {
+                // TDLib returns "Too Many Requests: retry after N". Never
+                // expose the rest of the server message to Android.
+                let message = s(&u["message"]).to_ascii_lowercase();
+                if let Some(seconds) = message
+                    .split_once("retry after ")
+                    .and_then(|(_, tail)| tail.split_whitespace().next())
+                    .and_then(|number| number.parse::<u32>().ok())
+                {
+                    event["retryAfter"] = json!(seconds);
+                }
+            }
+            self.events.push(event);
             return;
         }
         if matches!(

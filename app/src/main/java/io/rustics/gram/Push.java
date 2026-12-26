@@ -133,7 +133,7 @@ public final class Push extends BroadcastReceiver {
             },delay);
         }
     }
-    static void registrationRejected(Context c,boolean retryable){
+    static void registrationRejected(Context c,boolean retryable,long retryAfterSeconds){
         SharedPreferences p=prefs(c);
         p.edit().remove("push.registered").apply();
         if(!retryable){
@@ -147,7 +147,8 @@ public final class Push extends BroadcastReceiver {
         p.edit().putInt("push.server.retry",attempt).apply();
         retryingRevision=revision;
         Context app=c.getApplicationContext();
-        long delay=Math.min(900000L,2000L << (attempt-1));
+        long backoff=Math.min(900000L,2000L << (attempt-1));
+        long delay=Math.max(backoff,1000L*Math.min(0xffffffffL,Math.max(0L,retryAfterSeconds)));
         main.postDelayed(()->{
             if(revision.equals(retryingRevision))retryingRevision="";
             SharedPreferences current=prefs(app);
@@ -159,6 +160,7 @@ public final class Push extends BroadcastReceiver {
     static void registerEndpoint(Context c){
         String url=prefs(c).getString("push.endpoint","");
         SharedPreferences p=prefs(c);
+        if(!retryingRevision.isEmpty() && retryingRevision.equals(p.getString("push.revision","")))return;
         if(token(c).isEmpty() || !validEndpoint(url) || p.getBoolean("push.unavailable",false)
                 || p.getBoolean("push.server.blocked",false))return;
         if(web(c) && (!p.getBoolean("push.verified",false) || !WebPush.gateway(url)))return;

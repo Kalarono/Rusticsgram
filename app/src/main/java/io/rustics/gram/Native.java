@@ -223,7 +223,7 @@ final class Native {
                     idleLater(15000);
                 }else {
                     boolean retryable=e.optBoolean("retryable",false);
-                    Push.registrationRejected(app,retryable);
+                    Push.registrationRejected(app,retryable,e.optLong("retryAfter",0));
                     Push.status(app,retryable?"Telegram временно недоступен. Повторим регистрацию позже":
                             "Telegram отклонил регистрацию. Выберите доставку заново");
                 }
@@ -294,7 +294,10 @@ final class Native {
             MusicService.stopAll();
             submit(obj("cmd","musicStop","session",e.optLong("session")));
         }
-        else if (type.equals("sent")) deferredSent=e;
+        // Only the newest submission can still own the visible composer.
+        // Replies from previously open rooms may complete in reverse order.
+        else if (type.equals("sent") && (deferredSent==null ||
+                e.optLong("token")>deferredSent.optLong("token"))) deferredSent=e;
         else if (type.equals("selectionResult") && e.optBoolean("receipt") && e.isNull("text"))
             deferredSelection=e;
         else if (type.equals("call")) {

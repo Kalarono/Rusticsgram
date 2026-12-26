@@ -162,6 +162,35 @@ public class PushDeliveryTest {
         assertFalse(Push.active(app));
     }
 
+    @Test public void laterReceiptForAnOldChatCannotReplaceTheCurrentDraftReceipt(){
+        // The composer assigns monotonically increasing submission tokens.
+        deliver(obj("event","sent","chat",22,"token",91,"ok",true),client.epoch());
+        deliver(obj("event","sent","chat",11,"token",90,"ok",false),client.epoch());
+        java.util.List<JSONObject> visible=new java.util.ArrayList<>();
+        client.attach(event->{if("sent".equals(event.optString("event")))visible.add(event);});
+        assertEquals(1,visible.size());
+        assertEquals(22,visible.get(0).optLong("chat"));
+        assertEquals(91,visible.get(0).optLong("token"));
+        assertTrue(visible.get(0).optBoolean("ok"));
+        client.attach(visible::add);
+        assertEquals(1,visible.size());
+    }
+
+    @Test public void telegramRateLimitWaitsBeforeRetryAndDoesNotBlockTheProvider(){
+        seed();
+        deliver(obj("event","push","ok",false,"retryable",true,"retryAfter",90,
+                "token","old-token","revision","old-revision"),client.epoch());
+        assertFalse(prefs.getBoolean("push.server.blocked",false));
+        ShadowLooper clock=Shadow.extract(Looper.getMainLooper());
+        ShadowApplication appShadow=Shadow.extract(app);
+        clock.idleFor(Duration.ofSeconds(89));
+        assertFalse(appShadow.getBroadcastIntents().stream().anyMatch(
+                i->(Push.DISTRIBUTOR+"REGISTER").equals(i.getAction())));
+        clock.idleFor(Duration.ofSeconds(2));
+        assertTrue(appShadow.getBroadcastIntents().stream().anyMatch(
+                i->(Push.DISTRIBUTOR+"REGISTER").equals(i.getAction())));
+    }
+
     @Test public void rejectedTelegramRegistrationRequestsTheEndpointAgain(){
         seed();
         deliver(obj("event","push","ok",false,"retryable",true,"token","old-token","revision","old-revision"),0);
