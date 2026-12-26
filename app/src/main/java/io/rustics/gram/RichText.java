@@ -5,8 +5,12 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Canvas;
+import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
+import android.graphics.RectF;
 import android.graphics.Region;
 import android.graphics.Typeface;
 import android.net.Uri;
@@ -59,6 +63,9 @@ final class RichText {
 
     static class EmojiImage extends ReplacementSpan {
         final String id;
+        private final RectF bounds=new RectF();
+        private PorterDuffColorFilter tint;
+        private int tintColor;
         final java.lang.ref.WeakReference<TextView> view;
         EmojiImage(TextView view,String id){this.view=new java.lang.ref.WeakReference<>(view);this.id=id;}
         @Override public int getSize(Paint paint,CharSequence text,int start,int end,Paint.FontMetricsInt fm){
@@ -66,12 +73,21 @@ final class RichText {
         }
         @Override public void draw(Canvas canvas,CharSequence text,int start,int end,float x,int top,int y,int bottom,Paint paint){
             TextView target=view.get();
-            android.graphics.Bitmap image=target==null?null:EmojiThumb.get(target,id);
+            EmojiThumb.Image image=target==null?null:EmojiThumb.get(target,id);
             if(image==null){canvas.drawText(text,start,end,x,y,paint);return;}
             float size=getSize(paint,text,start,end,null);
-            Paint.FontMetrics metrics=paint.getFontMetrics();
-            float imageTop=y+(metrics.ascent+metrics.descent-size)/2;
-            canvas.drawBitmap(image,null,new android.graphics.RectF(x,imageTop,x+size,imageTop+size),paint);
+            float imageTop=y+(paint.ascent()+paint.descent()-size)/2;
+            bounds.set(x,imageTop,x+size,imageTop+size);
+            ColorFilter previous=paint.getColorFilter();
+            if(image.repaint){
+                if(tint==null || tintColor!=paint.getColor()){
+                    tintColor=paint.getColor();
+                    tint=new PorterDuffColorFilter(tintColor,PorterDuff.Mode.SRC_IN);
+                }
+                paint.setColorFilter(tint);
+            }
+            try{canvas.drawBitmap(image.current(),null,bounds,paint);}
+            finally{if(image.repaint)paint.setColorFilter(previous);}
         }
     }
     static boolean hasEmoji(TextView view,String id){

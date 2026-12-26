@@ -284,6 +284,18 @@ impl Engine {
         let extra = &u["@extra"];
         let tag = s(&extra[0]);
         let key = n(&extra[1]);
+        if matches!(ty(u), "file" | "error") {
+            if let Some(index) = self
+                .file_consumers
+                .iter()
+                .position(|(_, pending)| pending == extra)
+            {
+                self.file_consumers.swap_remove(index);
+            } else if tag == "emojiThumbFile" && extra[7] == true {
+                // Cancellation already completed this request on the UI.
+                return;
+            }
+        }
         if tag == "album" {
             self.album_response(u);
             return;
@@ -561,8 +573,12 @@ impl Engine {
                     .iter()
                     .find(|st| n(&st["full_type"]["custom_emoji_id"]) == n(&extra[2]));
                 if let Some((file, format)) = sticker.and_then(|st| emoji_asset(st, s(&extra[3]))) {
+                    let repaint =
+                        sticker.is_some_and(|st| st["full_type"]["needs_repainting"] == true);
+                    let motion = extra[3] == "motion"
+                        && matches!(format, "stickerFormatTgs" | "stickerFormatWebm");
                     self.send(json!({"@type":"downloadFile","file_id":file,"priority":1,"offset":0,"limit":EMOJI_LIMIT,"synchronous":true,
-                        "@extra":["emojiThumbFile",extra[1],extra[2],format,extra[4],file]}));
+                        "@extra":["emojiThumbFile",extra[1],extra[2],format,extra[4],file,repaint,motion]}));
                 } else {
                     self.events.push(
                         json!({"event":"emojiThumb","token":extra[1],"emoji":extra[2],"path":""}),
@@ -580,7 +596,7 @@ impl Engine {
                     ""
                 };
                 self.events.push(
-                    json!({"event":"emojiThumb","token":extra[1],"emoji":extra[2],"path":path,"format":extra[3]}),
+                    json!({"event":"emojiThumb","token":extra[1],"emoji":extra[2],"path":path,"format":extra[3],"repaint":extra[6]==true}),
                 );
             }
             "reactionPeople"

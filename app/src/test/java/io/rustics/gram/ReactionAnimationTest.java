@@ -3,6 +3,8 @@ package io.rustics.gram;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
 import android.media.MediaMetadataRetriever;
 import android.os.PowerManager;
 import android.provider.Settings;
@@ -69,16 +71,25 @@ public class ReactionAnimationTest {
         EmojiThumb.reset();
     }
 
+    private static Bitmap image(TextView view,String id){
+        EmojiThumb.Image image=EmojiThumb.get(view,id);
+        return image==null?null:image.current();
+    }
+
     private Object request(){
         Map<String,?> requests=ReflectionHelpers.getStaticField(EmojiThumb.class,"requests");
         return requests.get(ID);
     }
 
     private void deliver(File file,String format) throws Exception {
+        deliver(file,format,false);
+    }
+
+    private void deliver(File file,String format,boolean repaint) throws Exception {
         Object request=request();
         assertNotNull(request);
         long token=ReflectionHelpers.getField(request,"token");
-        EmojiThumb.deliver(obj("emoji",ID,"token",token,"path",file.getAbsolutePath(),"format",format));
+        EmojiThumb.deliver(obj("emoji",ID,"token",token,"path",file.getAbsolutePath(),"format",format,"repaint",repaint));
         long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
         while(request()!=null && System.nanoTime()<end){
             Thread.sleep(10);
@@ -94,9 +105,9 @@ public class ReactionAnimationTest {
     }
 
     @Test public void scrollingAndReducedMotionKeepAStillImageAndReleaseTheSlot() throws Exception {
-        assertNull(EmojiThumb.get(view,ID));
+        assertNull(image(view,ID));
         deliver(StickerAnimationTest.animatedSticker(files),"stickerFormatTgs");
-        assertNotNull(EmojiThumb.get(view,ID));
+        assertNotNull(image(view,ID));
         MotionSettings.scrolling(true);
         try {
             assertStill();
@@ -116,30 +127,30 @@ public class ReactionAnimationTest {
 
     private void assertStill(){
         ShadowLooper.idleMainLooper();
-        Bitmap still=EmojiThumb.get(view,ID);
+        Bitmap still=image(view,ID);
         assertNotNull(still);
         ShadowLooper.idleMainLooper(250,TimeUnit.MILLISECONDS);
-        assertSame(still,EmojiThumb.get(view,ID));
+        assertSame(still,image(view,ID));
         assertEquals(0,(int)ReflectionHelpers.getStaticField(ReactionText.class,"active"));
     }
 
     private void assertAnimated(){
         ShadowLooper.idleMainLooper();
-        Bitmap frame=EmojiThumb.get(view,ID);
+        Bitmap frame=image(view,ID);
         ShadowLooper.idleMainLooper(250,TimeUnit.MILLISECONDS);
-        assertNotSame(frame,EmojiThumb.get(view,ID));
+        assertNotSame(frame,image(view,ID));
     }
 
     @Test public void savingPowerFromFirstDisplayDoesNotFetchMotionOrPoisonTheNextTry() throws Exception {
         saver(true);
-        assertNull(EmojiThumb.get(view,ID));
+        assertNull(image(view,ID));
         Object still=request();
         assertTrue((boolean)ReflectionHelpers.getField(still,"reaction"));
         assertFalse((boolean)ReflectionHelpers.getField(still,"animate"));
         long token=ReflectionHelpers.getField(still,"token");
         EmojiThumb.deliver(obj("emoji",ID,"token",token,"path",""));
         saver(false);
-        assertNull(EmojiThumb.get(view,ID));
+        assertNull(image(view,ID));
         assertTrue((boolean)ReflectionHelpers.getField(request(),"animate"));
         EmojiThumb.deliver(obj("emoji",ID,"token",token,"path","stale"));
         deliver(StickerAnimationTest.animatedSticker(files),"stickerFormatTgs");
@@ -155,7 +166,7 @@ public class ReactionAnimationTest {
                     "total_count",i));
         }
         view.setText(Reactions.summary(view,reactions));
-        for(int i=1;i<=6;i++)EmojiThumb.get(view,String.valueOf(i));
+        for(int i=1;i<=6;i++)image(view,String.valueOf(i));
         assertEquals(4,(int)ReflectionHelpers.getStaticField(ReactionText.class,"active"));
         Map<String,?> requests=ReflectionHelpers.getStaticField(EmojiThumb.class,"requests");
         assertFalse((boolean)ReflectionHelpers.getField(requests.get("5"),"animate"));
@@ -165,12 +176,12 @@ public class ReactionAnimationTest {
     }
 
     @Test public void updatingOnlyTheCounterKeepsTheInFlightAnimation() throws Exception {
-        assertNull(EmojiThumb.get(view,ID));
+        assertNull(image(view,ID));
         Object pending=request();
         JSONObject type=obj("@type","reactionTypeCustomEmoji","custom_emoji_id",ID);
         view.setText(Reactions.summary(view,new JSONArray().put(obj("type",type,"total_count",14))));
         assertFalse((boolean)ReflectionHelpers.getField(pending,"cancelled"));
-        assertNull(EmojiThumb.get(view,ID));
+        assertNull(image(view,ID));
         assertSame(pending,request());
         deliver(StickerAnimationTest.animatedSticker(files),"stickerFormatTgs");
         assertAnimated();
@@ -189,36 +200,36 @@ public class ReactionAnimationTest {
             if(i!=0)frame.eraseColor(0xff000000|i);
             ShadowMediaMetadataRetriever.addScaledFrame(source,i*500000L/6,64,64,frame);
         }
-        assertNull(EmojiThumb.get(view,ID));
+        assertNull(image(view,ID));
         deliver(file,"stickerFormatWebm");
-        Bitmap first=EmojiThumb.get(view,ID);
+        Bitmap first=image(view,ID);
         assertNotNull(first);
         ShadowLooper.idleMainLooper(250,TimeUnit.MILLISECONDS);
-        Bitmap second=EmojiThumb.get(view,ID);
+        Bitmap second=image(view,ID);
         assertNotEquals(first.getPixel(0,0),second.getPixel(0,0));
         saver(true);
-        assertNotEquals(0,EmojiThumb.get(view,ID).getPixel(0,0));
+        assertNotEquals(0,image(view,ID).getPixel(0,0));
     }
 
     @Test public void visibleReactionChangesFramesAndFreezesOnBatterySaver() throws Exception {
-        assertNull(EmojiThumb.get(view,ID));
+        assertNull(image(view,ID));
         deliver(StickerAnimationTest.animatedSticker(files),"stickerFormatTgs");
-        Bitmap first=EmojiThumb.get(view,ID);
+        Bitmap first=image(view,ID);
         assertNotNull(first);
         ShadowLooper.idleMainLooper(250,TimeUnit.MILLISECONDS);
-        Bitmap second=EmojiThumb.get(view,ID);
+        Bitmap second=image(view,ID);
         assertNotSame(first,second);
         assertNotEquals(first.getPixel(first.getWidth()/2,first.getHeight()/2),
                 second.getPixel(second.getWidth()/2,second.getHeight()/2));
         saver(true);
-        Bitmap still=EmojiThumb.get(view,ID);
+        Bitmap still=image(view,ID);
         assertNotNull(still);
         ShadowLooper.idleMainLooper(300,TimeUnit.MILLISECONDS);
-        assertSame(still,EmojiThumb.get(view,ID));
+        assertSame(still,image(view,ID));
         saver(false);
-        Bitmap resumed=EmojiThumb.get(view,ID);
+        Bitmap resumed=image(view,ID);
         ShadowLooper.idleMainLooper(300,TimeUnit.MILLISECONDS);
-        assertNotSame(resumed,EmojiThumb.get(view,ID));
+        assertNotSame(resumed,image(view,ID));
         assertNull(request());
     }
 
@@ -226,6 +237,36 @@ public class ReactionAnimationTest {
         Bitmap result=Bitmap.createBitmap(view.getWidth(),view.getHeight(),Bitmap.Config.ARGB_8888);
         view.draw(new Canvas(result));
         return result;
+    }
+
+    private int paintedColor(int color){
+        Paint paint=new Paint();
+        paint.setTextSize(64);
+        paint.setColor(color);
+        Bitmap result=Bitmap.createBitmap(96,128,Bitmap.Config.ARGB_8888);
+        RichText.EmojiImage emoji=new RichText.EmojiImage(view,ID);
+        int baseline=Math.round(64-(paint.ascent()+paint.descent())/2);
+        emoji.draw(new Canvas(result),"✨",0,1,0,0,baseline,128,paint);
+        assertNull("the rest of the text must keep its own paint",paint.getColorFilter());
+        int pixel=result.getPixel(32,64);
+        assertTrue(Color.alpha(pixel)>0);
+        return pixel|0xff000000;
+    }
+
+    @Test public void onlyRepaintableEmojiFollowTheTextColorForFramesAndPoster() throws Exception {
+        File file=StickerAnimationTest.animatedSticker(files);
+        assertNull(image(view,ID));
+        deliver(file,"stickerFormatTgs",true);
+        assertEquals(Color.WHITE,paintedColor(Color.WHITE));
+        ShadowLooper.idleMainLooper(250,TimeUnit.MILLISECONDS);
+        assertEquals(Color.CYAN,paintedColor(Color.CYAN));
+        saver(true);
+        assertEquals(Color.GREEN,paintedColor(Color.GREEN));
+        saver(false);
+        EmojiThumb.reset();
+        assertNull(image(view,ID));
+        deliver(file,"stickerFormatTgs",false);
+        assertEquals(Color.RED,paintedColor(Color.WHITE));
     }
 
     @Test public void messageCounterPaintsTheAnimationWithoutChangingTheTextOrTheInlineEmoji() throws Exception {
@@ -245,11 +286,11 @@ public class ReactionAnimationTest {
         deliver(StickerAnimationTest.animatedSticker(files),"stickerFormatTgs");
         Bitmap first=drawCounter();
         TextView plain=ReflectionHelpers.getField(row.getTag(),"preview");
-        Bitmap poster=EmojiThumb.get(plain,ID);
+        Bitmap poster=image(plain,ID);
         assertNotNull(poster);
         ShadowLooper.idleMainLooper(250,TimeUnit.MILLISECONDS);
         assertFalse(first.sameAs(drawCounter()));
-        assertSame(poster,EmojiThumb.get(plain,ID));
+        assertSame(poster,image(plain,ID));
         assertTrue(view.getText().toString().contains("12 ✓"));
         saver(true);
         Bitmap still=drawCounter();

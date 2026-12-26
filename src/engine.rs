@@ -66,6 +66,9 @@ pub struct Engine {
     last_attachment: u64,
     attachment_sends: std::collections::HashSet<u64>,
     emoji_motion: Vec<i64>,
+    // TDLib cancels downloads by file, even if several previews requested it.
+    // Explicit viewer downloads are already tracked separately by self.download.
+    file_consumers: Vec<(i64, V)>,
     polls: polls::Polls,
     pin_serial: u64,
     pending_pins: HashMap<(i64, bool), u64>,
@@ -125,7 +128,34 @@ impl Engine {
     }
 
     fn send(&mut self, req: V) {
+        if ty(&req) == "downloadFile"
+            && req["synchronous"] == true
+            && req["@extra"][0] != "download"
+        {
+            self.file_consumers
+                .push((n(&req["file_id"]), req["@extra"].clone()));
+        }
         self.requests.push(req);
+    }
+
+    fn cancel_emoji_motion(&mut self, token: Option<i64>) {
+        self.emoji_motion
+            .retain(|&t| token.is_some_and(|id| t != id));
+        while let Some(index) = self.file_consumers.iter().position(|(_, extra)| {
+            extra[0] == "emojiThumbFile"
+                && extra[7] == true
+                && token.is_none_or(|id| n(&extra[1]) == id)
+        }) {
+            let (file, extra) = self.file_consumers.swap_remove(index);
+            if self.download != file && !self.file_consumers.iter().any(|(id, _)| *id == file) {
+                self.send(json!({"@type":"cancelDownloadFile","file_id":file,
+                    "only_if_pending":false,"@extra":["quiet"]}));
+            }
+            self.events.push(
+                json!({"event":"emojiThumb","token":extra[1],"emoji":extra[2],
+                "path":"","cancelled":true}),
+            );
+        }
     }
     fn folder_editor(&mut self, id: i64, folder: V) {
         self.events
@@ -246,6 +276,7 @@ impl Engine {
         self.send(req);
     }
     fn leave(&mut self) {
+        self.cancel_emoji_motion(None);
         self.selection = None;
         self.clear_message_actions();
         self.clear_chat_search();
@@ -547,7 +578,7 @@ impl Engine {
                 if self.foreground { self.resume_unread(); } else { self.pause_unread(); }
                 if self.auth=="Ready" { self.online(); self.start_inbox(); }
                 if !self.foreground {
-                    self.emoji_motion.clear();
+                    self.cancel_emoji_motion(None);
                     self.pause_selection();
                     self.clear_panels();
                     self.cancel_media();
@@ -757,7 +788,7 @@ impl Engine {
                 }
                 self.events.push(json!({"event":"stickerThumb","token":c["token"],"path":""}));
             }
-            "cancelEmojiMotion" => self.emoji_motion.retain(|&token|token!=n(&c["token"])),
+            "cancelEmojiMotion" => self.cancel_emoji_motion(Some(n(&c["token"]))),
             "emojiThumb" => {
                 if self.foreground && n(&c["emoji"])!=0 {
                     let mode=if c["reaction"]!=true {""} else if c["animate"]==true {"motion"} else {"still"};

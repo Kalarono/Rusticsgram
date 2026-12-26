@@ -17,7 +17,7 @@ fn reaction_emoji_requests_choose_only_small_animated_originals_when_enabled() {
             e.update(&json!({"@type":"stickers","@extra":meta["@extra"],"stickers":[
                 {"format":{"@type":format},"full_type":{"custom_emoji_id":"123"},
                  "sticker":{"id":99,"size":128}},
-                {"format":{"@type":format},"full_type":{"custom_emoji_id":id},
+                {"format":{"@type":format},"full_type":{"custom_emoji_id":id,"needs_repainting":true},
                  "thumbnail":{"format":{"@type":"thumbnailFormatWebp"},"file":{"id":12,"size":100}},
                  "sticker":{"id":42,"size":size}}
             ]}));
@@ -31,6 +31,7 @@ fn reaction_emoji_requests_choose_only_small_animated_originals_when_enabled() {
             let result = e.flush().pop().unwrap();
             assert_eq!(result["path"], "/private/emoji");
             assert_eq!(result["emoji"], id);
+            assert_eq!(result["repaint"], true);
             assert_eq!(result["format"], if want == 42 { format } else { "image" });
         }
     }
@@ -89,6 +90,74 @@ fn reaction_emoji_stale_or_invalid_downloads_never_reach_the_decoder() {
             .unwrap();
         assert_eq!(result["path"], "", "{case}");
         assert_eq!(result["token"], 7);
+    }
+}
+
+#[test]
+fn cancelling_an_inflight_reaction_releases_only_the_last_file_consumer() {
+    for other in ["none", "reaction", "sticker", "viewer", "background"] {
+        let mut e = active();
+        let start = |e: &mut Engine, token: i64| {
+            e.command(&json!({"cmd":"emojiThumb","emoji":"123","token":token,"reaction":true,"animate":true}));
+            let meta = e.requests.pop().unwrap();
+            e.update(
+                &json!({"@type":"stickers","@extra":meta["@extra"],"stickers":[
+                    {"format":{"@type":"stickerFormatTgs"},"full_type":{"custom_emoji_id":"123"},
+                     "sticker":{"id":12,"size":128}}
+                ]}),
+            );
+            e.requests.pop().unwrap()
+        };
+        let first = start(&mut e, 7);
+        assert_eq!(ty(&first), "downloadFile");
+        match other {
+            "reaction" => {
+                start(&mut e, 8);
+            }
+            "sticker" => e.send(
+                json!({"@type":"downloadFile","file_id":12,"priority":1,"synchronous":true,
+                "@extra":["stickerThumbFile",2,3,4,"stickerFormatTgs",12]}),
+            ),
+            "viewer" => e.download(json!({"file":12,"kind":"tgs","size":128}), V::Null),
+            _ => {}
+        }
+        e.requests.clear();
+        if other == "background" {
+            e.command(&json!({"cmd":"foreground","active":false}));
+        } else {
+            e.command(&json!({"cmd":"cancelEmojiMotion","token":7}));
+        }
+        let cancels = |e: &Engine| {
+            e.requests
+                .iter()
+                .filter(|r| {
+                    ty(r) == "cancelDownloadFile"
+                        && r["file_id"] == 12
+                        && r["only_if_pending"] == false
+                })
+                .count()
+        };
+        assert_eq!(
+            cancels(&e),
+            usize::from(matches!(other, "none" | "background")),
+            "{other}"
+        );
+        if other == "reaction" {
+            e.command(&json!({"cmd":"cancelEmojiMotion","token":8}));
+            assert_eq!(cancels(&e), 1);
+        }
+        e.update(
+            &json!({"@type":"file","@extra":first["@extra"],"id":12,"size":128,
+            "local":{"is_downloading_completed":true,"path":"/private/late"}}),
+        );
+        let events = e.flush();
+        let replies: Vec<_> = events
+            .iter()
+            .filter(|ev| ev["event"] == "emojiThumb" && ev["token"] == 7)
+            .collect();
+        assert_eq!(replies.len(), 1, "{other}");
+        assert_eq!(replies[0]["cancelled"], true, "{other}");
+        assert_eq!(replies[0]["path"], "", "{other}");
     }
 }
 

@@ -19,12 +19,22 @@ import java.util.concurrent.Executors;
 final class EmojiThumb {
     private static final Handler main=new Handler(Looper.getMainLooper());
     private static final ExecutorService decoder=Executors.newSingleThreadExecutor();
-    private static final LruCache<String,Bitmap> cache=new LruCache<String,Bitmap>(2*1024*1024){
-        protected int sizeOf(String key,Bitmap bitmap){return bitmap.getByteCount();}
+    static final class Image {
+        final boolean repaint;
+        private final Bitmap poster;
+        private final ReactionFrames strip;
+        Image(Bitmap poster,ReactionFrames strip,boolean repaint){
+            this.poster=poster;this.strip=strip;this.repaint=repaint;
+        }
+        Bitmap current(){return strip==null?poster:strip.current();}
+    }
+
+    private static final LruCache<String,Image> cache=new LruCache<String,Image>(2*1024*1024){
+        protected int sizeOf(String key,Image image){return image.poster.getByteCount();}
     };
     private static final LinkedHashMap<String,Request> requests=new LinkedHashMap<>();
-    private static final LruCache<String,ReactionFrames> frames=new LruCache<String,ReactionFrames>(3*1024*1024){
-        protected int sizeOf(String key,ReactionFrames value){return value.bytes();}
+    private static final LruCache<String,Image> frames=new LruCache<String,Image>(3*1024*1024){
+        protected int sizeOf(String key,Image image){return image.strip.bytes();}
     };
     private static final LruCache<String,Long> stillOnly=new LruCache<>(128);
     private static final LruCache<String,Long> missing=new LruCache<>(128);
@@ -35,7 +45,7 @@ final class EmojiThumb {
     private static final class Request {
         final String id; final long token; final int epoch;
         final boolean reaction,animate;
-        boolean started, decoding;
+        boolean started, decoding, repaint;
         volatile boolean cancelled;
         final ArrayList<WeakReference<TextView>> views=new ArrayList<>();
         Request(String id,long token,int epoch,boolean reaction,boolean animate){
@@ -73,20 +83,20 @@ final class EmojiThumb {
         }
     }
 
-    static Bitmap get(TextView view,String id){
+    static Image get(TextView view,String id){
         Native n=Native.get(view.getContext());
         if(epoch!=n.epoch() || client!=n){reset();epoch=n.epoch();client=n;}
-        Bitmap bitmap=cache.get(id);
+        Image bitmap=cache.get(id);
         if(!view.isAttachedToWindow() || !view.isShown())return bitmap;
         ReactionText reaction=view instanceof ReactionText?(ReactionText)view:null;
         Long still=stillOnly.get(id);
         boolean animate=reaction!=null && (still==null || android.os.SystemClock.uptimeMillis()>=still)
                 && reaction.reserve(id);
         if(animate){
-            ReactionFrames strip=frames.get(id);
+            Image strip=frames.get(id);
             if(strip!=null){
                 reaction.scheduleFrame();
-                return strip.current();
+                return strip;
             }
         }else if(bitmap!=null)return bitmap;
         Long retryAt=missing.get(id);
@@ -117,7 +127,9 @@ final class EmojiThumb {
             client.submit(Native.obj("cmd","emojiThumb","emoji",r.id,"token",r.token,
                     "reaction",r.reaction,"animate",r.animate));
             main.postDelayed(()->{
-                if(!r.decoding)finish(r,null,null);
+                if(r.decoding || requests.get(r.id)!=r)return;
+                if(r.animate && !r.cancelled)client.submit(Native.obj("cmd","cancelEmojiMotion","token",r.token));
+                finish(r,null,null);
             },30000);
         }
     }
@@ -128,6 +140,7 @@ final class EmojiThumb {
         if(r==null || !r.started || r.decoding || r.token!=event.optLong("token") || r.epoch!=epoch)return;
         if(event.optBoolean("cancelled") || (r.animate && !r.playing()))r.cancelled=true;
         if(path.isEmpty() || r.cancelled || !r.visible()){finish(r,null,null);return;}
+        r.repaint=event.optBoolean("repaint");
         r.decoding=true;
         decoder.execute(()->{
             Bitmap result=null;
@@ -184,7 +197,7 @@ final class EmojiThumb {
                 stillOnly.put(r.id,android.os.SystemClock.uptimeMillis()+RETRY_MS);
                 ReactionText.staticOnly(r.id);
             }
-            if(strip!=null)frames.put(r.id,strip);
+            if(strip!=null)frames.put(r.id,new Image(bitmap,strip,r.repaint));
             if(bitmap==null && !r.animate){
                 long retryAt=android.os.SystemClock.uptimeMillis()+RETRY_MS;
                 missing.put(r.id,retryAt);
@@ -196,7 +209,7 @@ final class EmojiThumb {
                         if(v!=null && v.isAttachedToWindow() && v.isShown() && RichText.hasEmoji(v,r.id))v.invalidate();
                     }
                 },RETRY_MS);
-            }else if(bitmap!=null)cache.put(r.id,bitmap);
+            }else if(bitmap!=null)cache.put(r.id,new Image(bitmap,null,r.repaint));
         }
         invalidate(r);
         pump();
