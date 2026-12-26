@@ -16,6 +16,8 @@ jobs:
   reproducible:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.0'
     strategy:
       fail-fast: false
       matrix:
@@ -32,10 +34,26 @@ jobs:
           sudo apt-get -qq update
           sudo apt-get install -y --no-install-recommends gperf
           gperf --version
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" \
+            "platforms;android-37.0" "build-tools;35.0.0" "build-tools;36.0.0"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
           command -v ninja
           cmake --version
       - name: Build twice from clean trees and compare the stripped libraries
         run: |
           python3 -B tools/build_tdlib.py --ndk "$ANDROID_HOME/ndk/29.0.14206865" \
             --abi "${{ matrix.abi }}" --jobs 3 --out "$RUNNER_TEMP/tdlib"
+      - name: Verify the source-built library in Lite and Calls
+        env:
+          ABI: ${{ matrix.abi }}
+        run: |
+          case "$ABI" in
+            arm64-v8a) target=aarch64-linux-android ;;
+            armeabi-v7a) target=armv7-linux-androideabi ;;
+            *) exit 1 ;;
+          esac
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$target"
+          export RUSTICSGRAM_TDLIB_DIR="$RUNNER_TEMP/tdlib"
+          ./gradlew --stacktrace -Dorg.gradle.jvmargs="-Xmx1536m -Dfile.encoding=UTF-8" \
+            -Pabis="$ABI" :app:assembleLitePreview :app:assembleCallsPreview
+          python3 -B tools/verify_apks.py "$ABI"

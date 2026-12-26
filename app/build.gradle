@@ -118,6 +118,11 @@ def buildEngine = tasks.register('buildEngine', Exec) {
     inputs.files(rootProject.fileTree('src'), rootProject.file('Cargo.toml'),
             rootProject.file('Cargo.lock'), rootProject.file('tools/engine.py'))
     inputs.property('abis', abis.join(','))
+    def sourceDir = providers.environmentVariable('RUSTICSGRAM_TDLIB_DIR')
+    inputs.property('tdlibSource', sourceDir.map { 'source:' + it }.orElse('release'))
+    if (sourceDir.isPresent()) {
+        inputs.files(abis.collect { rootProject.file(sourceDir.get() + '/' + it + '/libtdjson.so') })
+    }
     outputs.files(abis.collectMany { abi ->
         ['libtdjson.so', 'librustics.so'].collect { name -> engine.get().file(abi + '/' + name) }
     })

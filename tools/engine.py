@@ -1,4 +1,4 @@
-"""Fetch only the selected TDLib binaries, verify both layers, and cross-compile Rust."""
+"""Verify the selected TDLib binaries and cross-compile Rust."""
 import hashlib
 import io
 import os
@@ -11,6 +11,11 @@ import zipfile
 
 TAG = "tdlib-1.8.71-d18edaa2992e-mithka-93baff483f92-build-fd9a506cd6c4-v2"
 RELEASE = "https://github.com/iebb/mithka-tdjson/releases/download/" + TAG
+# Independent source builds, pinned separately from the Mithka release.
+SOURCE_HASHES = {
+    "arm64-v8a": "3ba020bd1b601b30a1dad62bc10d32b9076456e202e3c17135458687a27fd154",
+    "armeabi-v7a": "f10d916f10053fc781e5c6d2f47276e2417bfe3c4c41f2d78d66e3cb7518f6c2",
+}
 TARGETS = {
     "arm64-v8a": ("aarch64-linux-android",
                   "83e84b8c65fe194bc4554ef8ffd8bf25c069b7525fe9f7d2857b7af21fd87c9c",
@@ -28,7 +33,25 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def expected_library(abi):
+    if "RUSTICSGRAM_TDLIB_DIR" in os.environ:
+        if not os.environ["RUSTICSGRAM_TDLIB_DIR"].strip() or abi not in SOURCE_HASHES:
+            raise ValueError(f"Missing source-build directory or unsupported source ABI: {abi}")
+        return SOURCE_HASHES[abi]
+    return TARGETS[abi][2]
+
+
 def tdlib(abi, dest):
+    expected = expected_library(abi)
+    if "RUSTICSGRAM_TDLIB_DIR" in os.environ:
+        source = Path(os.environ["RUSTICSGRAM_TDLIB_DIR"]) / abi / "libtdjson.so"
+        with source.open("rb") as lib:
+            binary = lib.read(64 * 1024 * 1024)
+            if lib.read(1) or digest(binary) != expected:
+                raise ValueError(f"Source-built TDLib checksum mismatch for {abi}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(binary)
+        return
     _, archive_hash, so_hash = TARGETS[abi]
     if dest.exists() and digest(dest.read_bytes()) == so_hash:
         return

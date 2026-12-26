@@ -8,6 +8,7 @@ import struct
 import subprocess
 import tempfile
 
+from engine import SOURCE_HASHES
 from verify_apks import validate_elf
 
 NDK = "29.0.14206865"
@@ -147,6 +148,8 @@ def main():
                 first = actual
             elif first != actual:
                 raise ValueError("Independent builds differ")
+            elif actual != SOURCE_HASHES[options.abi]:
+                raise ValueError("Builds agree but differ from the independently pinned library")
             else:
                 so.replace(dest / so.name)
 

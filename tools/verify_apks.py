@@ -9,7 +9,7 @@ import sys
 import zipfile
 import zlib
 
-from engine import TARGETS, digest
+from engine import digest, expected_library
 
 ROOT = Path(__file__).resolve().parents[1]
 SDK = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
@@ -152,8 +152,8 @@ def verify(flavor, abi, build_type):
             verify_native_pages(archive, abi)
         except ValueError as error:
             sys.exit(f"{apk}: {error}")
-        if digest(archive.read(f"lib/{abi}/libtdjson.so")) != TARGETS[abi][2]:
-            sys.exit(f"TDLib binary differs from pinned release in {apk}")
+        if digest(archive.read(f"lib/{abi}/libtdjson.so")) != expected_library(abi):
+            sys.exit(f"TDLib binary differs from selected pin in {apk}")
     with apk.open("rb") as f:
         checksum = hashlib.file_digest(f, "sha256").hexdigest()
     print(f"{apk.name}: {apk.stat().st_size/1048576:.2f} MiB   SHA256 {checksum}")
