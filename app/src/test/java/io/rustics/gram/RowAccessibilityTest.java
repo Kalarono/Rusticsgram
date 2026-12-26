@@ -189,6 +189,38 @@ public class RowAccessibilityTest {
         }
     }
 
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers="w320dp-h640dp-xhdpi")
+    public void narrowHeaderKeepsWholeTitleAndInitialsInsideTheirCircle(){
+        android.content.SharedPreferences prefs=AppSettings.preferences(org.robolectric.RuntimeEnvironment.getApplication());
+        prefs.edit().putInt("ui.scale",120).apply();
+        try(ActivityController<LargeTextActivity> controller=Robolectric.buildActivity(LargeTextActivity.class).setup()){
+            LargeTextActivity host=controller.get();
+            host.onEvent(obj("event","auth","stage","Ready"));
+            host.onEvent(obj("event","chats","items",new JSONArray().put(
+                    obj("id",7,"title","Новогодние каникулы на Байкале","text","Встретимся завтра?","unread",1204)),
+                    "query","","more",false));
+            View root=host.getWindow().getDecorView();
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            for(int width:new int[]{640,1120,640}){
+                root.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(1280,View.MeasureSpec.EXACTLY));
+                root.layout(0,0,width,1280);
+                TextView heading=textViewWith(root,"Чаты");
+                assertNotNull(heading);
+                assertEquals(1,heading.getLineCount());
+                assertEquals(0,heading.getLayout().getEllipsisCount(0));
+                TextView avatar=textViewWith(root,"НБ");
+                assertNotNull(avatar);
+                assertEquals(1,avatar.getLineCount());
+                assertTrue(avatar.getPaint().measureText("НБ")<=.8f*avatar.getWidth());
+                assertNotNull(descriptionContaining(root,"Непрочитанных сообщений: 1204"));
+            }
+        }finally{
+            prefs.edit().remove("ui.scale").apply();
+        }
+    }
+
     @Test public void largeSystemFontLetsChatTitleAndPreviewWrap() {
         ActivityController<LargeTextActivity> controller=Robolectric.buildActivity(LargeTextActivity.class).setup();
         LargeTextActivity activity=controller.get();

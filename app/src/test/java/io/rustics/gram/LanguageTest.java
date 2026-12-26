@@ -114,6 +114,25 @@ public class LanguageTest {
         assertEquals(110,AppSettings.interfaceScale(controller.get()));
     }
 
+    @Test public void deliveryStateFollowsTheLanguageAfterProcessRestart(){
+        ScreenTest.OfflineActivity host=launch("ru");
+        Push.connect(host,"example.synthetic.distributor");
+        host.toggleAlerts();
+        AlertDialog first=ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(text(first.getWindow().getDecorView(),"Уведомления · Регистрация…"));
+        first.dismiss();
+        controller.pause().stop().destroy();
+        host=launch("en");
+        host.toggleAlerts();
+        AlertDialog after=ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(text(after.getWindow().getDecorView(),"Notifications · Registering…"));
+        after.dismiss();
+        prefs.edit().putString("push.status","UnifiedPush подключён").apply();
+        host.toggleAlerts();
+        assertNotNull(text(ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView(),
+                "Notifications · UnifiedPush connected"));
+    }
+
     @Test public void customTimersUseSecondsInEnglish(){
         ScreenTest.OfflineActivity host=launch("en");
         host.onEvent(obj("event","auth","stage","Ready"));

@@ -194,12 +194,12 @@ public class PushDeliveryTest {
         JSONObject old=captured().get(0);
         deliver(obj("event","push","ok",false,"retryable",true,"retryAfter",75,
                 "token","","revision",old.optString("revision")),client.epoch());
-        assertTrue(prefs.getString("push.status","").contains("не подтвердил"));
+        assertTrue(Push.statusText(app,"").contains("не подтвердил"));
         assertFalse(Push.active(app));
         Push.resumeForProfile(app);
         assertEquals(1,captured().size());
         reply("",old.optString("revision"));
-        assertTrue(prefs.getString("push.status","").contains("не подтвердил"));
+        assertTrue(Push.statusText(app,"").contains("не подтвердил"));
         assertFalse(prefs.contains("push.endpoint"));
         seed();
         Push.registerEndpoint(app);

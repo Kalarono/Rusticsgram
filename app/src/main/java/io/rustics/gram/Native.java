@@ -232,13 +232,13 @@ final class Native {
                     boolean changed=!Push.active(app);
                     Push.finishRegistration(app).putBoolean("push.registered",true).remove("push.server.retry").apply();
                     if(Delivery.direct(app))Delivery.stop(app);
-                    if(changed)Push.status(app,Push.web(app)?Texts.get(R.string.ui_microg_google_play_connected):Texts.get(R.string.ui_unifiedpush_connected));
+                    if(changed)Push.status(app,Push.web(app)?Push.Status.PLAY_CONNECTED:Push.Status.UNIFIED_CONNECTED);
                     idleLater(15000);
                 }else {
                     boolean retryable=e.optBoolean("retryable",false);
                     Push.registrationRejected(app,retryable,e.optLong("retryAfter",0));
-                    Push.status(app,retryable?Texts.get(R.string.ui_telegram_is_temporarily_unavailable_well_retry_registration):
-                            Texts.get(R.string.ui_telegram_rejected_registration_choose_a_delivery_method));
+                    Push.status(app,retryable?Push.Status.TELEGRAM_RETRY:
+                            Push.Status.CHOOSE_PROVIDER);
                 }
             }
             return;
