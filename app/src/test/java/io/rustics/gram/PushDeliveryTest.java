@@ -123,6 +123,76 @@ public class PushDeliveryTest {
         assertEquals(30000,pendingRetry().getMinLatencyMillis());
     }
 
+    @org.robolectric.annotation.Implements(value=Native.class,isInAndroidSdk=false)
+    public static class Capture {
+        final java.util.List<JSONObject> commands=new java.util.ArrayList<>();
+        @org.robolectric.annotation.Implementation protected void submit(JSONObject command){
+            if("push".equals(command.optString("cmd")))commands.add(command);
+        }
+    }
+
+    private java.util.List<JSONObject> captured(){
+        return Shadow.<Capture>extract(client).commands;
+    }
+
+    private void replaceRegisteredGateway(){
+        seed();
+        prefs.edit().putString("push.app",Push.EMBEDDED)
+                .putString("push.endpoint","https://fcm.distributor.unifiedpush.org/wpfcm?t=0123456789ab:ABC-_")
+                .putBoolean("push.registered",true).putBoolean("push.verified",true).apply();
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+"NEW_ENDPOINT")
+                .putExtra("token","old-token").putExtra("endpoint",ENDPOINT));
+    }
+
+    @Test @Config(shadows=Capture.class)
+    public void incompatibleReplacementRetiresOnlyItsOwnOldWebPushRegistration() throws Exception {
+        deliver(obj("event","auth","stage","Ready"),client.epoch());
+        replaceRegisteredGateway();
+        assertEquals(1,captured().size());
+        JSONObject request=captured().get(0);
+        assertTrue(request.optBoolean("web"));
+        assertEquals("",request.getString("value"));
+        assertEquals("",request.getString("token"));
+        assertFalse(request.optString("revision").isEmpty());
+        reply("",request.optString("revision"));
+        Push.resumeForProfile(app);
+        assertEquals(1,captured().size());
+        assertFalse(Push.active(app));
+    }
+
+    @Test @Config(shadows=Capture.class)
+    public void coldRejectedGatewayWaitsForItsOwnProfileAndCannotRemoveItsSuccessor() throws Exception {
+        replaceRegisteredGateway();
+        prefs.edit().putInt("slot",2).apply();
+        int before=captured().size();
+        Push.resumeForProfile(app);
+        assertEquals(before,captured().size());
+        prefs.edit().putInt("slot",1).apply();
+        deliver(obj("event","auth","stage","Ready"),client.epoch());
+        assertEquals(before+1,captured().size());
+        JSONObject old=captured().get(before);
+        assertEquals("",old.getString("value"));
+        String replacement="https://fcm.distributor.unifiedpush.org/wpfcm?t=9876543210ab:ABC-_";
+        prefs.edit().putString("push.endpoint",replacement).putBoolean("push.verified",true)
+                .putString("push.revision","new").apply();
+        Push.registerEndpoint(app);
+        reply("old-token","new");
+        reply("",old.optString("revision"));
+        Push.resumeForProfile(app);
+        for(int i=before+1;i<captured().size();i++)assertEquals(replacement,captured().get(i).getString("value"));
+        assertTrue(captured().size()>=before+2);
+        assertTrue(Push.active(app));
+    }
+
+    @Test @Config(shadows=Capture.class)
+    public void unverifiedFirstGatewayDoesNotRequestDeregistration(){
+        prefs.edit().putString("push.app",Push.EMBEDDED).putString("push.token","selected").apply();
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+"NEW_ENDPOINT")
+                .putExtra("token","selected").putExtra("endpoint",ENDPOINT));
+        deliver(obj("event","auth","stage","Ready"),client.epoch());
+        assertTrue(captured().isEmpty());
+    }
+
     @Test public void unsupportedGatewayStillAnnouncedThisTokenAndCannotAcceptLateFailures(){
         prefs.edit().putString("push.app",Push.EMBEDDED).putString("push.token","selected").apply();
         receiver.onReceive(app,new Intent(Push.CONNECTOR+"NEW_ENDPOINT")
@@ -511,6 +581,28 @@ public class PushDeliveryTest {
         clock.idleFor(Duration.ofSeconds(2));
         assertEquals(1,appShadow.getBroadcastIntents().stream().filter(
                 i->(Push.DISTRIBUTOR+"REGISTER").equals(i.getAction())).count());
+    }
+
+    @Test public void revocationStopsTheOldAccountsRegistrationBeforeAnotherSignIn(){
+        for(String stage:new String[]{"LoggingOut","WaitPhoneNumber"}){
+            seed();
+            prefs.edit().putBoolean("push.registered",true).putBoolean("push.verified",true)
+                    .putString("push.check","old-check").putString("push.auth","old-auth").apply();
+            deliver(obj("event","auth","stage",stage),client.epoch());
+            assertFalse(stage,Push.active(app));
+            assertTrue(Push.token(app).isEmpty());
+            assertEquals(PROVIDER,prefs.getString("push.app",""));
+            for(String key:new String[]{"endpoint","registered","revision","verified","check","auth"})
+                assertFalse(key,prefs.contains("push."+key));
+            deliver(obj("event","auth","stage","Ready"),client.epoch());
+            String next=Push.token(app);
+            assertFalse(next.isEmpty());
+            assertNotEquals("old-token",next);
+            reply("old-token","old-revision");
+            signal("UNREGISTERED","old-token");
+            assertEquals(next,Push.token(app));
+            assertFalse(Push.active(app));
+        }
     }
 
     @Test @Config(sdk=23) public void signingOutRemovesTheOldUsersJobAndDeadline() throws Exception {
