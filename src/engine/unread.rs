@@ -35,12 +35,17 @@ impl Engine {
     }
 
     pub(super) fn seek_unread(&mut self) -> bool {
-        if !self.foreground
-            || self.chat == 0
-            || self.checking_forum
-            || (self.forum.is_some() && self.topic_id() == 0)
-        {
+        if self.chat == 0 || self.checking_forum || (self.forum.is_some() && self.topic_id() == 0) {
             return false;
+        }
+        if !self.foreground {
+            // getSupergroup can finish after the activity stopped. Keep the
+            // initial request paused until we can read a fresh inbox boundary.
+            self.history.seeking_unread = true;
+            self.history.suppress_seen = true;
+            self.history.loading = false;
+            self.dirty_history = true;
+            return true;
         }
         let (read, count, _) = self.unread_snapshot();
         if count == Some(0) || count.is_some_and(|count| count < 0) {
@@ -816,8 +821,7 @@ mod tests {
         assert_eq!(history(&mut engine)["focus"], 120);
     }
 
-    #[test]
-    fn forum_topics_use_their_own_inbox_and_refresh_changed_counts() {
+    fn forum_with_unread_topic() -> Engine {
         let mut engine = engine();
         engine.remember_chat(&json!({"@type":"chat","id":77,"title":"Forum",
             "type":{"@type":"chatTypeSupergroup","supergroup_id":42,"is_channel":false},
@@ -836,6 +840,46 @@ mod tests {
         engine.command(
             &json!({"cmd":"forumOpen","id":2,"chat":77,"generation":generation,"openUnread":true}),
         );
+        engine
+    }
+
+    #[test]
+    fn partial_topic_reads_in_the_background_refresh_the_counter_after_resume() {
+        let mut engine = forum_with_unread_topic();
+        let mut incoming = message(910, false);
+        let mut anchor = message(900, false);
+        for item in [&mut incoming, &mut anchor] {
+            item["topic_id"] = json!({"@type":"messageTopicForum","forum_topic_id":2});
+        }
+        reply(&mut engine, json!([incoming, anchor]));
+        assert_eq!(history(&mut engine)["chat"]["unread"], 3);
+        engine.requests.clear();
+        engine.command(&json!({"cmd":"foreground","active":false}));
+        engine.update(
+            &json!({"@type":"updateForumTopic","chat_id":77,"forum_topic_id":2,
+            "last_read_inbox_message_id":920,"last_read_outbox_message_id":0,"is_pinned":false}),
+        );
+        assert!(!engine.requests.iter().any(|r| ty(r) == "getForumTopic"));
+        engine.command(&json!({"cmd":"foreground","active":true}));
+        let count = engine
+            .requests
+            .iter()
+            .find(|r| ty(r) == "getForumTopic")
+            .expect("refresh the topic")
+            .clone();
+        assert_eq!(count["forum_topic_id"], 2);
+        engine.update(&json!({"@type":"forumTopic","@extra":count["@extra"],
+            "info":{"@type":"forumTopicInfo","chat_id":77,"forum_topic_id":2},
+            "last_read_inbox_message_id":920,"unread_count":1,"last_message":{"id":990}}));
+        let event = history(&mut engine);
+        assert_eq!(event["chat"]["unread"], 1);
+        assert_eq!(event["chat"]["readInbox"], 920);
+        assert_eq!(event["focus"], 0);
+    }
+
+    #[test]
+    fn forum_topics_use_their_own_inbox_and_refresh_changed_counts() {
+        let mut engine = forum_with_unread_topic();
         let req = engine.requests.last().unwrap();
         assert_eq!(ty(req), "getForumTopicHistory");
         assert_eq!(req["forum_topic_id"], 2);
@@ -952,6 +996,70 @@ mod tests {
         reply(&mut engine, json!([]));
         assert!(engine.history.newer && !engine.history.loading);
         assert!(!engine.history.rows.contains_key(&140));
+    }
+
+    #[test]
+    fn a_group_identified_in_the_background_still_opens_at_the_unread_boundary() {
+        let mut engine = engine();
+        engine.remember_chat(&json!({"@type":"chat","id":77,"title":"Group",
+            "type":{"@type":"chatTypeSupergroup","supergroup_id":42,"is_channel":false},
+            "unread_count":3,"last_read_inbox_message_id":100,"last_message":{"id":140}}));
+        engine.command(&json!({"cmd":"open","id":77,"openUnread":true}));
+        let check = engine.requests.last().unwrap().clone();
+        assert_eq!(ty(&check), "getSupergroup");
+        engine.command(&json!({"cmd":"foreground","active":false}));
+        engine.update(
+            &json!({"@type":"supergroup","id":42,"is_forum":false,"@extra":check["@extra"]}),
+        );
+        assert!(!engine.requests.iter().any(|r| ty(r) == "getChatHistory"));
+        engine.update(&json!({"@type":"updateNewMessage","message":message(150,false)}));
+        assert!(engine.history.rows.is_empty());
+        engine.update(
+            &json!({"@type":"updateChatReadInbox","chat_id":77,"unread_count":2,
+            "last_read_inbox_message_id":120}),
+        );
+        engine.command(&json!({"cmd":"foreground","active":true}));
+        let request = engine
+            .requests
+            .iter()
+            .find(|r| ty(r) == "getChatHistory")
+            .unwrap()
+            .clone();
+        assert_eq!(request["from_message_id"], 120);
+        assert_eq!(request["@extra"][0], "unreadSeek");
+        engine.update(&json!({"@type":"messages","@extra":request["@extra"],
+            "messages":[message(150,false),message(140,false),message(120,false)]}));
+        assert_eq!(history(&mut engine)["focus"], 140);
+        assert!(!engine.requests.iter().any(|r| ty(r) == "viewMessages"));
+    }
+
+    #[test]
+    fn another_device_reading_everything_during_pause_restores_a_live_timeline() {
+        let mut engine = engine();
+        engine.command(&json!({"cmd":"open","id":77,"openUnread":true}));
+        engine.command(&json!({"cmd":"foreground","active":false}));
+        engine.update(&json!({"@type":"updateNewMessage","message":message(150,false)}));
+        engine.update(
+            &json!({"@type":"updateChatReadInbox","chat_id":77,"unread_count":0,
+            "last_read_inbox_message_id":150}),
+        );
+        engine.command(&json!({"cmd":"foreground","active":true}));
+        let request = engine
+            .requests
+            .iter()
+            .rev()
+            .find(|r| ty(r) == "getChatHistory")
+            .unwrap()
+            .clone();
+        assert_eq!(request["from_message_id"], 0);
+        engine.update(
+            &json!({"@type":"messages","@extra":request["@extra"],"messages":[message(150,false)]}),
+        );
+        engine.update(&json!({"@type":"updateNewMessage","message":message(160,false)}));
+        let event = history(&mut engine);
+        assert_eq!(event["detached"], false);
+        assert_eq!(event["newer"], false);
+        assert!(engine.history.rows.contains_key(&160));
     }
 
     #[test]

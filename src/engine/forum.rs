@@ -26,6 +26,25 @@ impl Engine {
         );
     }
 
+    pub(super) fn refresh_missing_topic_counts(&mut self) {
+        if !self.foreground || self.history.seeking_unread {
+            return;
+        }
+        let Some(forum) = &mut self.forum else { return };
+        let mut missing = Vec::new();
+        for (&id, topic) in &forum.topics {
+            if (forum.selected == 0 || forum.selected == id)
+                && topic["unread"].is_null()
+                && forum.count_requests.insert(id)
+            {
+                missing.push(id);
+            }
+        }
+        for id in missing {
+            self.forum_count(id, false);
+        }
+    }
+
     pub(super) fn topic_id(&self) -> i64 {
         self.forum.as_ref().map_or(0, |forum| forum.selected)
     }
@@ -212,6 +231,7 @@ impl Engine {
         self.generation += 1;
         if !open_unread || !self.seek_unread() {
             self.history_page(0);
+            self.refresh_missing_topic_counts();
         }
         self.dirty_history = true;
     }
@@ -333,9 +353,9 @@ impl Engine {
                 topic["unread"] = json!(unread);
             } else if n(&topic["last"]) > 0 && n(&topic["read"]) >= n(&topic["last"]) {
                 topic["unread"] = json!(0);
-            } else if n(&topic["read"]) > old_read && self.foreground {
+            } else if n(&topic["read"]) > old_read {
                 topic["unread"] = V::Null;
-                refresh_count = forum.count_requests.insert(id);
+                refresh_count = self.foreground && forum.count_requests.insert(id);
             }
             if forum.selected == id {
                 self.history.read = self.history.read.max(n(&topic["read"]));

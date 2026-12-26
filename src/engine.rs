@@ -26,6 +26,22 @@ mod tests;
 mod unread;
 mod updates;
 
+const EMOJI_LIMIT: i64 = 128 * 1024;
+const VIEWER_PRIORITY: i64 = 24;
+
+// Changing offset/limit ends an earlier synchronous downloadFile for the same
+// file. Small sticker originals can also be requested as reaction emoji.
+fn sticker_download_limit(info: &V, file: i64, default: i64) -> i64 {
+    if matches!(s(&info["kind"]), "tgs" | "webm" | "webp")
+        && info["file"] == file
+        && (1..=EMOJI_LIMIT).contains(&n(&info["size"]))
+    {
+        EMOJI_LIMIT
+    } else {
+        default
+    }
+}
+
 #[derive(Default)]
 pub struct Engine {
     pub requests: Vec<V>,
@@ -127,15 +143,26 @@ impl Engine {
         engine
     }
 
-    fn send(&mut self, req: V) {
+    fn send(&mut self, mut req: V) {
         if ty(&req) == "downloadFile"
             && req["synchronous"] == true
             && req["@extra"][0] != "download"
         {
-            self.file_consumers
-                .push((n(&req["file_id"]), req["@extra"].clone()));
+            let file = n(&req["file_id"]);
+            if self.download == file {
+                // A background preview must not lower an open viewer's priority.
+                req["priority"] = json!(VIEWER_PRIORITY);
+            }
+            self.file_consumers.push((file, req["@extra"].clone()));
         }
         self.requests.push(req);
+    }
+
+    fn cancel_unused_download(&mut self, file: i64) {
+        if self.download != file && !self.file_consumers.iter().any(|(id, _)| *id == file) {
+            self.send(json!({"@type":"cancelDownloadFile","file_id":file,
+                "only_if_pending":false,"@extra":["quiet"]}));
+        }
     }
 
     fn cancel_emoji_motion(&mut self, token: Option<i64>) {
@@ -147,10 +174,7 @@ impl Engine {
                 && token.is_none_or(|id| n(&extra[1]) == id)
         }) {
             let (file, extra) = self.file_consumers.swap_remove(index);
-            if self.download != file && !self.file_consumers.iter().any(|(id, _)| *id == file) {
-                self.send(json!({"@type":"cancelDownloadFile","file_id":file,
-                    "only_if_pending":false,"@extra":["quiet"]}));
-            }
+            self.cancel_unused_download(file);
             self.events.push(
                 json!({"event":"emojiThumb","token":extra[1],"emoji":extra[2],
                 "path":"","cancelled":true}),
@@ -253,6 +277,10 @@ impl Engine {
         if self.history.loading {
             return;
         }
+        if from == 0 && self.history.rows.is_empty() {
+            self.history.detached = false;
+            self.history.newer = false;
+        }
         self.history.loading = true;
         self.history.page += 1;
         self.history.deleted.clear();
@@ -341,9 +369,9 @@ impl Engine {
 
     fn cancel_media(&mut self) {
         self.media_token += 1;
-        if self.download != 0 {
-            self.send(json!({"@type":"cancelDownloadFile","file_id":self.download,"only_if_pending":false,"@extra":["quiet"]}));
-            self.download = 0;
+        let file = std::mem::take(&mut self.download);
+        if file != 0 {
+            self.cancel_unused_download(file);
         }
     }
 
@@ -367,9 +395,10 @@ impl Engine {
             return;
         }
         self.download = file;
+        let limit = sticker_download_limit(&info, file, max);
         info["source"] = source;
-        self.send(json!({"@type":"downloadFile","file_id":file,"priority":24,
-            "offset":0,"limit":max,"synchronous":true,"@extra":["download",self.media_token,info]}));
+        self.send(json!({"@type":"downloadFile","file_id":file,"priority":VIEWER_PRIORITY,
+            "offset":0,"limit":limit,"synchronous":true,"@extra":["download",self.media_token,info]}));
         self.events.push(json!({"event":"loading"}));
     }
 
@@ -575,7 +604,10 @@ impl Engine {
                     self.send(json!({"@type":if c["active"]==true {"openChat"}else{"closeChat"},"chat_id":self.chat,"@extra":["quiet"]}));
                 }
                 self.foreground = c["active"]==true;
-                if self.foreground { self.resume_unread(); } else { self.pause_unread(); }
+                if self.foreground {
+                    self.resume_unread();
+                    self.refresh_missing_topic_counts();
+                } else { self.pause_unread(); }
                 if self.auth=="Ready" { self.online(); self.start_inbox(); }
                 if !self.foreground {
                     self.cancel_emoji_motion(None);
@@ -781,7 +813,8 @@ impl Engine {
                 let preview = self.history.rows.get(&id).and_then(|row| sticker_preview(row, n(&c["file"])));
                 if self.foreground && self.chat == n(&c["chat"]) {
                     if let Some(preview) = preview {
-                        self.send(json!({"@type":"downloadFile","file_id":preview["file"],"priority":1,"offset":0,"limit":262144,"synchronous":true,
+                        let limit = sticker_download_limit(&self.history.rows[&id]["media"], n(&preview["file"]), 262144);
+                        self.send(json!({"@type":"downloadFile","file_id":preview["file"],"priority":1,"offset":0,"limit":limit,"synchronous":true,
                             "@extra":["stickerThumbFile",c["token"],self.generation,id,preview["format"],preview["file"]]}));
                         return;
                     }

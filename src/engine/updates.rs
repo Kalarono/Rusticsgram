@@ -1,7 +1,5 @@
 use super::*;
 
-const EMOJI_LIMIT: i64 = 128 * 1024;
-
 fn emoji_asset<'a>(sticker: &'a V, mode: &str) -> Option<(i64, &'a str)> {
     let original = &sticker["sticker"];
     let thumb = &sticker["thumbnail"];
@@ -906,7 +904,10 @@ impl Engine {
                         _ => "",
                     };
                     self.cancel_media();
-                    self.download(json!({"kind":kind,"file":st["sticker"]["id"],"size":st["sticker"]["size"]}),json!({"chat":self.chat,"message":extra[2]}));
+                    self.download(
+                        file_info(kind, &st["sticker"]),
+                        json!({"chat":self.chat,"message":extra[2]}),
+                    );
                 } else {
                     self.error("Emoji недоступен");
                 }
