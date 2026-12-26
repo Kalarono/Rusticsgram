@@ -29,17 +29,31 @@ for flavor in lite calls lite; do
     adb shell am start -W -S -n "$package/io.rustics.gram.BenchmarkActivity"
     pid=$(adb shell pidof -s "$package" | tr -d '\r')
     [[ "$pid" =~ ^[0-9]+$ ]]
+    missing=false
     for i in {1..60}; do
         logs=$(adb logcat --pid="$pid" -d -s RusticsBench:I)
         if grep -q 'DONE' <<< "$logs"; then break; fi
-        if ! adb shell pidof "$package" >/dev/null; then break; fi
+        # A failed pidof alone need not mean that the process exited. Take
+        # another sample before reporting a missing result, without relaunching.
+        if adb shell pidof "$package" | tr -d '\r' | grep -qw "$pid"; then
+            missing=false
+        elif [[ "$missing" == true ]]; then
+            break
+        else
+            missing=true
+        fi
         sleep 1
     done
     printf '%s\n' "$logs"
+    if ! grep -q 'DONE' <<< "$logs"; then
+        echo "Benchmark incomplete ($flavor $abi, pid=$pid)" >&2
+        adb logcat -b crash --pid="$pid" -d | tail -60 >&2 || true
+        adb shell dumpsys activity exit-info "$package" | grep -E 'ApplicationExitInfo|reason=|status=' | head -12 >&2 || true
+        exit 1
+    fi
     grep -Fq "process64=$is64 pageBytes=$page " <<< "$logs"
     grep -Fq "TDLib waitPhone=true isolated=true reuse=true closed=true persisted=$expected " <<< "$logs"
     if [[ "$flavor" == calls ]]; then grep -Fq "NTgCalls protocol=true" <<< "$logs"; fi
     grep -Fq 'chats512 start=' <<< "$logs"
     grep -Fq 'messages96 start=' <<< "$logs"
-    grep -q 'DONE' <<< "$logs"
 done
