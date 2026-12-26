@@ -217,7 +217,8 @@ final class Native {
         }
         if(type.equals("push")){
             if(e.optString("token").isEmpty()){
-                if(!switching && e.optBoolean("ok"))Push.webPushRetired(app,e.optString("revision",""));
+                if(!switching)Push.webPushRetired(app,e.optString("revision",""),
+                        e.optBoolean("ok"),e.optLong("retryAfter",0));
                 return;
             }
             if(!switching && !prefs.getBoolean("push.unavailable",false) && !Push.token(app).isEmpty() && Push.token(app).equals(e.optString("token"))

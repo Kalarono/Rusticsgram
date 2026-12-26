@@ -472,9 +472,17 @@ impl Engine {
             return;
         }
         if tag == "push" {
+            let pending = &mut self.pending_push[usize::from(extra[4] == true)];
+            if pending.as_ref() != Some(extra) {
+                return;
+            }
+            *pending = None;
+            // DeviceTokenManager can resolve a superseded request with an
+            // empty pushReceiverId. Only deregistration expects a zero ID.
+            let unconfirmed = ty(u) == "pushReceiverId" && extra[3] != true && n(&u["id"]) == 0;
             let code = n(&u["code"]);
-            let retryable = ty(u) == "error" && matches!(code, 429 | 500..=599);
-            let mut event = json!({"event":"push","ok":ty(u)=="pushReceiverId",
+            let retryable = unconfirmed || ty(u) == "error" && matches!(code, 429 | 500..=599);
+            let mut event = json!({"event":"push","ok":ty(u)=="pushReceiverId" && !unconfirmed,
                 "retryable":retryable,"token":extra[1],"revision":extra[2]});
             if retryable && code == 429 {
                 // TDLib returns "Too Many Requests: retry after N". Never
