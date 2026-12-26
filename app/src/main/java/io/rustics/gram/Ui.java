@@ -1,6 +1,7 @@
 package io.rustics.gram;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
@@ -75,6 +76,18 @@ class Ui {
         return t;
     }
     void line(TextView t) { t.setSingleLine(true); t.setEllipsize(TextUtils.TruncateAt.END); }
+    // At large font scales Android can stack the actions into a clipped
+    // button bar. Keep the system font size and fit the actions side by side.
+    void fitActions(AlertDialog dialog){
+        for(int id:new int[]{AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_POSITIVE}){
+            Button button=dialog.getButton(id);
+            if(button==null)continue;
+            button.setAllCaps(false);
+            button.setMinWidth(dp(48));
+            button.setMinimumWidth(dp(48));
+            button.setPadding(dp(6),button.getPaddingTop(),dp(6),button.getPaddingBottom());
+        }
+    }
     Button button(String label, boolean primary, Runnable click) {
         Button b = new Button(ctx, null, android.R.attr.borderlessButtonStyle);
         b.setText(label);

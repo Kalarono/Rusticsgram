@@ -14,6 +14,7 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowAlertDialog;
 import org.robolectric.shadows.ShadowLooper;
@@ -36,7 +37,15 @@ public class MediaCacheTest {
         }
     }
 
-    private ActivityController<Host> controller;
+    public static class LargeHost extends Host {
+        @Override protected void attachBaseContext(android.content.Context base){
+            android.content.res.Configuration config=new android.content.res.Configuration(base.getResources().getConfiguration());
+            config.fontScale=2f;
+            super.attachBaseContext(base.createConfigurationContext(config));
+        }
+    }
+
+    private ActivityController<? extends Host> controller;
     private Host host;
 
     @Before public void start(){
@@ -48,6 +57,38 @@ public class MediaCacheTest {
     @After public void stop(){controller.pause().stop().destroy();}
 
     private AlertDialog latest(){return ShadowAlertDialog.getLatestAlertDialog();}
+
+    private void assertActionsFit(AlertDialog dialog){
+        ShadowLooper.idleMainLooper();
+        View root=dialog.getWindow().getDecorView();
+        root.measure(View.MeasureSpec.makeMeasureSpec(320,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(568,View.MeasureSpec.EXACTLY));
+        root.layout(0,0,320,568);
+        for(int action:new int[]{AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_POSITIVE}){
+            TextView button=dialog.getButton(action);
+            int[] location=new int[2];
+            button.getLocationInWindow(location);
+            assertTrue(button.getText()+" outside "+root.getHeight()+" at "+location[1]+"+"+button.getHeight(),
+                    button.getHeight()>0 && location[1]+button.getHeight()<=root.getHeight());
+        }
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void cancelAndConfirmStayReachableAtDoubleFontScale(){
+        controller.pause().stop().destroy();
+        controller=Robolectric.buildActivity(LargeHost.class).setup();
+        host=controller.get();
+        host.onEvent(obj("event","auth","stage","Ready"));
+        host.onEvent(obj("event","me","id",123,"name","Тест"));
+        AlertDialog panel=open();
+        stats(host.last.optLong("token"),7);
+        label(panel,"Фото").performClick();
+        label(panel,"Очистить").performClick();
+        assertActionsFit(latest());
+        latest().dismiss();
+        ((View)label(panel,"Мобильная сеть").getParent()).performClick();
+        assertActionsFit(latest());
+    }
 
     private TextView label(AlertDialog dialog,String prefix){
         ArrayList<View> found=new ArrayList<>();

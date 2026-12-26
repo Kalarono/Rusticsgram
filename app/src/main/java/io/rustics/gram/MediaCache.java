@@ -178,6 +178,8 @@ final class MediaCache {
                     busy("Очищаем кэш…");
                     host.cmd("cacheClear","token",token,"snapshot",snapshot,"types",types,"confirmed",true);
                 }).show();
+        ui.fitActions(child);
+        child.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(ui.warning);
     }
 
     private void limits(){

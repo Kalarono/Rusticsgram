@@ -242,6 +242,7 @@ class AutoDownload {
         editor=dialog;
         dialog.setOnDismissListener(d->{ if(editor==dialog) editor=null; });
         dialog.show();
+        host.ui.fitActions(dialog);
     }
 
     void edit(boolean wifi,Runnable changed) {
