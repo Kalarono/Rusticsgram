@@ -56,6 +56,13 @@ impl Engine {
         if self.chat == 0 || n(&self.chats[&self.chat]["supergroup"]) != n(&group["id"]) {
             return;
         }
+        if let Some(chat) = self.chats.get_mut(&self.chat) {
+            let direct = group["is_direct_messages_group"] == true;
+            if direct != (chat["direct"] == true) {
+                chat["direct"] = json!(direct);
+                self.dirty_history = true;
+            }
+        }
         let Some(forum) = &mut self.forum else { return };
         let status = &group["status"];
         forum.can_manage = ty(status) == "chatMemberStatusCreator"
@@ -93,7 +100,10 @@ impl Engine {
                     self.update_forum_member(value);
                     self.forum_page(true);
                 }
-                "supergroup" => self.open_history(),
+                "supergroup" => {
+                    self.update_forum_member(value);
+                    self.open_history();
+                }
                 _ => {
                     self.error("Не удалось открыть группу. Попробуйте ещё раз.");
                     self.leave();
@@ -188,7 +198,7 @@ impl Engine {
         forum.loading = false;
         forum.page_updates.clear();
         forum.count_requests.clear();
-        self.pending_pins.clear();
+        self.clear_message_actions();
         self.generation += 1;
         self.history_page(0);
         self.dirty_history = true;
@@ -231,7 +241,7 @@ impl Engine {
         forum.selected = 0;
         forum.count_requests.clear();
         forum.dirty = true;
-        self.pending_pins.clear();
+        self.clear_message_actions();
         self.generation += 1;
         self.history = History::default();
         self.dirty_history = false;

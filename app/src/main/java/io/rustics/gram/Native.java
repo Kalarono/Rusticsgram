@@ -306,7 +306,15 @@ final class Native {
                     coldStart=false;
                     active = true;
                 }
-                if(input!=null && input.opt("file") instanceof String){
+                if(input!=null && "album".equals(input.optString("cmd"))){
+                    JSONArray items=input.optJSONArray("items");
+                    int origin=input.optInt("epoch",-1);
+                    if(!active || origin!=generation || !UploadFile.markAlbum(app,items,account)){
+                        UploadFile.discardAlbum(app,items);
+                        main.post(()->deliver(obj("event","error","text","Не удалось подготовить альбом к отправке"),origin));
+                        continue;
+                    }
+                }else if(input!=null && input.opt("file") instanceof String){
                     File file=new File(input.optString("file"));
                     if(!active || !UploadFile.mark(app,file,account)){
                         UploadFile.discardDraft(app,file);

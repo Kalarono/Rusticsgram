@@ -183,11 +183,18 @@ pub(crate) fn has_spoiler(formatted: &V) -> bool {
 }
 
 pub fn preview(m: &V) -> String {
-    if !m["self_destruct_type"].is_null() {
+    if !m["self_destruct_type"].is_null()
+        || !m["ephemeral_content"].is_null()
+        || m["content"]["is_secret"] == true
+    {
         return "Исчезающее сообщение".into();
     }
     let content = &m["content"];
-    if has_spoiler(&content["text"]) || has_spoiler(&content["caption"]) {
+    if has_spoiler(&content["text"])
+        || has_spoiler(&content["caption"])
+        || has_spoiler(&content["poll"]["question"])
+        || content["has_spoiler"] == true
+    {
         return "Спойлер".into();
     }
     clip(&description(&m["content"]), 100).replace(['\n', '\r'], " ")
@@ -205,6 +212,8 @@ pub fn media_only_permissions(chat: &V, permissions: &V) -> V {
     let mut allowed = V::Null;
     for (kind, flag) in [
         ("photo", "can_send_photos"),
+        ("video", "can_send_videos"),
+        ("poll", "can_send_polls"),
         ("file", "can_send_documents"),
         ("voice", "can_send_voice_notes"),
         ("videoNote", "can_send_video_notes"),
@@ -328,6 +337,8 @@ pub fn content(row: &mut V, c: &V) {
             })
             .collect::<Vec<_>>());
     }
+    crate::engine::cards::apply(row, c);
+    crate::engine::polls::apply(row, c);
 }
 
 // Preserve only bounded inline keyboard data. Callback data is kept as TDLib's
@@ -389,6 +400,10 @@ pub fn message(m: &V, sender: &str) -> V {
         row["inlineKeyboard"] = inline_keyboard(&m["reply_markup"]);
     }
     content(&mut row, &m["content"]);
+    if row["card"].is_object() {
+        row["cardExport"] = json!(m["can_be_saved"] == true);
+    }
+    crate::engine::albums::annotate(&mut row, m);
     row["reactions"] = m["interaction_info"]["reactions"]["reactions"].clone();
     row["canViewReactors"] =
         json!(m["interaction_info"]["reactions"]["can_get_added_reactions"] == true);

@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.OutputStream;
+import java.util.LinkedHashMap;
 import org.json.JSONObject;
 import static io.rustics.gram.Ui.*;
 
@@ -34,6 +35,7 @@ final class Attachments {
     private long exportTicket;
     private Runnable cancelVideo;
     private File videoInput, videoOutput;
+    private AlbumPicker album;
     Attachments(MainActivity host){
         this.host=host;
         app=host.getApplicationContext();
@@ -41,33 +43,43 @@ final class Attachments {
     }
     void offer(Conversation target){
         if(!host.canAttach(target))return;
-        if(target.mediaOnly()){
-            java.util.ArrayList<String> labels=new java.util.ArrayList<>();
-            java.util.ArrayList<Integer> codes=new java.util.ArrayList<>();
-            if(target.canUpload("photo")){labels.add("Фото со сжатием");codes.add(PHOTO);}
-            if(target.canUpload("file")){labels.add("Файл без изменений");codes.add(FILE);}
-            if(target.canUpload("videoNote")){
-                labels.add("Выбрать видеокружок");codes.add(VIDEO);
-                labels.add("Записать видеокружок");codes.add(CAMERA);
-            }
-            if(target.canUpload("voice")){labels.add("Записать голосовое");codes.add(0);}
-            if(labels.isEmpty())return;
-            long generation=target.attachmentGeneration();
-            new AlertDialog.Builder(host).setTitle("Доступные вложения")
-                .setItems(labels.toArray(new String[0]),(d,i)->{
-                    int code=codes.get(i);
-                    String kind=code==PHOTO?"photo":code==FILE?"file":code==0?"voice":"videoNote";
-                    if(!host.canAttach(target) || generation!=target.attachmentGeneration() || !target.canUpload(kind))return;
-                    if(code==0)host.microphone(0);else choose(code,target,0);
-                }).show();
-            return;
-        }
-        new AlertDialog.Builder(host).setTitle("Вложение до 32 МиБ")
-                .setItems(new String[]{"Фото со сжатием","Файл без изменений","Недавние стикеры","Выбрать видеокружок","Записать видеокружок","Наборы стикеров"},(d,i)->{
-                    if(!host.canAttach(target))return;
-                    if(i==2)host.cmd("stickers");else if(i==5)host.cmd("stickerSets","chat",target.id);else choose(i==0?PHOTO:i==1?FILE:i==3?VIDEO:CAMERA,target,0);
-                }).show();
+        long opened=target.attachmentGeneration(), reply=target.attachmentReply();
+        int account=host.client.epoch();
+        boolean limited=target.mediaOnly();
+        String[] labels=choices(target).keySet().toArray(new String[0]);
+        if(labels.length==0)return;
+        target.showDialog(new AlertDialog.Builder(host).setTitle(limited?"Доступные вложения":"Вложения")
+            .setItems(labels,(d,i)->{
+                if(account!=host.client.epoch() || !target.sameAttachmentContext(opened,reply))return;
+                Runnable current=choices(target).get(labels[i]);
+                if(current!=null)current.run();
+            }));
     }
+    private LinkedHashMap<String,Runnable> choices(Conversation target){
+        boolean limited=target.mediaOnly();
+        LinkedHashMap<String,Runnable> items=new LinkedHashMap<>();
+        if(target.canUpload("photo"))items.put("Фото со сжатием",()->choose(PHOTO,target,0));
+        if(target.canUpload("file"))items.put("Файл без изменений",()->choose(FILE,target,0));
+        if(!limited)items.put("Недавние стикеры",()->host.cmd("stickers"));
+        if(target.canUpload("videoNote")){
+            items.put("Выбрать видеокружок",()->choose(VIDEO,target,0));
+            items.put("Записать видеокружок",()->choose(CAMERA,target,0));
+        }
+        if(!limited)items.put("Наборы стикеров",()->host.cmd("stickerSets","chat",target.id));
+        if(limited && target.canUpload("voice"))items.put("Записать голосовое",()->host.microphone(0));
+        if(target.canAlbumPhoto() || target.canAlbumVideo())items.put("Альбом",()->{
+            reset();
+            album=new AlbumPicker(host,target);
+            album.open();
+        });
+        if(target.canSendPoll())items.put("Опрос",()->Polls.compose(host,target));
+        if(!limited && target.attachmentOptionsAllowed()){
+            items.put("Контакт",()->MessageCards.compose(host,target,false));
+            items.put("Геопозиция",()->MessageCards.compose(host,target,true));
+        }
+        return items;
+    }
+    boolean albumResult(int code,int result,Intent data){return album!=null && album.result(code,result,data);}
     void checkStory(){
         if(!host.canAttach(null))return;
         checkToken=SystemClock.elapsedRealtimeNanos();
@@ -104,10 +116,11 @@ final class Attachments {
     void pause(){
         checkToken=0;
         // The system picker temporarily stops our Activity.
-        if(picker==0)reset();
+        if(picker==0 && (album==null || !album.choosing()))reset();
     }
     void reset(){
         generation++;
+        if(album!=null){album.cancel();album=null;}
         if(cancelVideo!=null){cancelVideo.run();cancelVideo=null;}
         if(videoInput!=null){discardFile(videoInput);videoInput=null;}
         if(videoOutput!=null){discardFile(videoOutput);videoOutput=null;}

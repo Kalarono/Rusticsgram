@@ -209,6 +209,27 @@ public final class UploadFile {
         } catch (IOException | SecurityException ex) { return false; }
     }
 
+    static boolean markAlbum(Context context, JSONArray items, int account) {
+        if(items==null || items.length()<2 || items.length()>10)return false;
+        // A replay, a missing part or a file owned by another profile must not
+        // transfer ownership of the rest of the draft to TDLib.
+        int marked=0;
+        for(;marked<items.length();marked++){
+            if(items.optJSONObject(marked)==null)break;
+            File file=new File(items.optJSONObject(marked).optString("file"));
+            if(file.length()<=0 || file.length()>LIMIT || pending(file) || !mark(context,file,account))break;
+        }
+        if(marked==items.length())return true;
+        for(int i=0;i<marked;i++)reclaim(context,new File(items.optJSONObject(i).optString("file")),account);
+        return false;
+    }
+
+    static void discardAlbum(Context context, JSONArray items){
+        if(items!=null)for(int i=0;i<items.length();i++){
+            if(items.optJSONObject(i)!=null)discardDraft(context,new File(items.optJSONObject(i).optString("file")));
+        }
+    }
+
     // A rejected scheduled upload belongs to the composer again. Only its
     // original account may remove the marker and make an explicit retry possible.
     static boolean reclaim(Context context, File file, int account) {
@@ -221,7 +242,7 @@ public final class UploadFile {
 
     static UploadFile restore(File file, String kind, int width, int height, int duration) {
         UploadFile upload=new UploadFile(file,width,height);
-        if("videoNote".equals(kind))upload.duration=duration;
+        if("videoNote".equals(kind) || "video".equals(kind))upload.duration=duration;
         return upload;
     }
 
@@ -253,9 +274,13 @@ public final class UploadFile {
         return pending;
     }
 
+    private static boolean pending(File file){
+        for(int i=1;i<=3;i++)if(new File(file.getParentFile(),".pending-"+i).exists())return true;
+        return false;
+    }
+
     static void discardDraft(Context context, File file) {
-        for(int i=1;i<=3;i++)if(new File(file.getParentFile(),".pending-"+i).exists())return;
-        cleanup(context,file);
+        if(!pending(file))cleanup(context,file);
     }
 
     static void cleanup(Context context, File file) {

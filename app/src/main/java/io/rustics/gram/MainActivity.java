@@ -17,6 +17,7 @@ import static io.rustics.gram.Native.obj;
 import static io.rustics.gram.Ui.*;
 
 public class MainActivity extends Activity implements Native.Listener {
+    private static long attachmentToken;
     private boolean imeVisible;
     Ui ui;
     Native client;
@@ -24,6 +25,7 @@ public class MainActivity extends Activity implements Native.Listener {
     Voice voice;
     Media media;
     Attachments attachments;
+    final MessageCards.Picker cardPicker=new MessageCards.Picker();
     final Handler main = new Handler(Looper.getMainLooper());
     private FrameLayout root;
     private LinearLayout page;
@@ -136,6 +138,7 @@ public class MainActivity extends Activity implements Native.Listener {
         if(recipients!=null)recipients.dismiss();
         if(globalSearch!=null){globalSearch.close();globalSearch=null;}
         started=false;
+        cardPicker.stopLocation();
         closeComments();
         closeProfile();
         Portrait.scrolling(true);
@@ -147,6 +150,7 @@ public class MainActivity extends Activity implements Native.Listener {
         super.onStop();
     }
     @Override protected void onDestroy(){
+        cardPicker.reset();
         attachments.reset();
         calls.stop();
         super.onDestroy();
@@ -176,7 +180,9 @@ public class MainActivity extends Activity implements Native.Listener {
     void cmd(String command, Object... fields) {
         JSONObject data = obj(fields);
         try {data.put("cmd",command);
-            if(command.equals("text") || command.equals("edit") || command.equals("file") || command.equals("photo"))
+            if(command.equals("sendCard") || command.equals("sendPoll"))
+                data.put("token",++attachmentToken);
+            if(command.equals("text") || command.equals("edit") || command.equals("file") || command.equals("photo") || command.equals("album"))
                 data.put("markdown",markdown());
             if(roomTopic!=0)data.put("topic",roomTopic);
         } catch(JSONException e){throw new AssertionError(e);}
@@ -197,6 +203,7 @@ public class MainActivity extends Activity implements Native.Listener {
         if(conversation!=null)conversation.imeVisibility(visible);
     }
     private void reset(String name,boolean secure){
+        cardPicker.reset();
         if(recipients!=null)recipients.dismiss();
         if(globalSearch!=null){globalSearch.close();globalSearch=null;}
         closeComments();
@@ -765,6 +772,7 @@ public class MainActivity extends Activity implements Native.Listener {
     @Override public void onRequestPermissionsResult(int code,String[] perms,int[] results){
         super.onRequestPermissionsResult(code,perms,results);
         boolean granted=results.length>0 && results[0]==PackageManager.PERMISSION_GRANTED;
+        if(cardPicker.permission(code,granted))return;
         if(code==94)calls.permission(granted);
         else if(code==96){
             if(granted && pendingProvider!=null)client.delivery(pendingProvider);
@@ -787,6 +795,8 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
+        if(cardPicker.result(requestCode,resultCode,data))return;
+        if(attachments.albumResult(requestCode,resultCode,data))return;
         attachments.result(requestCode,resultCode==RESULT_OK && data!=null ? data.getData() : null);
     }
     boolean openUrl(String link){
