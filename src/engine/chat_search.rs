@@ -269,6 +269,31 @@ mod tests {
         }
     }
     #[test]
+    fn search_jump_to_the_latest_page_keeps_live_updates() {
+        let mut e = engine();
+        e.chats.get_mut(&77).unwrap()["last"] = json!(42);
+        e.history.detached = true;
+        e.history.newer = true;
+        e.jump_to_message(41);
+        let extra = e.requests.last().unwrap()["@extra"].clone();
+        e.update(&json!({"@type":"messages","@extra":extra,"messages":[
+            {"id":42,"chat_id":77},{"id":41,"chat_id":77}]}));
+        let page = e
+            .flush()
+            .into_iter()
+            .find(|r| r["event"] == "history")
+            .unwrap();
+        assert_eq!(page["focus"], 41);
+        assert_eq!(page["newer"], false);
+        e.update(
+            &json!({"@type":"updateNewMessage","message":{"id":43,"chat_id":77,
+            "content":{"@type":"messageText","text":{"text":"new"}}}}),
+        );
+        assert!(e.history.rows.contains_key(&43));
+        assert!(!e.history.detached);
+    }
+
+    #[test]
     fn jump_loads_context_and_latest_invalidates_pending_page() {
         let mut e = engine();
         e.jump_to_message(42);

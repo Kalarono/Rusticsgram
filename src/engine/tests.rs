@@ -214,6 +214,94 @@ fn emoji_viewer_and_reaction_share_a_download_window_in_either_order() {
 }
 
 #[test]
+fn unknown_emoji_sizes_use_one_bounded_window_for_preview_and_viewer() {
+    for (format, kind, reaction) in [
+        ("stickerFormatWebp", "webp", true),
+        ("stickerFormatTgs", "tgs", false),
+        ("stickerFormatWebm", "webm", false),
+    ] {
+        for viewer_first in [true, false] {
+            let mut e = active();
+            for viewer in [viewer_first, !viewer_first] {
+                if viewer {
+                    e.download(json!({"file":12,"kind":kind,"size":0}), V::Null);
+                } else {
+                    e.command(&json!({"cmd":"emojiThumb","token":7,"emoji":"123",
+                        "reaction":reaction,"animate":reaction}));
+                    let meta = e.requests.pop().unwrap();
+                    e.update(
+                        &json!({"@type":"stickers","@extra":meta["@extra"],"stickers":[
+                            {"format":{"@type":format},"full_type":{"custom_emoji_id":"123"},
+                             "sticker":{"id":12,"size":0,"expected_size":0}}
+                        ]}),
+                    );
+                }
+            }
+            assert_eq!(e.requests.len(), 2);
+            for request in &e.requests {
+                assert_eq!(request["file_id"], 12);
+                assert_eq!(request["offset"], 0);
+                assert_eq!(
+                    request["limit"], 131072,
+                    "{format}, viewer_first={viewer_first}"
+                );
+            }
+            assert_eq!(e.requests[1]["priority"], 24);
+        }
+    }
+}
+
+#[test]
+fn only_a_current_explicit_viewer_can_continue_beyond_the_preview_limit() {
+    for cancel in [false, true] {
+        let mut e = active();
+        e.download(json!({"file":12,"kind":"tgs","size":0}), V::Null);
+        let initial = e.requests.pop().unwrap();
+        assert_eq!(initial["limit"], 131072);
+        if cancel {
+            e.cancel_media();
+            e.requests.clear();
+        }
+        e.update(
+            &json!({"@type":"file","@extra":initial["@extra"],"id":12,"size":200000,
+            "local":{"is_downloading_completed":false,"downloaded_prefix_size":131072}}),
+        );
+        if cancel {
+            assert!(e.requests.is_empty());
+            continue;
+        }
+        let full = e.requests.pop().unwrap();
+        assert_eq!(full["limit"], 2 * 1024 * 1024);
+        assert_eq!(full["file_id"], 12);
+        assert_eq!(full["@extra"][1], initial["@extra"][1]);
+        // A late preview with stale size metadata must not interrupt the continuation.
+        e.command(&json!({"cmd":"emojiThumb","token":8,"emoji":"123"}));
+        let meta = e.requests.pop().unwrap();
+        e.update(
+            &json!({"@type":"stickers","@extra":meta["@extra"],"stickers":[
+                {"format":{"@type":"stickerFormatTgs"},"full_type":{"custom_emoji_id":"123"},
+                 "sticker":{"id":12,"size":0}}
+            ]}),
+        );
+        assert!(e.requests.is_empty());
+        assert!(e
+            .events
+            .iter()
+            .any(|r| r["event"] == "emojiThumb" && r["token"] == 8 && r["path"] == ""));
+        e.update(
+            &json!({"@type":"file","@extra":full["@extra"],"id":12,"size":200000,
+            "local":{"is_downloading_completed":true,"path":"/private/full"}}),
+        );
+        assert!(e.requests.is_empty());
+        let events = e.flush();
+        assert!(events
+            .iter()
+            .any(|r| r["event"] == "media" && r["path"] == "/private/full"));
+        assert!(!events.iter().any(|r| r["event"] == "error"));
+    }
+}
+
+#[test]
 fn emoji_thumbnail_requests_are_bounded_and_use_static_thumbnail() {
     let mut e = active();
     e.command(&json!({"cmd":"emojiThumb","emoji":"123","token":17}));

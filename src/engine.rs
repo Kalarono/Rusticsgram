@@ -27,16 +27,22 @@ mod unread;
 mod updates;
 
 const EMOJI_LIMIT: i64 = 128 * 1024;
+const STICKER_LIMIT: i64 = 256 * 1024;
 const VIEWER_PRIORITY: i64 = 24;
 
 // Changing offset/limit ends an earlier synchronous downloadFile for the same
 // file. Small sticker originals can also be requested as reaction emoji.
 fn sticker_download_limit(info: &V, file: i64, default: i64) -> i64 {
-    if matches!(s(&info["kind"]), "tgs" | "webm" | "webp")
-        && info["file"] == file
-        && (1..=EMOJI_LIMIT).contains(&n(&info["size"]))
-    {
+    if info["file"] != file || !matches!(s(&info["kind"]), "tgs" | "webm" | "webp") {
+        return default;
+    }
+    // Unknown sizes must use the same initial window as a bounded preview.
+    // Only an explicit viewer can continue if this estimate was too small.
+    let size = n(&info["size"]);
+    if size <= EMOJI_LIMIT {
         EMOJI_LIMIT
+    } else if size <= STICKER_LIMIT {
+        STICKER_LIMIT
     } else {
         default
     }
@@ -111,6 +117,7 @@ pub struct Engine {
     results: Vec<i64>,
     generation: u64,
     download: i64,
+    download_limit: i64,
     media_token: u64,
     music: music::Music,
     uploads: HashMap<(i64, i64), String>,
@@ -375,6 +382,17 @@ impl Engine {
         }
     }
 
+    fn preview_fits_viewer(&self, file: i64, limit: i64) -> bool {
+        self.download != file || self.download_limit == limit
+    }
+
+    fn request_media_file(&mut self, info: &V, limit: i64, max: i64) {
+        self.download = n(&info["file"]);
+        self.download_limit = limit;
+        self.send(json!({"@type":"downloadFile","file_id":self.download,"priority":VIEWER_PRIORITY,
+            "offset":0,"limit":limit,"synchronous":true,"@extra":["download",self.media_token,info,max]}));
+    }
+
     fn download(&mut self, mut info: V, source: V) {
         let file = n(&info["file"]);
         if file == 0 {
@@ -394,11 +412,9 @@ impl Engine {
             self.error("Размер файла превышает лимит экономного режима");
             return;
         }
-        self.download = file;
         let limit = sticker_download_limit(&info, file, max);
         info["source"] = source;
-        self.send(json!({"@type":"downloadFile","file_id":file,"priority":VIEWER_PRIORITY,
-            "offset":0,"limit":limit,"synchronous":true,"@extra":["download",self.media_token,info]}));
+        self.request_media_file(&info, limit, max);
         self.events.push(json!({"event":"loading"}));
     }
 
@@ -813,7 +829,11 @@ impl Engine {
                 let preview = self.history.rows.get(&id).and_then(|row| sticker_preview(row, n(&c["file"])));
                 if self.foreground && self.chat == n(&c["chat"]) {
                     if let Some(preview) = preview {
-                        let limit = sticker_download_limit(&self.history.rows[&id]["media"], n(&preview["file"]), 262144);
+                        let limit = sticker_download_limit(&self.history.rows[&id]["media"], n(&preview["file"]), STICKER_LIMIT);
+                        if !self.preview_fits_viewer(n(&preview["file"]),limit) {
+                            self.events.push(json!({"event":"stickerThumb","token":c["token"],"path":""}));
+                            return;
+                        }
                         self.send(json!({"@type":"downloadFile","file_id":preview["file"],"priority":1,"offset":0,"limit":limit,"synchronous":true,
                             "@extra":["stickerThumbFile",c["token"],self.generation,id,preview["format"],preview["file"]]}));
                         return;

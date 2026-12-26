@@ -513,7 +513,7 @@ impl Engine {
                 && ty(u) == "file"
                 && n(&u["id"]) == n(&extra[5])
                 && u["local"]["is_downloading_completed"] == true
-                && n(&u["size"]) <= 262144
+                && n(&u["size"]) <= STICKER_LIMIT
             {
                 s(&u["local"]["path"])
             } else {
@@ -575,7 +575,10 @@ impl Engine {
                 let sticker = array(&u["stickers"])
                     .iter()
                     .find(|st| n(&st["full_type"]["custom_emoji_id"]) == n(&extra[2]));
-                if let Some((file, format)) = sticker.and_then(|st| emoji_asset(st, s(&extra[3]))) {
+                if let Some((file, format)) = sticker
+                    .and_then(|st| emoji_asset(st, s(&extra[3])))
+                    .filter(|(file, _)| self.preview_fits_viewer(*file, EMOJI_LIMIT))
+                {
                     let repaint =
                         sticker.is_some_and(|st| st["full_type"]["needs_repainting"] == true);
                     let motion = extra[3] == "motion"
@@ -714,7 +717,6 @@ impl Engine {
                         return;
                     }
                     self.history.rows.clear();
-                    self.history.detached = true;
                     self.chat_search.focus = from;
                 }
                 for m in page {
@@ -725,6 +727,7 @@ impl Engine {
                     let (_, _, last) = self.unread_snapshot();
                     let newest = self.history.rows.last_key_value().map_or(0, |(&id, _)| id);
                     self.history.newer = last == 0 || newest < last;
+                    self.history.detached = self.history.newer;
                 }
                 self.history.older = page.iter().any(|m| from == 0 || n(&m["id"]) < from);
                 self.history.deleted.clear();
@@ -840,6 +843,20 @@ impl Engine {
                 let row = self.history.rows.get(&mid);
                 if mid != 0 && (src["chat"] != self.chat || row.is_none()) {
                     self.events.push(json!({"event":"mediaCancelled"}));
+                    return;
+                }
+                let max = n(&extra[3]);
+                if ty(u) == "file"
+                    && u["id"] == info["file"]
+                    && u["local"]["is_downloading_completed"] == false
+                    && self.download_limit < max
+                    && n(&u["local"]["download_offset"]) == 0
+                    && n(&u["local"]["downloaded_prefix_size"]) >= self.download_limit
+                    && n(&u["size"]) <= max
+                {
+                    // The prefix is complete, but TDLib only learned the file's
+                    // actual size during the download. Continue once, on tap only.
+                    self.request_media_file(info, max, max);
                     return;
                 }
                 let mut source = src.clone();
