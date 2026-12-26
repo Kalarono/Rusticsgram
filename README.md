@@ -4,10 +4,6 @@
 
 **Пятая альфа 0.5.0-alpha.5** · [скачать APK](https://github.com/artkovalsky/Rusticsgram/releases/tag/v0.5.0-alpha.5) · [что работает](#что-работает) · [как пользоваться](#как-пользоваться) · [чего пока нет](#чего-пока-нет) · [сборка](#сборка) · [испытания](TESTING.md)
 
-Спасибо [@Kalarono](https://github.com/Kalarono) за [анимированные реакции и доступность](https://github.com/artkovalsky/Rusticsgram/pull/8), [адаптацию переписки для узких экранов и управление кэшем](https://github.com/artkovalsky/Rusticsgram/pull/9), [диагностику и управление сообществами](https://github.com/artkovalsky/Rusticsgram/pull/10). Kalarono также [объединил три ветки](https://github.com/artkovalsky/Rusticsgram/pull/11) для пятой альфы.
-
-В четвёртой альфе Kalarono добавил [закрепления и массовый выбор](https://github.com/artkovalsky/Rusticsgram/pull/5), [альбомы, опросы и карточки](https://github.com/artkovalsky/Rusticsgram/pull/6), [фоновый плеер, GIF и анимированные стикеры](https://github.com/artkovalsky/Rusticsgram/pull/7). Ранее Kalarono доработал Markdown, добавил тихую и отложенную отправку, поиск по сообщениям и автоматические проверки сборок.
-
 Расти — рыжий бельчонок с конвертом и маскот Rusticsgram. Он встречает при входе и появляется на значке приложения. Значок поддерживает адаптивную форму и системную тематическую окраску на совместимых устройствах.
 
 <img src="docs/rusty.png" width="540" alt="Расти на обычном, адаптивном и тематическом значках Rusticsgram">
