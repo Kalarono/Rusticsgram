@@ -29,6 +29,9 @@ jobs:
           df -h "$RUNNER_TEMP"
           free -h
           test "$(df --output=avail -k "$RUNNER_TEMP" | tail -1)" -gt 8500000
+          sudo apt-get -qq update
+          sudo apt-get install -y --no-install-recommends gperf
+          gperf --version
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865"
           command -v ninja
           cmake --version
