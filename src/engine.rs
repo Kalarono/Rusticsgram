@@ -663,7 +663,15 @@ impl Engine {
                 "text" | "edit" => {
                     json!(["text", id, c["token"], self.generation, self.topic_id()])
                 }
-                "sticker" => json!(["sent", id, self.generation, self.topic_id()]),
+                "sticker" => json!([
+                    "sent",
+                    id,
+                    self.generation,
+                    self.topic_id(),
+                    c["reply"],
+                    c["replyToken"],
+                    c["generation"]
+                ]),
                 _ => json!(["upload", id, c["file"], self.generation, self.topic_id()]),
             };
         }

@@ -1977,7 +1977,9 @@ fn alerts_are_opt_in_background_only_and_never_contain_chat_data() {
     e.update(&item);
     assert_eq!(
         e.flush(),
-        vec![json!({"event":"alert","group":12,"count":2,"silent":false,"added":true,"ids":[100]})]
+        vec![
+            json!({"event":"alert","group":12,"count":2,"silent":false,"added":true,"ids":[100],"audibleIds":[100]})
+        ]
     );
     item["added_notifications"][0]["is_silent"] = json!(true);
     e.update(&item);
@@ -2002,7 +2004,9 @@ fn alert_events_identify_only_new_message_notifications_without_chat_data() {
     e.update(&item);
     assert_eq!(
         e.flush(),
-        vec![json!({"event":"alert","group":12,"count":1,"silent":false,"added":true,"ids":[101]})]
+        vec![
+            json!({"event":"alert","group":12,"count":1,"silent":false,"added":true,"ids":[101],"audibleIds":[101]})
+        ]
     );
     item["added_notifications"][0]["id"] = json!(103);
     e.update(&item);
@@ -2864,4 +2868,58 @@ fn push_superseded_registration_never_marks_a_new_subscription_as_ready() {
     assert_eq!(event["revision"], "b");
     assert_eq!(event["ok"], false);
     assert_eq!(event["retryable"], true);
+}
+
+#[test]
+fn sticker_reply_is_acknowledged_only_on_acceptance_in_the_original_chat() {
+    for case in ["error", "late", "accepted"] {
+        let (mut e, generation) = search_result_for_composition();
+        e.command(
+            &json!({"cmd":"sticker","chat":77,"generation":generation,"latest":true,"file":56,
+            "width":200,"height":200,"emoji":"🙂","reply":42,"replyToken":11}),
+        );
+        let sent = e.requests.last().unwrap().clone();
+        assert_eq!(sent["reply_to"]["message_id"], 42);
+        let mut response = if case == "error" {
+            json!({"@type":"error","code":400,"message":"CHAT_WRITE_FORBIDDEN"})
+        } else {
+            msg(77, 62)
+        };
+        response["@extra"] = sent["@extra"].clone();
+        if case == "late" {
+            e.command(&json!({"cmd":"back"}));
+        }
+        e.update(&response);
+        let events = e.flush();
+        let receipt = events.iter().find(|row| row["event"] == "stickerSent");
+        if case == "accepted" {
+            let receipt = receipt.unwrap();
+            assert_eq!(receipt["reply"], 42);
+            assert_eq!(receipt["replyToken"], 11);
+            assert_eq!(receipt["generation"], e.generation);
+            assert_eq!(receipt["origin"], generation);
+        } else {
+            assert!(receipt.is_none(), "{case}");
+        }
+    }
+}
+
+#[test]
+fn mixed_alerts_keep_per_notification_sound_flags_outside_chat_content() {
+    let mut e = active();
+    e.command(&json!({"cmd":"foreground","active":false}));
+    e.command(&json!({"cmd":"alerts","enabled":true}));
+    let mut update = json!({"@type":"updateNotificationGroup","notification_group_id":7,"chat_id":55,
+        "type":{"@type":"notificationGroupTypeMessages"},"total_count":2,"notification_sound_id":"-1",
+        "added_notifications":[{"id":101,"is_silent":false,"type":{"@type":"notificationTypeNewMessage","message":msg(55,123)}},
+        {"id":102,"is_silent":true,"type":{"@type":"notificationTypeNewMessage","message":msg(55,124)}}]});
+    e.update(&update);
+    let alert = &e.flush()[0];
+    assert_eq!(alert["ids"], json!([101, 102]));
+    assert_eq!(alert["audibleIds"], json!([101]));
+    update["notification_sound_id"] = json!("0");
+    e.update(&update);
+    let alert = &e.flush()[0];
+    assert_eq!(alert["silent"], true);
+    assert_eq!(alert["audibleIds"], json!([]));
 }

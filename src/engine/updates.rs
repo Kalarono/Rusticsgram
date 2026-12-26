@@ -826,6 +826,19 @@ impl Engine {
             }
             "sent" | "text" | "upload" => {
                 let id = n(&u["id"]);
+                if tag == "sent"
+                    && ty(u) == "message"
+                    && id != 0
+                    && n(&u["chat_id"]) == key
+                    && ty(&u["sending_state"]) != "messageSendingStateFailed"
+                    && n(&extra[4]) != 0
+                    && n(&extra[5]) != 0
+                {
+                    self.events.push(
+                        json!({"event":"stickerSent","chat":key,"generation":extra[2],
+                        "topic":extra[3],"reply":extra[4],"replyToken":extra[5],"origin":extra[6]}),
+                    );
+                }
                 if tag == "upload" {
                     self.uploads.insert((key, id), s(&extra[2]).into());
                     if ty(&u["sending_state"]) != "messageSendingStatePending" {
@@ -1131,7 +1144,8 @@ impl Engine {
                     ) =>
             {
                 let mut added = false;
-                let mut audible = false;
+                let mut audible_ids = Vec::new();
+                let sound = n(&u["notification_sound_id"]) != 0;
                 let mut ids = Vec::new();
                 for item in array(&u["added_notifications"]) {
                     if matches!(
@@ -1139,15 +1153,20 @@ impl Engine {
                         "notificationTypeNewMessage" | "notificationTypeNewSecretChat"
                     ) {
                         added = true;
-                        audible |= item["is_silent"] != true;
                         if let Some(id) = item["id"].as_i64().and_then(|id| i32::try_from(id).ok())
                         {
                             ids.push(id);
+                            if sound && item["is_silent"] != true {
+                                audible_ids.push(id);
+                            }
                         }
                     }
                 }
-                self.events.push(json!({"event":"alert","group":n(&u["notification_group_id"]),
-                    "count":n(&u["total_count"]),"added":added,"ids":ids,"silent":!audible||n(&u["notification_sound_id"])==0}));
+                self.events.push(
+                    json!({"event":"alert","group":n(&u["notification_group_id"]),
+                    "count":n(&u["total_count"]),"added":added,"ids":ids,
+                    "silent":audible_ids.is_empty(),"audibleIds":audible_ids}),
+                );
             }
             "updateConnectionState" => {
                 self.diagnostics_connection(ty(&u["state"]));
