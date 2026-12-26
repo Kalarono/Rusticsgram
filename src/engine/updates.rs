@@ -268,6 +268,10 @@ impl Engine {
             }
             return;
         }
+        if matches!(tag, "musicCheck" | "musicFile") {
+            self.music_response(u);
+            return;
+        }
         if matches!(tag, "selectionCheck" | "selectionMember" | "selectionSent") {
             self.selection_response(u);
             return;
@@ -432,6 +436,12 @@ impl Engine {
         if tag == "stickerThumbFile" {
             let path = if self.foreground
                 && extra[2].as_u64() == Some(self.generation)
+                && self
+                    .history
+                    .rows
+                    .get(&n(&extra[3]))
+                    .and_then(|row| sticker_preview(row, n(&extra[5])))
+                    .is_some_and(|preview| preview["format"] == extra[4])
                 && ty(u) == "file"
                 && n(&u["id"]) == n(&extra[5])
                 && u["local"]["is_downloading_completed"] == true
@@ -754,13 +764,39 @@ impl Engine {
                 if !self.foreground {
                     return;
                 }
-                if n(&src["message"]) != 0 && !self.history.rows.contains_key(&n(&src["message"])) {
+                let mid = n(&src["message"]);
+                let row = self.history.rows.get(&mid);
+                if mid != 0 && (src["chat"] != self.chat || row.is_none()) {
+                    self.events.push(json!({"event":"mediaCancelled"}));
                     return;
+                }
+                let mut source = src.clone();
+                if matches!(s(&info["kind"]), "gif" | "gifVideo") {
+                    let Some(row) = row.filter(|r| {
+                        r["media"]["file"] == info["file"] && r["media"]["kind"] == info["kind"]
+                    }) else {
+                        self.events.push(json!({"event":"mediaCancelled"}));
+                        return;
+                    };
+                    if ty(u) != "file"
+                        || u["id"] != info["file"]
+                        || n(&u["size"]) > 16 * 1024 * 1024
+                    {
+                        self.error("Не удалось загрузить GIF");
+                        return;
+                    }
+                    source["caption"] = json!(if row["spoiler"] == true {
+                        ""
+                    } else {
+                        s(&row["text"])
+                            .split_once('\n')
+                            .map_or("", |(_, caption)| caption)
+                    });
                 }
                 if u["local"]["is_downloading_completed"] == true
                     && !s(&u["local"]["path"]).is_empty()
                 {
-                    self.events.push(json!({"event":"media","kind":info["kind"],"path":u["local"]["path"],"source":src}));
+                    self.events.push(json!({"event":"media","kind":info["kind"],"path":u["local"]["path"],"source":source}));
                 } else {
                     self.error("Загрузка не завершена или файл слишком большой");
                 }
@@ -831,6 +867,12 @@ impl Engine {
             return;
         }
         let id = n(&u["chat_id"]);
+        if matches!(
+            kind,
+            "updateDeleteMessages" | "updateMessageContent" | "updateChatHasProtectedContent"
+        ) {
+            self.music_update(u);
+        }
         if s(&u["@extra"]).starts_with("rustics-call-")
             || matches!(kind, "updateCall" | "updateNewCallSignalingData")
         {
@@ -1156,6 +1198,7 @@ impl Engine {
         if self.idle_requested
             && !self.foreground
             && !self.network_paused
+            && !self.music.busy()
             && self.uploads.is_empty()
             && !self.albums.waiting()
             && !self.scheduling_upload()

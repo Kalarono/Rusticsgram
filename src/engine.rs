@@ -11,6 +11,7 @@ mod global_search;
 mod inline;
 mod markdown;
 mod message_pins;
+mod music;
 pub(crate) mod polls;
 mod profile;
 mod recipients;
@@ -90,6 +91,7 @@ pub struct Engine {
     generation: u64,
     download: i64,
     media_token: u64,
+    music: music::Music,
     uploads: HashMap<(i64, i64), String>,
     albums: albums::Albums,
 }
@@ -160,6 +162,7 @@ impl Engine {
     }
     fn authorize(&mut self, a: &V) {
         if self.auth == "Ready" && ty(a) != "authorizationStateReady" {
+            self.stop_music();
             self.clear_transient_views();
         }
         self.auth = ty(a)
@@ -303,7 +306,7 @@ impl Engine {
         }
         let max = match s(&info["kind"]) {
             "tgs" => 2,
-            "photo" | "webp" => 16,
+            "photo" | "webp" | "gif" | "gifVideo" => 16,
             "voice" => 24,
             "webm" => 2,
             "document" => 32,
@@ -514,8 +517,8 @@ impl Engine {
                     self.events.push(json!({"event":"avatar","id":id,"file":file,"token":c["token"],"path":""}));
                 }
             }
-            "close" => { self.clear_transient_views(); self.send(json!({"@type":"close"})); },
-            "logout" => { self.clear_transient_views(); self.send(json!({"@type":"logOut"})); },
+            "close" => { self.stop_music(); self.clear_transient_views(); self.send(json!({"@type":"close"})); },
+            "logout" => { self.stop_music(); self.clear_transient_views(); self.send(json!({"@type":"logOut"})); },
             "idle" if !self.foreground && self.auth=="Ready" => self.idle_requested=true,
             "foreground" => {
                 if c["active"]==true { self.resume_network(); }
@@ -716,9 +719,9 @@ impl Engine {
             "emojiSet" if self.foreground && self.chat==n(&c["chat"]) && n(&c["set"])!=0 => self.send(json!({"@type":"getStickerSet","set_id":c["set"],"@extra":["emojiSet",self.generation]})),
             "openCustomEmoji" if self.foreground && self.chat==n(&c["chat"]) && n(&c["emoji"])!=0 && self.history.rows.contains_key(&id) => self.send(json!({"@type":"getCustomEmojiStickers","custom_emoji_ids":[c["emoji"]],"@extra":["openCustomEmoji",self.generation,id,c["emoji"]]})),
             "stickerThumb" => {
-                let preview = self.history.rows.get(&id).map(|row| row["media"]["preview"].clone());
+                let preview = self.history.rows.get(&id).and_then(|row| sticker_preview(row, n(&c["file"])));
                 if self.foreground && self.chat == n(&c["chat"]) {
-                    if let Some(preview) = preview.filter(|p| n(&p["file"])>0 && n(&p["file"])==n(&c["file"])) {
+                    if let Some(preview) = preview {
                         self.send(json!({"@type":"downloadFile","file_id":preview["file"],"priority":1,"offset":0,"limit":262144,"synchronous":true,
                             "@extra":["stickerThumbFile",c["token"],self.generation,id,preview["format"],preview["file"]]}));
                         return;
@@ -783,12 +786,15 @@ impl Engine {
                 self.recipient_forward(target,id);
             }
             "media" if self.foreground && self.chat != 0 => {
+                if c["playlist"] == true && (c["chat"] != self.chat || c["generation"] != self.generation
+                    || n(&c["topic"]) != self.topic_id()) {return;}
                 self.cancel_media();
+                if c["playlist"] == true && self.start_music(id) { return; }
                 if let Some(row)=self.history.rows.get(&id) {
                     if row["media"]["kind"]=="document" {
                         self.send(json!({"@type":"getMessageProperties","chat_id":self.chat,"message_id":id,
                             "@extra":["saveCheck",self.media_token,id,row["media"]["file"]]}));
-                    } else if row["media"]["kind"]=="audio" {
+                    } else if matches!(s(&row["media"]["kind"]), "audio" | "gif" | "gifVideo") {
                         let caption = if row["spoiler"] == true {
                             ""
                         } else {
@@ -822,6 +828,7 @@ impl Engine {
                 self.send(json!({"@type":"openMessageContent","chat_id":self.chat,"message_id":c["message"],"@extra":["quiet"]}));
             }
             "cancel" => self.cancel_media(),
+            "musicLoad" | "musicStop" | "musicShown" => self.music_command(c),
             "adSeen" if self.valid_ad(c) => self.send(json!({"@type":"viewMessages","chat_id":self.chat,
                 "message_ids":[id],"source":{"@type":"messageSourceChatHistory"},"force_read":false,"@extra":["quiet"]})),
             "adClick" if self.valid_ad(c) => self.send(json!({"@type":"clickChatSponsoredMessage",

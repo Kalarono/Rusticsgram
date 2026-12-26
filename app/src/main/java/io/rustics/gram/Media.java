@@ -51,9 +51,13 @@ public final class Media {
     private VideoView video;
     private LottieAnimationView animation;
     private ImageView image;
+    private GifViewer gifViewer;
     private Future<?> loading;
     private int generation;
     private boolean counted;
+    private boolean audible;
+
+    boolean hasAudio(){return audible;}
 
     public Media(Activity activity, ErrorSink errors) {
         this.activity = activity;
@@ -78,17 +82,22 @@ public final class Media {
         boolean photo = "photo".equals(kind);
         boolean webm = "webm".equals(kind);
         boolean note = "videoNote".equals(kind);
-        boolean movie = "video".equals(kind) || webm || note;
+        boolean movie = "video".equals(kind) || note;
         boolean voice = "voice".equals(kind);
         boolean audio = "audio".equals(kind);
+        boolean gif = "gif".equals(kind);
+        boolean gifVideo = "gifVideo".equals(kind);
+        boolean silentLoop = gif || gifVideo || webm;
         boolean sticker = "sticker".equals(kind);
         boolean tgs = "tgs".equals(kind) || sticker && name.endsWith(".tgs");
         boolean webp = "webp".equals(kind) || sticker && name.endsWith(".webp");
-        long limit = (tgs || webm) ? TGS_LIMIT : (photo || webp) ? IMAGE_LIMIT : (voice?24L:64L) * 1024 * 1024;
-        if ((!photo && !movie && !voice && !audio && !tgs && !webp) || file.length() > limit) {
+        long limit = (tgs || webm) ? TGS_LIMIT : (photo || webp || gif || gifVideo) ? IMAGE_LIMIT : (voice?24L:64L) * 1024 * 1024;
+        if ((!photo && !movie && !voice && !audio && !tgs && !webp && !silentLoop) || file.length() > limit) {
             errors.error("Неподдерживаемый формат или слишком большой файл.");
             return;
         }
+        audible=voice || audio || movie;
+        if(audible)MusicService.pauseForOtherAudio();
         int token = generation;
         counted = false;
         Runnable count = () -> {
@@ -119,7 +128,10 @@ public final class Media {
             label.setPadding(0, dp(12), 0, 0);
             body.addView(label);
         }
-        if (photo || webp) {
+        if (silentLoop) {
+            gifViewer = new GifViewer(activity);
+            frame.addView(gifViewer, new FrameLayout.LayoutParams(-1, -1));
+        } else if (photo || webp) {
             image = new ImageView(activity);
             image.setScaleType(ImageView.ScaleType.FIT_CENTER);
             frame.addView(image, new FrameLayout.LayoutParams(-1, -1));
@@ -179,7 +191,7 @@ public final class Media {
         }
         dialog = new AlertDialog.Builder(activity)
                 .setTitle(audio ? (title.isEmpty() ? "Аудио" : title)
-                        : photo ? "Фото" : movie && !webm ? "Видео" : voice ? "Голосовое сообщение" : "Стикер")
+                        : gif || gifVideo ? "GIF" : photo ? "Фото" : movie ? "Видео" : voice ? "Голосовое сообщение" : "Стикер")
                 .setView(body)
                 .setPositiveButton("Закрыть", (d, w) -> close())
                 .create();
@@ -191,7 +203,9 @@ public final class Media {
             dialog.getWindow().addFlags(secure);
         dialog.show();
         try {
-            if (photo || webp || tgs) {
+            if (silentLoop) {
+                gifViewer.start(file, !gif, count, () -> fail(token));
+            } else if (photo || webp || tgs) {
                 loading = DECODER.submit(() -> {
                     try {
                         if (tgs) {
@@ -226,7 +240,6 @@ public final class Media {
             } else if (note) {
                 // Playback starts after the texture surface becomes available.
             } else if (movie) {
-                if(webm)video.setOnPreparedListener(mp->{mp.setVolume(0,0);mp.setLooping(true);});
                 video.setOnInfoListener((mp, what, extra) -> {
                     if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) count.run();
                     return false;
@@ -367,7 +380,7 @@ public final class Media {
         }
     }
 
-    private static String playbackTime(int millis) {
+    static String playbackTime(int millis) {
         int seconds = millis / 1000;
         return String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60);
     }
@@ -437,12 +450,14 @@ public final class Media {
 
     public Runnable onClosed;
     public void close() {
+        audible=false;
         generation++;
         if (music != null) {
             main.removeCallbacks(music.refresh);
             music = null;
         }
         if (loading != null) { loading.cancel(true); loading = null; }
+        if (gifViewer != null) { gifViewer.close(); gifViewer = null; }
         if (player != null) {
             player.setOnPreparedListener(null);
             player.setOnErrorListener(null);

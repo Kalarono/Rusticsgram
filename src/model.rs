@@ -85,6 +85,26 @@ pub fn media(c: &V) -> V {
             info
         }
         "messageVoiceNote" => file_info("voice", &c["voice_note"]["voice"]),
+        "messageAnimation" => {
+            let animation = &c["animation"];
+            let mime = s(&animation["mime_type"]).to_ascii_lowercase();
+            let kind = match mime.as_str() {
+                "image/gif" => "gif",
+                "video/mp4" => "gifVideo",
+                "" | "application/octet-stream" => {
+                    let name = s(&animation["file_name"]).to_ascii_lowercase();
+                    if name.ends_with(".gif") {
+                        "gif"
+                    } else if name.ends_with(".mp4") {
+                        "gifVideo"
+                    } else {
+                        return V::Null;
+                    }
+                }
+                _ => return V::Null,
+            };
+            file_info(kind, &animation["animation"])
+        }
         "messageAudio" => {
             let audio = &c["audio"];
             let mut info = file_info("audio", &audio["audio"]);
@@ -122,10 +142,27 @@ pub fn media(c: &V) -> V {
             if usable(file) {
                 info["preview"] = json!({"file":n(&file["id"]), "format":preview_format});
             }
+            if ty(c) == "messageSticker"
+                && matches!(kind, "tgs" | "webm")
+                && n(&info["file"]) > 0
+                && (1..=262144).contains(&n(&info["size"]))
+            {
+                info["motion"] = json!({"file":info["file"],"format":format});
+            }
             info
         }
         _ => V::Null,
     }
+}
+
+pub fn sticker_preview(row: &V, file: i64) -> Option<&V> {
+    if file <= 0 || row["ephemeral"] == true || row["timed"] == true || row["spoiler"] == true {
+        return None;
+    }
+    let media = &row["media"];
+    [&media["motion"], &media["preview"]]
+        .into_iter()
+        .find(|p| p["file"] == file)
 }
 
 pub fn description(c: &V) -> String {
@@ -307,6 +344,7 @@ pub fn content(row: &mut V, c: &V) {
             match ty(c) {
                 "messagePhoto" => s(&c["photo"]["minithumbnail"]["data"]),
                 "messageVideo" => s(&c["video"]["minithumbnail"]["data"]),
+                "messageAnimation" => s(&c["animation"]["minithumbnail"]["data"]),
                 "messageVideoNote" => s(&c["video_note"]["minithumbnail"]["data"]),
                 _ => "",
             }
@@ -404,6 +442,9 @@ pub fn message(m: &V, sender: &str) -> V {
         row["cardExport"] = json!(m["can_be_saved"] == true);
     }
     crate::engine::albums::annotate(&mut row, m);
+    if row["media"]["kind"] == "audio" {
+        row["backgroundAudio"] = json!(m["can_be_saved"] == true);
+    }
     row["reactions"] = m["interaction_info"]["reactions"]["reactions"].clone();
     row["canViewReactors"] =
         json!(m["interaction_info"]["reactions"]["can_get_added_reactions"] == true);

@@ -26,6 +26,8 @@ final class Voice {
         this.activity = activity;
     }
 
+    boolean recording(){return recorder!=null;}
+
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (recorder == null || timer == null) return;

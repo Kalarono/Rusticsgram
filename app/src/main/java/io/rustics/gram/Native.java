@@ -17,6 +17,7 @@ final class Native {
     private static native void wake();
     interface Listener {
         void onEvent(JSONObject event);
+        default boolean audioBusy(){return false;}
         default boolean retryUpload(JSONObject event, File file) { return false; }
     }
     private static Native instance;
@@ -58,6 +59,11 @@ final class Native {
 
     int slot() { return slot; }
     int epoch() { return epoch; }
+    void playerChanged(){if(listener!=null)listener.onEvent(obj("event","player"));}
+    boolean audioBusy(){
+        Calls calls=backgroundCall.get();
+        return Calls.ringing() || (listener!=null && listener.audioBusy()) || (calls!=null && calls.active());
+    }
     boolean alertsEnabled(){return prefs.getBoolean("alerts",false);}
     void ensureRunning(){if(!started && !switching)start();}
     void notice(String message){
@@ -161,6 +167,7 @@ final class Native {
 
     void change(int selected, boolean logout) {
         if (switching) return;
+        MusicService.stopAll();
         Push.disconnect(app);
         Portrait.reset();
         EmojiThumb.reset();
@@ -185,6 +192,11 @@ final class Native {
     private void deliver(JSONObject e, int generation) {
         if (generation != epoch) return;
         String type = e.optString("event");
+        if(type.equals("musicFile") || type.equals("musicStopped") || type.equals("musicRemoved")
+                || type.equals("musicCaption")){
+            if(!switching)MusicService.event(e,epoch);
+            return;
+        }
         if(type.equals("stickerThumb")){ if(!switching)StickerThumb.deliver(e); return; }
         if(type.equals("emojiThumb")){
             if(!switching)EmojiThumb.deliver(e);
@@ -213,6 +225,7 @@ final class Native {
         }
         Calls calls = backgroundCall.get();
         if (type.equals("failure") || (type.equals("auth") && !"Ready".equals(e.optString("stage")))) {
+            MusicService.stopAll();
             deferredSelection = null;
             Portrait.reset();
             EmojiThumb.reset();
@@ -261,6 +274,10 @@ final class Native {
         }
         if (type.equals("chats") || type.equals("history") || type.equals("forum")) screen = e;
         if (listener != null) listener.onEvent(e);
+        else if(type.equals("musicQueue")){
+            MusicService.stopAll();
+            submit(obj("cmd","musicStop","session",e.optLong("session")));
+        }
         else if (type.equals("sent")) deferredSent=e;
         else if (type.equals("selectionResult") && e.optBoolean("receipt") && e.isNull("text"))
             deferredSelection=e;
@@ -268,6 +285,7 @@ final class Native {
             JSONObject update=e.optJSONObject("value");
             if(calls!=null && (calls.active() || update.optString("@extra").startsWith("rustics-call-")))calls.update(update);
             else if(alertsEnabled())Calls.backgroundUpdate(app,update);
+            if(audioBusy())MusicService.pauseForOtherAudio();
             idleLater(15000);
         }
     }
