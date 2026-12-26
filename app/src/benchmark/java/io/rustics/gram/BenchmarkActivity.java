@@ -17,6 +17,12 @@ public final class BenchmarkActivity extends MainActivity {
     private Runnable removeMetrics;
     private int missedSamples;
     private boolean began;
+    private StoryProbe storyProbe;
+
+    @Override void checkMedia(Conversation room){
+        super.checkMedia(room);
+        if(storyProbe!=null)storyProbe.room(room);
+    }
     @Override void connect() { /* No production transport in the benchmark process. */ }
     @Override boolean connectionScope(int slot,int epoch){
         // The community fixture has no running TDLib connection.
@@ -27,6 +33,7 @@ public final class BenchmarkActivity extends MainActivity {
     @Override void cmd(String command,Object... fields){
         // Never post UI commands to a live account from a synthetic history.
         CommunityProbe.observe(command,fields);
+        if(storyProbe!=null)storyProbe.command(command,obj(fields));
         if(getIntent().getBooleanExtra("actionsProbe",false))Log.i(TAG,"actionsProbe request="+command);
         if(getIntent().getBooleanExtra("layoutProbe",false) || getIntent().getBooleanExtra("cacheProbe",false))
             LayoutProbe.command(this,command,obj(fields));
@@ -47,6 +54,11 @@ public final class BenchmarkActivity extends MainActivity {
         super.onStart();
         if(began)return;
         began=true;
+        if(getIntent().hasExtra("storyProbe")){
+            storyProbe=new StoryProbe(this);
+            storyProbe.run(getIntent().getStringExtra("storyProbe"));
+            return;
+        }
         if(getIntent().getBooleanExtra("layoutProbe",false)){
             LayoutProbe.run(this);
             return;

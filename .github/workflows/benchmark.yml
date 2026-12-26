@@ -39,6 +39,10 @@ jobs:
           free -h
           test "$(df --output=avail -k "$RUNNER_TEMP" | tail -1)" -gt 12500000
           test -c /dev/kvm
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get -o Acquire::Retries=3 -qq update
+            sudo apt-get -y -qq install --no-install-recommends ffmpeg
+          fi
           sudo chown "$USER" /dev/kvm
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" \
             "build-tools;35.0.0" "build-tools;36.0.0" "ndk;29.0.14206865" \
@@ -80,3 +84,4 @@ jobs:
           ./gradlew --stacktrace -Dorg.gradle.jvmargs="-Xmx1536m -Dfile.encoding=UTF-8" \
             -Pabis="$abi" :app:assembleLiteBenchmark :app:assembleCallsBenchmark
           bash tools/check_profiles.sh "$abi" "$PAGE"
+          bash tools/check_story_video.sh
