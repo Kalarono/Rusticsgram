@@ -315,6 +315,9 @@ impl Engine {
         let extra = &u["@extra"];
         let tag = s(&extra[0]);
         if tag == "posted" {
+            if self.story_requests.get(s(&extra[2])) != Some(&n(&extra[1])) {
+                return;
+            }
             self.story_requests.remove(s(&extra[2]));
             if ty(u) == "error" {
                 self.clear_early_story_results(n(&extra[1]));
@@ -1372,14 +1375,19 @@ impl Engine {
             "updateStory" if u["story"]["is_being_posted"] == true => {
                 self.restore_upload(&u["story"], true)
             }
-            "updateStoryPostSucceeded" | "updateStoryPostFailed" => {
+            "updateStoryPostSucceeded" | "updateStoryPostFailed" | "updateStoryDeleted" => {
                 let ok = kind == "updateStoryPostSucceeded";
-                let old = if ok {
-                    n(&u["old_story_id"])
+                // TDLib reports a cancelled post as a deletion of its temporary ID.
+                let (owner, old) = if kind == "updateStoryDeleted" {
+                    (n(&u["story_poster_chat_id"]), n(&u["story_id"]))
                 } else {
-                    n(&u["story"]["id"])
+                    let id = if ok {
+                        n(&u["old_story_id"])
+                    } else {
+                        n(&u["story"]["id"])
+                    };
+                    (n(&u["story"]["poster_chat_id"]), id)
                 };
-                let owner = n(&u["story"]["poster_chat_id"]);
                 if let Some(path) = self.story_uploads.remove(&(owner, old)) {
                     self.finish_story_post(owner, path, ok);
                 } else if old > 0
@@ -1390,7 +1398,7 @@ impl Engine {
                         .any(|&pending| pending == owner)
                 {
                     // Updates may arrive before the response identifies the temporary story.
-                    self.early_story_results.insert((owner, old), ok);
+                    self.early_story_results.entry((owner, old)).or_insert(ok);
                 }
             }
             "updateChatActiveStories" => {

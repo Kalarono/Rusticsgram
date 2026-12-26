@@ -185,3 +185,74 @@ fn story_video_out_of_order_results_keep_concurrent_drafts_separate() {
             && engine.early_story_results.is_empty()
     );
 }
+
+#[test]
+fn story_video_cancel_before_or_after_the_pending_reply_cleans_up_only_once() {
+    for early in [false, true] {
+        let mut engine = signed_in();
+        engine.command(&json!({"cmd":"postStory","owner":9,"file":"owned.mp4",
+            "storyKind":"video","duration":1.0,"animation":false}));
+        let extra = engine.requests.last().unwrap()["@extra"].clone();
+        let reply = json!({"@type":"story","id":42,"poster_chat_id":9,
+            "is_being_posted":true,"@extra":extra});
+        let cancel = json!({"@type":"updateStoryDeleted","story_poster_chat_id":9,"story_id":42});
+        engine
+            .update(&json!({"@type":"updateStoryDeleted","story_poster_chat_id":11,"story_id":42}));
+        if early {
+            engine.update(&cancel);
+        }
+        engine.update(&reply);
+        if !early {
+            assert!(engine.flush().is_empty());
+            engine.update(&cancel);
+        }
+        engine.update(&cancel);
+        let events = engine.flush();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e["event"] == "cleanup" && e["path"] == "owned.mp4")
+                .count(),
+            1
+        );
+        assert!(events.iter().all(|e| e["event"] != "storyPosted"));
+        assert!(
+            engine.story_requests.is_empty()
+                && engine.story_uploads.is_empty()
+                && engine.early_story_results.is_empty()
+        );
+    }
+}
+
+#[test]
+fn story_video_wrong_or_duplicate_reply_cannot_release_an_active_upload() {
+    let mut engine = signed_in();
+    engine.command(&json!({"cmd":"postStory","owner":9,"file":"owned.mp4",
+        "storyKind":"video","duration":1.0,"animation":false}));
+    let extra = engine.requests.last().unwrap()["@extra"].clone();
+    engine.update(&json!({"@type":"error","code":400,"@extra":["posted",11,"owned.mp4"]}));
+    engine.update(&json!({"@type":"error","code":400,"@extra":["posted",9,"foreign.mp4"]}));
+    assert!(engine.flush().is_empty());
+    assert_eq!(engine.story_requests.get("owned.mp4"), Some(&9));
+    engine.update(&json!({"@type":"story","id":42,"poster_chat_id":9,
+        "is_being_posted":true,"@extra":extra}));
+    engine.update(&json!({"@type":"error","code":400,"@extra":extra}));
+    assert!(engine.flush().is_empty());
+    assert_eq!(
+        engine.story_uploads.get(&(9, 42)).map(String::as_str),
+        Some("owned.mp4")
+    );
+}
+
+#[test]
+fn story_video_cannot_start_after_backgrounding() {
+    let mut engine = signed_in();
+    engine.foreground = false;
+    engine.command(&json!({"cmd":"postStory","owner":9,"file":"owned.mp4",
+        "storyKind":"video","duration":1.0,"animation":false}));
+    assert!(engine.requests.iter().all(|r| ty(r) != "postStory"));
+    assert!(engine
+        .flush()
+        .iter()
+        .any(|e| e["event"] == "cleanup" && e["path"] == "owned.mp4"));
+}

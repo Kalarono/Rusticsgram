@@ -897,12 +897,20 @@ impl Engine {
                     "@extra":["storySelf",self.generation,c["token"]]}));
             }
             "postStory" => {
+                let path=s(&c["file"]);
+                if self.story_requests.contains_key(path) || self.story_uploads.values().any(|p| p==path) {
+                    return;
+                }
+                if !self.foreground {
+                    self.reject_send(c);
+                    return;
+                }
                 if self.chat!=0 || self.me<=0 || self.me!=n(&c["owner"]) {
                     self.events.push(json!({"event":"cleanup","path":c["file"]}));
                     self.error("Аккаунт изменился. История не опубликована");
                     return;
                 }
-                if s(&c["file"]).trim().is_empty() {
+                if path.trim().is_empty() {
                     self.error("Файл истории недоступен");
                     return;
                 }
@@ -920,11 +928,7 @@ impl Engine {
                         return;
                     }
                 };
-                let path=s(&c["file"]).to_owned();
-                if self.story_requests.contains_key(&path) || self.story_uploads.values().any(|p| p==&path) {
-                    return;
-                }
-                self.story_requests.insert(path,self.me);
+                self.story_requests.insert(path.to_owned(),self.me);
                 self.send(json!({"@type":"postStory","chat_id":self.me,
                     "content":content,
                     "areas":null,"music":null,"from_story_full_id":null,

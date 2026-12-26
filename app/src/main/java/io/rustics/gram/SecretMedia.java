@@ -159,7 +159,7 @@ final class SecretMedia extends Dialog {
                 if(ready)return;
                 ready=true;
                 host.main.removeCallbacks(timeout);
-                label.setText("Таймер начнётся при открытии входящего вложения. Отпустите, чтобы закрыть.");
+                label.setText("Остаток времени проверяется при открытии. Отпустите, чтобы закрыть.");
                 hold.setEnabled(true);
                 break;
             case "show":

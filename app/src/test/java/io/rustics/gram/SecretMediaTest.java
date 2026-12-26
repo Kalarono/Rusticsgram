@@ -246,14 +246,18 @@ public class SecretMediaTest {
     }
 
     @Test public void aSecondPointerOrAnObscuredWindowStopsTheGesture(){
-        for(int flag:new int[]{MotionEvent.FLAG_WINDOW_IS_OBSCURED,MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED}){
+        for(int flag:new int[]{0,MotionEvent.FLAG_WINDOW_IS_OBSCURED,MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED}){
             Dialog d=press();
             long time=SystemClock.uptimeMillis();
-            MotionEvent.PointerProperties p=new MotionEvent.PointerProperties();
-            p.id=0;
-            MotionEvent e=MotionEvent.obtain(time,time,MotionEvent.ACTION_MOVE,1,
-                    new MotionEvent.PointerProperties[]{p},
-                    new MotionEvent.PointerCoords[]{new MotionEvent.PointerCoords()},
+            int count=flag==0?2:1;
+            MotionEvent.PointerProperties[] pointers=new MotionEvent.PointerProperties[count];
+            MotionEvent.PointerCoords[] coords=new MotionEvent.PointerCoords[count];
+            for(int i=0;i<count;i++){
+                pointers[i]=new MotionEvent.PointerProperties();
+                pointers[i].id=i;
+                coords[i]=new MotionEvent.PointerCoords();
+            }
+            MotionEvent e=MotionEvent.obtain(time,time,MotionEvent.ACTION_MOVE,count,pointers,coords,
                     0,0,1,1,0,0,0,flag);
             try{d.dispatchTouchEvent(e);}finally{e.recycle();}
             assertFalse(d.isShowing());
