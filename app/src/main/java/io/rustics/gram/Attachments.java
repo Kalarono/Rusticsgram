@@ -48,7 +48,7 @@ final class Attachments {
         boolean limited=target.mediaOnly();
         String[] labels=choices(target).keySet().toArray(new String[0]);
         if(labels.length==0)return;
-        target.showDialog(new AlertDialog.Builder(host).setTitle(limited?"Доступные вложения":"Вложения")
+        target.showDialog(new AlertDialog.Builder(host).setTitle(limited?Texts.get(R.string.ui_available_attachments):Texts.get(R.string.ui_attachments))
             .setItems(labels,(d,i)->{
                 if(account!=host.client.epoch() || !target.sameAttachmentContext(opened,reply))return;
                 Runnable current=choices(target).get(labels[i]);
@@ -58,24 +58,24 @@ final class Attachments {
     private LinkedHashMap<String,Runnable> choices(Conversation target){
         boolean limited=target.mediaOnly();
         LinkedHashMap<String,Runnable> items=new LinkedHashMap<>();
-        if(target.canUpload("photo"))items.put("Фото со сжатием",()->choose(PHOTO,target,0));
-        if(target.canUpload("file"))items.put("Файл без изменений",()->choose(FILE,target,0));
-        if(!limited)items.put("Недавние стикеры",()->host.cmd("stickers"));
+        if(target.canUpload("photo"))items.put(Texts.get(R.string.ui_compressed_photo),()->choose(PHOTO,target,0));
+        if(target.canUpload("file"))items.put(Texts.get(R.string.ui_send_as_file),()->choose(FILE,target,0));
+        if(!limited)items.put(Texts.get(R.string.ui_recent_stickers),()->host.cmd("stickers"));
         if(target.canUpload("videoNote")){
-            items.put("Выбрать видеокружок",()->choose(VIDEO,target,0));
-            items.put("Записать видеокружок",()->choose(CAMERA,target,0));
+            items.put(Texts.get(R.string.ui_choose_video_message),()->choose(VIDEO,target,0));
+            items.put(Texts.get(R.string.ui_record_video_message),()->choose(CAMERA,target,0));
         }
-        if(!limited)items.put("Наборы стикеров",()->host.cmd("stickerSets","chat",target.id));
-        if(limited && target.canUpload("voice"))items.put("Записать голосовое",()->host.microphone(0));
-        if(target.canAlbumPhoto() || target.canAlbumVideo())items.put("Альбом",()->{
+        if(!limited)items.put(Texts.get(R.string.ui_sticker_packs),()->host.cmd("stickerSets","chat",target.id));
+        if(limited && target.canUpload("voice"))items.put(Texts.get(R.string.ui_record_voice_message),()->host.microphone(0));
+        if(target.canAlbumPhoto() || target.canAlbumVideo())items.put(Texts.get(R.string.ui_album),()->{
             reset();
             album=new AlbumPicker(host,target);
             album.open();
         });
-        if(target.canSendPoll())items.put("Опрос",()->Polls.compose(host,target));
+        if(target.canSendPoll())items.put(Texts.get(R.string.ui_poll),()->Polls.compose(host,target));
         if(!limited && target.attachmentOptionsAllowed()){
-            items.put("Контакт",()->MessageCards.compose(host,target,false));
-            items.put("Геопозиция",()->MessageCards.compose(host,target,true));
+            items.put(Texts.get(R.string.ui_contact),()->MessageCards.compose(host,target,false));
+            items.put(Texts.get(R.string.ui_location),()->MessageCards.compose(host,target,true));
         }
         return items;
     }
@@ -110,7 +110,7 @@ final class Attachments {
         try {host.startActivityForResult(intent,code);}
         catch(android.content.ActivityNotFoundException | SecurityException ex){
             reset();
-            host.notice("Не удалось открыть выбор файлов");
+            host.notice(Texts.get(R.string.ui_couldnt_open_the_file_picker));
         }
     }
     void pause(){
@@ -152,11 +152,11 @@ final class Attachments {
         if(uri==null || !valid(ticket)){
             boolean camera=code==CAMERA && uri==null;
             reset();
-            if(camera)host.notice("Запись отменена или камера не вернула видео");
+            if(camera)host.notice(Texts.get(R.string.ui_recording_was_canceled_or_the_camera_returned));
             return;
         }
-        dialog=new AlertDialog.Builder(host).setMessage("Подготовка вложения…")
-                .setNegativeButton("Отмена",(d,w)->reset()).setOnCancelListener(d->reset()).show();
+        dialog=new AlertDialog.Builder(host).setMessage(Texts.get(R.string.ui_preparing_attachment))
+                .setNegativeButton(Texts.get(R.string.ui_cancel),(d,w)->reset()).setOnCancelListener(d->reset()).show();
         Media.DECODER.execute(()->{
             UploadFile upload=null;
             try {
@@ -182,7 +182,7 @@ final class Attachments {
                 host.main.post(()->{
                     if(ticket!=generation)return;
                     reset();
-                    host.notice("Не удалось подготовить вложение. Проверьте формат и размер до 32 МиБ");
+                    host.notice(Texts.get(R.string.ui_couldnt_prepare_attachment_check_the_format_and));
                 });
             }
         });
@@ -198,7 +198,7 @@ final class Attachments {
             .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,name);
         try {host.startActivityForResult(create,SAVE);}
         catch(android.content.ActivityNotFoundException | SecurityException ex){
-            reset();host.notice("Не удалось открыть выбор папки");
+            reset();host.notice(Texts.get(R.string.ui_couldnt_open_the_folder_picker));
         }
     }
     void exportFile(long ticket){
@@ -221,7 +221,7 @@ final class Attachments {
                 }
                 ok=true;
             }catch(IOException | RuntimeException ignored){}
-            String text=ok?"Файл сохранён":"Не удалось сохранить файл";
+            String text=ok?Texts.get(R.string.ui_file_saved):Texts.get(R.string.ui_couldnt_save_the_file);
             host.main.post(()->{if(generation==current)host.notice(text);});
         });
     }
@@ -242,7 +242,7 @@ final class Attachments {
                 if(!valid(ticket) || !ok){
                     if(videoOutput==output)videoOutput=null;
                     discardFile(output);
-                    if(ticket==generation){reset();host.notice("Не удалось подготовить видеокружок (до 60 секунд и 32 МиБ)");}
+                    if(ticket==generation){reset();host.notice(Texts.get(R.string.ui_couldnt_prepare_the_video_message_up_to));}
                     return;
                 }
                 Media.DECODER.execute(()->{
@@ -254,10 +254,10 @@ final class Attachments {
                         finally {r.release();}
                         Bitmap image=preview;
                         host.main.post(()->{ if(videoOutput==output)videoOutput=null; confirm(ticket,prepared,image,Formatter.formatFileSize(app,output.length())); });
-                    } catch(Exception e){host.main.post(()->{if(videoOutput==output)videoOutput=null;discardFile(output);if(ticket==generation){reset();host.notice("Не удалось подготовить видеокружок");}});}
+                    } catch(Exception e){host.main.post(()->{if(videoOutput==output)videoOutput=null;discardFile(output);if(ticket==generation){reset();host.notice(Texts.get(R.string.ui_couldnt_prepare_video_message));}});}
                 });
             });
-        } catch(IOException | RuntimeException e){reset();host.notice("Не удалось подготовить видеокружок");}
+        } catch(IOException | RuntimeException e){reset();host.notice(Texts.get(R.string.ui_couldnt_prepare_video_message));}
     }
     boolean retry(Conversation target,JSONObject event,File file){
         if(picker!=0 || dialog!=null || cancelVideo!=null || videoOutput!=null)return false;
@@ -284,7 +284,7 @@ final class Attachments {
         LinearLayout form=ui.col();
         ui.pad(form,22,12);
         scroll.addView(form,FILL,WRAP);
-        String destination=story?"Мои контакты · 24 часа":"Кому — "+room.destination();
+        String destination=story?Texts.get(R.string.ui_my_contacts_24_hours):Texts.get(R.string.ui_to)+room.destination();
         form.addView(ui.text(destination,16,ui.ink,true));
         ui.gap(form,10);
         if(preview!=null){
@@ -301,10 +301,10 @@ final class Attachments {
                 form.addView(image,circle);
             } else form.addView(image,FILL,ui.dp(story?260:180));
         }
-        form.addView(ui.text((upload.duration>0?"Видеокружок · "+upload.duration+" с":preview==null?upload.file.getName():"Фото")+" · "+size,14,ui.muted,false));
-        if(upload.duration>0)form.addView(ui.text("Центр кадра обрезан до круга; использованы первые 60 секунд.",13,ui.muted,false));
+        form.addView(ui.text((upload.duration>0?Texts.get(R.string.ui_video_message)+upload.duration+Texts.get(R.string.ui_with):preview==null?upload.file.getName():Texts.get(R.string.ui_photo))+" · "+size,14,ui.muted,false));
+        if(upload.duration>0)form.addView(ui.text(Texts.get(R.string.ui_cropped_to_a_circle_from_the_center),13,ui.muted,false));
         ui.gap(form,12);
-        EditText caption=ui.field("Подпись",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,story?200:1024);
+        EditText caption=ui.field(Texts.get(R.string.ui_caption),InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,story?200:1024);
         caption.setText(initialCaption);
         caption.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING|EditorInfo.IME_ACTION_DONE);
         form.addView(caption,FILL,WRAP);
@@ -316,17 +316,17 @@ final class Attachments {
         String kind=upload.duration>0?"videoNote":upload.width>0?"photo":"file";
         SchedulePicker.Delivery send=(silent,when)->{
             if(!valid(ticket) || submitted[0] || (!story && !target.sameAttachmentContext(openedGeneration,openedReply)))return;
-            if(!story && !target.canUpload(kind)){host.notice("Этот тип вложения больше недоступен");return;}
+            if(!story && !target.canUpload(kind)){host.notice(Texts.get(R.string.ui_this_attachment_type_is_no_longer_available));return;}
             submitted[0]=true;
             String text=caption.getText().toString();
             if(story)host.cmd("postStory","owner",owner,"file",upload.file.getPath(),"caption",text);
             else if(upload.duration>0)target.sendVideoNote(upload,silent,when);
             else target.sendFile(upload,text,silent,when);
         };
-        AlertDialog.Builder builder=new AlertDialog.Builder(host).setTitle(story?"Новая история":"Отправить вложение?")
-                .setView(scroll).setNegativeButton("Отмена",null)
-                .setPositiveButton(story?"Опубликовать":"Отправить",(d,w)->send.send(false,null));
-        if(!story && target.attachmentOptionsAllowed())builder.setNeutralButton("Ещё",null);
+        AlertDialog.Builder builder=new AlertDialog.Builder(host).setTitle(story?Texts.get(R.string.ui_new_story):Texts.get(R.string.ui_send_attachment))
+                .setView(scroll).setNegativeButton(Texts.get(R.string.ui_cancel),null)
+                .setPositiveButton(story?Texts.get(R.string.ui_publish):Texts.get(R.string.ui_send),(d,w)->send.send(false,null));
+        if(!story && target.attachmentOptionsAllowed())builder.setNeutralButton(Texts.get(R.string.ui_more),null);
         dialog=builder.create();
         dialog.setOnDismissListener(d->{
             if(!submitted[0])discard(upload);

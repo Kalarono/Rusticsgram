@@ -33,7 +33,7 @@ impl Engine {
             || has_spoiler(&content["caption"])
             || content["has_spoiler"] == true
         {
-            "Спойлер".to_string()
+            tr!("Спойлер", "Spoiler").to_string()
         } else {
             description(content)
         };

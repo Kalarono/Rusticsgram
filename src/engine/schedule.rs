@@ -59,11 +59,17 @@ impl Engine {
                         && (!upload || chat["mediaOnly"][s(&c["cmd"])] != true))
             })
         {
-            self.error("Этот способ отправки недоступен");
+            self.error(tr!(
+                "Этот способ отправки недоступен",
+                "This sending method is unavailable"
+            ));
             return false;
         }
         if !apply_send_options(c, req) {
-            self.error("Выберите время от одной минуты до 367 дней вперёд");
+            self.error(tr!(
+                "Выберите время от одной минуты до 367 дней вперёд",
+                "Choose a time between one minute and 367 days from now"
+            ));
             return false;
         }
         let Some(date) = c.get("sendAt") else {

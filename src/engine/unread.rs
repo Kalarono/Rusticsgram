@@ -140,7 +140,10 @@ impl Engine {
             }
         }
         self.dirty_history = true;
-        self.error("Не удалось найти первое непрочитанное сообщение");
+        self.error(tr!(
+            "Не удалось найти первое непрочитанное сообщение",
+            "Couldn't find the first unread message"
+        ));
     }
 
     fn unread_message(&self, message: &V) -> bool {
@@ -313,7 +316,10 @@ impl Engine {
             if tag == "historyNewer" || tag == "newerCheck" {
                 self.history.loading = false;
                 self.dirty_history = true;
-                self.error("Не удалось загрузить новые сообщения");
+                self.error(tr!(
+                    "Не удалось загрузить новые сообщения",
+                    "Couldn't load new messages"
+                ));
             } else {
                 self.unread_failed();
             }
@@ -330,7 +336,10 @@ impl Engine {
             }) {
                 self.history.loading = false;
                 self.dirty_history = true;
-                self.error("Не удалось подтвердить границу новых сообщений");
+                self.error(tr!(
+                    "Не удалось подтвердить границу новых сообщений",
+                    "Couldn't confirm the boundary of new messages"
+                ));
                 return;
             }
             let progressed = page.iter().any(|m| {
@@ -383,7 +392,10 @@ impl Engine {
                 self.history.newer = false;
                 self.history.detached = false;
             } else {
-                self.error("Не удалось загрузить промежуточные сообщения");
+                self.error(tr!(
+                    "Не удалось загрузить промежуточные сообщения",
+                    "Couldn't load messages in between"
+                ));
             }
             self.dirty_history = true;
             return;

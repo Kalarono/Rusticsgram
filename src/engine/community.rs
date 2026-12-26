@@ -122,7 +122,10 @@ impl Engine {
 
     fn community_access(&mut self, then: Option<V>) {
         if self.me <= 0 {
-            return self.community_error("Профиль загружается. Попробуйте ещё раз.");
+            return self.community_error(tr!(
+                "Профиль загружается. Попробуйте ещё раз.",
+                "Profile is loading. Try again."
+            ));
         }
         let Some(chat) = self.chats.get(&self.chat) else {
             return;
@@ -190,13 +193,22 @@ impl Engine {
             let title = s(&c["title"]).trim();
             let description = s(&c["description"]).trim();
             if !(1..=128).contains(&title.chars().count()) || title.contains(['\n', '\r']) {
-                return self.community_error("Введите название до 128 символов в одну строку.");
+                return self.community_error(tr!(
+                    "Введите название до 128 символов в одну строку.",
+                    "Enter a name of up to 128 characters on one line."
+                ));
             }
             if description.chars().count() > 255 {
-                return self.community_error("Сократите описание до 255 символов.");
+                return self.community_error(tr!(
+                    "Сократите описание до 255 символов.",
+                    "Shorten the description to 255 characters."
+                ));
             }
             let Some(channel) = c["channel"].as_bool() else {
-                return self.community_error("Выберите группу или канал.");
+                return self.community_error(tr!(
+                    "Выберите группу или канал.",
+                    "Select a group or channel."
+                ));
             };
             self.community_send(
                 json!({"@type":"createNewSupergroupChat","title":title,
@@ -216,12 +228,18 @@ impl Engine {
         }
         if action == "add" {
             if !self.community.contacts.contains(&n(&c["id"])) {
-                return self.community_error("Выберите контакт из списка.");
+                return self.community_error(tr!(
+                    "Выберите контакт из списка.",
+                    "Choose a contact from the list."
+                ));
             }
             self.community_access(Some(c.clone()));
         } else if members::is_change(action) {
             if !self.valid_member_change(c) {
-                return self.community_error("Права недоступны. Обновите список участников.");
+                return self.community_error(tr!(
+                    "Права недоступны. Обновите список участников.",
+                    "Permissions unavailable. Refresh the member list."
+                ));
             }
             self.community_access(Some(c.clone()));
         } else if action.starts_with("invite") {
@@ -240,7 +258,10 @@ impl Engine {
             || action.starts_with("invite")
         {
             if self.me <= 0 || !access.allows("can_invite_users") {
-                return self.community_error("Нет права приглашать участников.");
+                return self.community_error(tr!(
+                    "Нет права приглашать участников.",
+                    "No permission to invite members."
+                ));
             }
             self.community.members.clear();
             if matches!(action, "contacts" | "add") {
@@ -276,22 +297,46 @@ impl Engine {
                 "CHAT_ADMIN_REQUIRED"
                 | "RIGHT_FORBIDDEN"
                 | "USER_ADMIN_INVALID"
-                | "CHAT_WRITE_FORBIDDEN" => "Недостаточно прав. Проверьте свою роль в чате.",
+                | "CHAT_WRITE_FORBIDDEN" => tr!(
+                    "Недостаточно прав. Проверьте свою роль в чате.",
+                    "Insufficient permissions. Check your role in the chat."
+                ),
                 "USER_PRIVACY_RESTRICTED" | "USER_NOT_MUTUAL_CONTACT" => {
-                    "Добавить участника не удалось. Можно отправить ссылку-приглашение."
+                    tr!(
+                        "Добавить участника не удалось. Можно отправить ссылку-приглашение.",
+                        "Couldn't add the member. You can send an invite link."
+                    )
                 }
                 "INVITE_HASH_INVALID" | "INVITE_HASH_EXPIRED" => {
-                    "Ссылка недоступна. Обновите список приглашений."
+                    tr!(
+                        "Ссылка недоступна. Обновите список приглашений.",
+                        "Link unavailable. Refresh the invite list."
+                    )
                 }
                 "CHANNELS_TOO_MUCH" | "USER_CHANNELS_TOO_MUCH" => {
-                    "Достигнут лимит групп и каналов Telegram."
+                    tr!(
+                        "Достигнут лимит групп и каналов Telegram.",
+                        "Telegram's group and channel limit has been reached."
+                    )
                 }
-                "USER_ALREADY_PARTICIPANT" => "Этот пользователь уже в чате.",
+                "USER_ALREADY_PARTICIPANT" => tr!(
+                    "Этот пользователь уже в чате.",
+                    "This user is already in the chat."
+                ),
                 "USERNAME_INVALID" | "USERNAME_NOT_OCCUPIED" => {
-                    "Пользователь не найден. Проверьте имя."
+                    tr!(
+                        "Пользователь не найден. Проверьте имя.",
+                        "User not found. Check the username."
+                    )
                 }
-                _ if u["code"] == 429 => "Слишком много запросов. Повторите позже.",
-                _ => "Telegram не выполнил запрос. Проверьте подключение и повторите попытку.",
+                _ if u["code"] == 429 => tr!(
+                    "Слишком много запросов. Повторите позже.",
+                    "Too many requests. Try again later."
+                ),
+                _ => tr!(
+                    "Telegram не выполнил запрос. Проверьте подключение и повторите попытку.",
+                    "Telegram couldn't complete the request. Check the connection and try again."
+                ),
             });
         }
         match pending {
@@ -308,16 +353,24 @@ impl Engine {
                         .is_some_and(Vec::is_empty) =>
             {
                 self.community.contacts.clear();
-                self.community_event(json!({"kind":"done","text":"Участник добавлен."}));
+                self.community_event(
+                    json!({"kind":"done","text":tr!("Участник добавлен.", "Member added.")}),
+                );
             }
-            Pending::Add => self.community_error(
+            Pending::Add => self.community_error(tr!(
                 "Добавить участника не удалось. Можно отправить ссылку-приглашение.",
-            ),
+                "Couldn't add the member. You can send an invite link."
+            )),
             Pending::ChangeMember if ty(u) == "ok" => {
                 self.community.members.clear();
-                self.community_event(json!({"kind":"done","text":"Изменения сохранены."}));
+                self.community_event(
+                    json!({"kind":"done","text":tr!("Изменения сохранены.", "Changes saved.")}),
+                );
             }
-            Pending::ChangeMember => self.community_error("Не удалось изменить права участника."),
+            Pending::ChangeMember => self.community_error(tr!(
+                "Не удалось изменить права участника.",
+                "Couldn't change member permissions."
+            )),
             Pending::Create(channel)
                 if ty(u) == "chat"
                     && n(&u["id"]) != 0
@@ -328,9 +381,10 @@ impl Engine {
                 self.community.created = true;
                 self.community_event(json!({"kind":"created","id":u["id"]}));
             }
-            _ => self.community_error(
+            _ => self.community_error(tr!(
                 "Не удалось создать чат. Проверьте подключение и повторите попытку.",
-            ),
+                "Couldn't create the chat. Check the connection and try again."
+            )),
         }
     }
 }

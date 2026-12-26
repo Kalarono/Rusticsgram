@@ -188,34 +188,43 @@ fn display_text(c: &V) -> (String, Option<usize>) {
     let label = match ty(c) {
         "messageText" => return (clip(s(&c["text"]["text"]), 8192), Some(0)),
         "messageAnimatedEmoji" => return (clip(s(&c["emoji"]), 32), Some(0)),
-        "messagePhoto" => "Фото".into(),
-        "messageVideo" => "Видео".into(),
+        "messagePhoto" => tr!("Фото", "Photo").into(),
+        "messageVideo" => tr!("Видео", "Video").into(),
         "messageAnimation" => "GIF".into(),
-        "messageVideoNote" => "Видеосообщение".into(),
-        "messageVoiceNote" => format!("Голосовое · {} с", n(&c["voice_note"]["duration"])),
-        "messageSticker" => format!("{} Стикер", s(&c["sticker"]["emoji"])),
-        "messageDocument" => format!("Файл · {}", s(&c["document"]["file_name"])),
+        "messageVideoNote" => tr!("Видеосообщение", "Video message").into(),
+        "messageVoiceNote" => tr_format!(
+            "Голосовое · {} с",
+            "Voice message · {} s",
+            n(&c["voice_note"]["duration"])
+        ),
+        "messageSticker" => tr_format!("{} Стикер", "{} Sticker", s(&c["sticker"]["emoji"])),
+        "messageDocument" => tr_format!("Файл · {}", "File · {}", s(&c["document"]["file_name"])),
         "messageAudio" => {
             let (title, performer) = audio_metadata(&c["audio"]);
             match (title.is_empty(), performer.is_empty()) {
-                (true, true) => "Аудио".into(),
-                (true, false) => format!("Аудио · {performer}"),
-                (false, true) => format!("Аудио · {title}"),
-                (false, false) => format!("Аудио · {performer} — {title}"),
+                (true, true) => tr!("Аудио", "Audio").into(),
+                (true, false) => tr_format!("Аудио · {performer}", "Audio · {performer}"),
+                (false, true) => tr_format!("Аудио · {title}", "Audio · {title}"),
+                (false, false) => tr_format!(
+                    "Аудио · {performer} — {title}",
+                    "Audio · {performer} — {title}"
+                ),
             }
         }
-        "messagePoll" => format!("Опрос · {}", s(&c["poll"]["question"]["text"])),
-        "messageCall" => "Звонок".into(),
-        "messageContact" => "Контакт".into(),
-        "messageLocation" => "Геопозиция".into(),
-        "messagePinMessage" => "Закреплено сообщение".into(),
-        "messageChatSetMessageAutoDeleteTime" => "Изменён таймер удаления".into(),
+        "messagePoll" => tr_format!("Опрос · {}", "Poll · {}", s(&c["poll"]["question"]["text"])),
+        "messageCall" => tr!("Звонок", "Call").into(),
+        "messageContact" => tr!("Контакт", "Contact").into(),
+        "messageLocation" => tr!("Геопозиция", "Location").into(),
+        "messagePinMessage" => tr!("Закреплено сообщение", "Message pinned").into(),
+        "messageChatSetMessageAutoDeleteTime" => {
+            tr!("Изменён таймер удаления", "Deletion timer changed").into()
+        }
         "messageExpiredPhoto"
         | "messageExpiredVideo"
         | "messageExpiredVoiceNote"
-        | "messageExpiredVideoNote" => "Срок просмотра истёк".into(),
+        | "messageExpiredVideoNote" => tr!("Срок просмотра истёк", "Viewing time expired").into(),
         "" => return (String::new(), None),
-        _ => "Сообщение другого типа".into(),
+        _ => tr!("Сообщение другого типа", "Different message type").into(),
     };
     let caption = s(&c["caption"]["text"]);
     if caption.is_empty() {
@@ -237,7 +246,7 @@ pub fn preview(m: &V) -> String {
         || !m["ephemeral_content"].is_null()
         || m["content"]["is_secret"] == true
     {
-        return "Исчезающее сообщение".into();
+        return tr!("Исчезающее сообщение", "Disappearing message").into();
     }
     let content = &m["content"];
     if has_spoiler(&content["text"])
@@ -245,7 +254,7 @@ pub fn preview(m: &V) -> String {
         || has_spoiler(&content["poll"]["question"])
         || content["has_spoiler"] == true
     {
-        return "Спойлер".into();
+        return tr!("Спойлер", "Spoiler").into();
     }
     clip(&description(&m["content"]), 100).replace(['\n', '\r'], " ")
 }
@@ -305,7 +314,7 @@ pub fn chat(c: &V) -> V {
         "replyMarkupMessage": n(&c["reply_markup_message_id"]),
         "channel": t["is_channel"] == true, "unread": n(&c["unread_count"]),
         "order": main_order(&c["positions"]), "positions": c["positions"], "date": n(&last["date"]),
-        "text": if secret { "Секретный чат".into() } else { preview(last) },
+        "text": if secret { tr!("Секретный чат", "Secret chat").into() } else { preview(last) },
         "write": c["permissions"]["can_send_basic_messages"] != false && t["is_channel"] != true
     });
     let allowed = media_only_permissions(&row, &c["permissions"]);
@@ -475,7 +484,10 @@ pub fn content(row: &mut V, c: &V) {
     if row["ephemeral"] == true || c["is_secret"] == true {
         row["reply"] = V::Null;
         row["animatedEmoji"] = json!(false);
-        row["text"] = json!("Исчезающее сообщение · просмотр пока недоступен");
+        row["text"] = json!(tr!(
+            "Исчезающее сообщение · просмотр пока недоступен",
+            "Disappearing message · preview unavailable for now"
+        ));
         row["textStart"] = V::Null;
         row["media"] = V::Null;
         row["thumb"] = json!("");

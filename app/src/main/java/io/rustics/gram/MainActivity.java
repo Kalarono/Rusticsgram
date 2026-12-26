@@ -56,7 +56,6 @@ public class MainActivity extends Activity implements Native.Listener {
     private LinearLayout tabs;
     private String folderTabState="";
     Recipients recipients;
-    private final String[] categories={"Все","Непрочитанные","Личные","Группы","Каналы"};
     private String lastQuery = "";
     private final Runnable find = () -> {
         if (search != null && screen.equals("list")) {
@@ -68,23 +67,23 @@ public class MainActivity extends Activity implements Native.Listener {
     @Override protected void attachBaseContext(android.content.Context base) {
         String mode=AppSettings.preferences(base).getString("theme","system");
         int scale=AppSettings.interfaceScale(base);
-        if("light".equals(mode) || "dark".equals(mode) || scale!=100){
-            android.content.res.Configuration config=new android.content.res.Configuration();
-            config.fontScale=0;
-            if("light".equals(mode) || "dark".equals(mode)){
-                config.uiMode="dark".equals(mode) ? android.content.res.Configuration.UI_MODE_NIGHT_YES
-                        : android.content.res.Configuration.UI_MODE_NIGHT_NO;
-            }
-            if(scale!=100){
-                android.content.res.Configuration system=base.getResources().getConfiguration();
-                float width=system.screenWidthDp;
-                float factor=scale/100f;
-                // Keep controls usable on narrow screens.
-                if(width>0)factor=Math.min(factor,Math.max(1f,width/260f));
-                config.densityDpi=Math.max(1,Math.round(base.getResources().getDisplayMetrics().densityDpi*factor));
-            }
-            applyOverrideConfiguration(config);
+        Texts.configure(base);
+        android.content.res.Configuration config=new android.content.res.Configuration();
+        config.fontScale=base.getResources().getConfiguration().fontScale;
+        config.setLocale(Texts.locale());
+        if("light".equals(mode) || "dark".equals(mode)){
+            config.uiMode="dark".equals(mode) ? android.content.res.Configuration.UI_MODE_NIGHT_YES
+                    : android.content.res.Configuration.UI_MODE_NIGHT_NO;
         }
+        if(scale!=100){
+            android.content.res.Configuration system=base.getResources().getConfiguration();
+            float width=system.screenWidthDp;
+            float factor=scale/100f;
+            // Keep controls usable on narrow screens.
+            if(width>0)factor=Math.min(factor,Math.max(1f,width/260f));
+            config.densityDpi=Math.max(1,Math.round(base.getResources().getDisplayMetrics().densityDpi*factor));
+        }
+        applyOverrideConfiguration(config);
         super.attachBaseContext(base);
     }
 
@@ -287,12 +286,12 @@ public class MainActivity extends Activity implements Native.Listener {
         ui.gap(page,16);
         page.addView(new ProgressBar(this),ui.dp(34),ui.dp(34));
         ui.gap(page,16);
-        page.addView(ui.text("Открываем Rusticsgram…",16,ui.muted,false));
+        page.addView(ui.text(Texts.get(R.string.ui_opening_rusticsgram),16,ui.muted,false));
     }
     private void failure(String message) {
-        LinearLayout form=form("failure","Не удалось подключиться",message);
-        form.addView(ui.button("Попробовать снова",true,()->switchTo(client.slot(),false)),FILL,WRAP);
-        form.addView(ui.button("Аккаунты",false,this::accounts),FILL,WRAP);
+        LinearLayout form=form("failure",Texts.get(R.string.ui_couldnt_connect),message);
+        form.addView(ui.button(Texts.get(R.string.ui_try_again),true,()->switchTo(client.slot(),false)),FILL,WRAP);
+        form.addView(ui.button(Texts.get(R.string.ui_accounts),false,this::accounts),FILL,WRAP);
     }
 
     static String phone(String value){
@@ -331,6 +330,7 @@ public class MainActivity extends Activity implements Native.Listener {
     private void fields(LinearLayout form,EditText... inputs){
         for(EditText v:inputs){form.addView(v,FILL,WRAP);ui.gap(form,12);}
         error=ui.text("",14,ui.warning,false);
+        error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         error.setVisibility(View.GONE);
         error.setPadding(0,0,0,ui.dp(12));
         form.addView(error);
@@ -349,29 +349,29 @@ public class MainActivity extends Activity implements Native.Listener {
         int type=InputType.TYPE_CLASS_TEXT;
         switch(stage){
             case "WaitPhoneNumber":
-                title="Номер телефона"; sub="Rusticsgram — неофициальный клиент Telegram. Введите номер с кодом страны для входа в аккаунт."; hint="+7 900 000 00 00";
+                title=Texts.get(R.string.ui_phone_number); sub=Texts.get(R.string.ui_rusticsgram_is_an_unofficial_telegram_client_enter); hint="+7 900 000 00 00";
                 type=InputType.TYPE_CLASS_PHONE; break;
             case "WaitCode":
-                title="Код подтверждения"; hint="Код";
+                title=Texts.get(R.string.ui_verification_code); hint=Texts.get(R.string.ui_code);
                 String method=e.optString("method");
-                sub=method.endsWith("TelegramMessage")?"Откройте Telegram на другом устройстве и введите полученный код.":
-                    method.endsWith("Sms")?"Введите код из SMS.":"Введите код, полученный от Telegram.";
+                sub=method.endsWith("TelegramMessage")?Texts.get(R.string.ui_open_telegram_on_another_device_and_enter):
+                    method.endsWith("Sms")?Texts.get(R.string.ui_enter_the_code_from_the_sms):Texts.get(R.string.ui_enter_the_code_from_telegram);
                 if(!method.contains("Word") && !method.contains("Phrase"))type=InputType.TYPE_CLASS_NUMBER;
                 break;
             case "WaitEmailAddress":
-                title="Электронная почта"; sub="Telegram запрашивает адрес для подтверждения входа.";
-                hint="Адрес почты"; type|=InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; break;
+                title=Texts.get(R.string.ui_email); sub=Texts.get(R.string.ui_telegram_is_requesting_an_email_address_to);
+                hint=Texts.get(R.string.ui_email_address); type|=InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; break;
             case "WaitEmailCode":
-                title="Проверьте почту"; sub="Код отправлен на "+e.optString("email");
-                hint="Код из письма"; break;
+                title=Texts.get(R.string.ui_check_your_email); sub=Texts.get(R.string.ui_code_sent_to)+e.optString("email");
+                hint=Texts.get(R.string.ui_code_from_email); break;
             case "WaitPassword":
-                title="Облачный пароль"; sub=e.optString("hint").isEmpty()?"Введите пароль двухэтапной проверки.":"Подсказка · "+e.optString("hint");
-                hint="Пароль"; type|=InputType.TYPE_TEXT_VARIATION_PASSWORD; break;
+                title=Texts.get(R.string.ui_cloud_password); sub=e.optString("hint").isEmpty()?Texts.get(R.string.ui_enter_your_two_step_verification_password):Texts.get(R.string.ui_hint)+e.optString("hint");
+                hint=Texts.get(R.string.ui_password); type|=InputType.TYPE_TEXT_VARIATION_PASSWORD; break;
             case "Closing": case "LoggingOut": loading(); return;
             default:
-                LinearLayout unavailable=form(stage,"Нужен другой способ входа",
-                        "Эта сборка поддерживает вход в существующий аккаунт по номеру, коду и паролю. Этот этап пока недоступен.");
-                unavailable.addView(ui.button("Вернуться ко входу",true,()->switchTo(client.slot(),false)),FILL,WRAP);
+                LinearLayout unavailable=form(stage,Texts.get(R.string.ui_need_another_way_to_log_in),
+                        Texts.get(R.string.ui_this_build_supports_signing_in_to_an));
+                unavailable.addView(ui.button(Texts.get(R.string.ui_back_to_login),true,()->switchTo(client.slot(),false)),FILL,WRAP);
                 return;
         }
         LinearLayout form=form(stage,title,sub);
@@ -380,26 +380,26 @@ public class MainActivity extends Activity implements Native.Listener {
         fields(form,input);
         Runnable submit=()->{
             String value=input.getText().toString();
-            if(value.isEmpty()){notice("Заполните поле");return;}
+            if(value.isEmpty()){notice(Texts.get(R.string.ui_fill_in_the_field));return;}
             error.setVisibility(View.GONE);
             if(stage.equals("WaitPhoneNumber")){
                 String number=phone(value);
-                if(number.isEmpty()){notice("Проверьте номер и код страны");return;}
-                new AlertDialog.Builder(this).setTitle("Номер указан верно?").setMessage(number)
-                    .setPositiveButton("Да, получить код",(d,w)->cmd("auth","value",number))
-                    .setNegativeButton("Изменить",null).show();
+                if(number.isEmpty()){notice(Texts.get(R.string.ui_check_the_phone_number_and_country_code));return;}
+                new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_is_the_number_correct)).setMessage(number)
+                    .setPositiveButton(Texts.get(R.string.ui_yes_get_code),(d,w)->cmd("auth","value",number))
+                    .setNegativeButton(Texts.get(R.string.ui_edit),null).show();
             }else cmd("auth","value",value);
         };
         input.setOnEditorActionListener((v,action,key)->{
             if(action==EditorInfo.IME_ACTION_DONE){submit.run();return true;} return false;
         });
-        form.addView(ui.button(stage.equals("WaitPhoneNumber")?"Получить код":"Далее",true,submit),FILL,WRAP);
-        if(stage.equals("WaitCode"))form.addView(ui.button("Запросить код ещё раз",false,()->cmd("resend")),FILL,WRAP);
-        if(!stage.equals("WaitPhoneNumber"))form.addView(ui.button("Другой номер",false,
+        form.addView(ui.button(stage.equals("WaitPhoneNumber")?Texts.get(R.string.ui_get_code):Texts.get(R.string.ui_next),true,submit),FILL,WRAP);
+        if(stage.equals("WaitCode"))form.addView(ui.button(Texts.get(R.string.ui_request_code_again),false,()->cmd("resend")),FILL,WRAP);
+        if(!stage.equals("WaitPhoneNumber"))form.addView(ui.button(Texts.get(R.string.ui_another_number),false,
                 ()->switchTo(client.slot(),false)),FILL,WRAP);
-        form.addView(ui.button("Настроить MTProto-прокси",false,this::proxy),FILL,WRAP);
-        form.addView(ui.button("Диагностика подключения",false,diagnostics::show),FILL,WRAP);
-        form.addView(ui.button("Выбрать аккаунт",false,this::accounts),FILL,WRAP);
+        form.addView(ui.button(Texts.get(R.string.ui_configure_mtproto_proxy),false,this::proxy),FILL,WRAP);
+        form.addView(ui.button(Texts.get(R.string.ui_connection_diagnostics),false,diagnostics::show),FILL,WRAP);
+        form.addView(ui.button(Texts.get(R.string.ui_select_account),false,this::accounts),FILL,WRAP);
     }
 
     void showCache(){
@@ -421,21 +421,21 @@ public class MainActivity extends Activity implements Native.Listener {
     private void accounts(){
         int menuSlot=client.slot(),menuEpoch=client.epoch();
         ArrayList<String> entries=new ArrayList<>();
-        for(int i=1;i<=3;i++)entries.add((i==client.slot()?"✓  ":"     ")+"Аккаунт "+i+
+        for(int i=1;i<=3;i++)entries.add((i==client.slot()?"✓  ":"     ")+Texts.get(R.string.ui_account)+i+
                 (i==client.slot()&&!currentName.isEmpty()?" · "+currentName:""));
-        entries.add("Настройки");
+        entries.add(Texts.get(R.string.ui_settings));
         if(screen.equals("list")){
-            entries.add("Мой профиль");
-            entries.add("Папки");
-            entries.add("Фильтр чатов");
-            entries.add("Новая группа или канал");
-            entries.add("Выйти из аккаунта");
+            entries.add(Texts.get(R.string.ui_my_profile));
+            entries.add(Texts.get(R.string.ui_folders));
+            entries.add(Texts.get(R.string.ui_chat_filter));
+            entries.add(Texts.get(R.string.ui_new_group_or_channel));
+            entries.add(Texts.get(R.string.ui_log_out));
         }
         new AlertDialog.Builder(this).setTitle("Rusticsgram").setItems(entries.toArray(new String[0]),(d,i)->{
             if(i<3) {
                 if(i+1!=client.slot()) switchTo(i+1,false);
             } else if(i==3)new AppSettings(this).show(screen.equals("list"));
-            else if(i==4)profile(obj("id",0,"title",currentName.isEmpty()?"Мой профиль":currentName));
+            else if(i==4)profile(obj("id",0,"title",currentName.isEmpty()?Texts.get(R.string.ui_my_profile):currentName));
             else if(i==5)manageFolders();
             else if(i==6)chooseChatFilter();
             else if(i==7){
@@ -444,9 +444,9 @@ public class MainActivity extends Activity implements Native.Listener {
                     community=new Community(this,0);
                 }
             }
-            else new AlertDialog.Builder(this).setTitle("Выйти из аккаунта?")
-                .setMessage("Секретные чаты этого аккаунта на устройстве будут потеряны.")
-                .setNegativeButton("Отмена",null).setPositiveButton("Выйти",(dd,w)->switchTo(client.slot(),true)).show();
+            else new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_log_out_of_account))
+                .setMessage(Texts.get(R.string.ui_secret_chats_for_this_account_on_this))
+                .setNegativeButton(Texts.get(R.string.ui_cancel),null).setPositiveButton(Texts.get(R.string.ui_log_out_2),(dd,w)->switchTo(client.slot(),true)).show();
         }).show();
     }
     boolean markdown(){return client.prefs.getBoolean("markdown",true);}
@@ -493,38 +493,38 @@ public class MainActivity extends Activity implements Native.Listener {
     private String pendingProvider;
     void toggleAlerts(){
         ArrayList<String> providers=Push.providers(this);
-        String mode=Delivery.direct(this)?"Прямое подключение":client.alertsEnabled()?"Пока приложение запущено":"Выключены";
+        String mode=Delivery.direct(this)?Texts.get(R.string.ui_direct_connection):client.alertsEnabled()?Texts.get(R.string.ui_while_the_app_is_running):Texts.get(R.string.ui_disabled);
         String state=client.prefs.getString("push.status",mode);
-        if(Delivery.direct(this) && !mode.equals(state))state+=" · работает прямая доставка";
-        String[] options={"Прямое подключение","UnifiedPush · другие поставщики","Настройки Android","Выключить","microG / Google Play"};
-        if(Push.legacy(this))state+=" · старый способ через gCompat-UP";
-        new AlertDialog.Builder(this).setTitle("Уведомления · "+state).setItems(options,(dialog,i)->{
+        if(Delivery.direct(this) && !mode.equals(state))state+=Texts.get(R.string.ui_direct_delivery_active);
+        String[] options={Texts.get(R.string.ui_direct_connection),Texts.get(R.string.ui_unifiedpush_other_providers),Texts.get(R.string.ui_android_settings),Texts.get(R.string.ui_disable),"microG / Google Play"};
+        if(Push.legacy(this))state+=Texts.get(R.string.ui_legacy_gcompat_up_method);
+        new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_notifications)+state).setItems(options,(dialog,i)->{
             if(i==4){
                 if(!Push.hasGoogleServices(this)){
-                    new AlertDialog.Builder(this).setTitle("Облачная доставка недоступна")
-                        .setMessage("На устройстве нужны включённые Google Play services или microG с облачной доставкой сообщений. Можно выбрать прямое подключение.")
-                        .setNegativeButton("Закрыть",null).show();
+                    new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_cloud_delivery_unavailable))
+                        .setMessage(Texts.get(R.string.ui_enable_google_play_services_or_microg_with))
+                        .setNegativeButton(Texts.get(R.string.ui_close),null).show();
                     return;
                 }
                 new AlertDialog.Builder(this).setTitle("microG / Google Play")
-                    .setMessage("Rusticsgram подключится к облачной доставке через системные сервисы. Зашифрованный тестовый сигнал пройдёт через шлюз UnifiedPush и Google. Им видны адрес и время доставки. Во время перехода со старого режима временно работает прямое подключение. После проверки сигнала и регистрации в Telegram прямая служба отключится.")
-                    .setPositiveButton("Проверить",(d,w)->allowDelivery(Push.EMBEDDED))
-                    .setNegativeButton("Отмена",null).show();
+                    .setMessage(Texts.get(R.string.ui_rusticsgram_will_connect_to_cloud_delivery_through))
+                    .setPositiveButton(Texts.get(R.string.ui_check),(d,w)->allowDelivery(Push.EMBEDDED))
+                    .setNegativeButton(Texts.get(R.string.ui_cancel),null).show();
                 return;
             }
-            if(i==3){client.delivery(null);notice("Фоновая доставка выключена");return;}
+            if(i==3){client.delivery(null);notice(Texts.get(R.string.ui_background_delivery_is_off));return;}
             if(i==2){startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.parse("package:"+getPackageName())));return;}
             if(i==0){
-                new AlertDialog.Builder(this).setTitle("Прямое подключение")
-                    .setMessage("Для активного аккаунта будет работать фоновая служба Telegram с постоянным уведомлением. Она поддерживает соединение даже после закрытия окна и расходует заряд.")
-                    .setPositiveButton("Включить",(d,w)->allowDelivery("")).setNegativeButton("Отмена",null).show();
+                new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_direct_connection))
+                    .setMessage(Texts.get(R.string.ui_a_background_telegram_service_will_run_for))
+                    .setPositiveButton(Texts.get(R.string.ui_enable),(d,w)->allowDelivery("")).setNegativeButton(Texts.get(R.string.ui_cancel),null).show();
             }else if(providers.isEmpty()){
-                new AlertDialog.Builder(this).setTitle("Нет поставщика UnifiedPush")
-                    .setMessage("Установите и настройте поставщика с поддержкой Simple Push или выберите прямое подключение.")
-                    .setPositiveButton("Список поставщиков",(d,w)->openUrl("https://unifiedpush.org/users/distributors/"))
-                    .setNegativeButton("Закрыть",null).show();
-            }else new AlertDialog.Builder(this).setTitle("Выберите поставщика UnifiedPush")
+                new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_no_unifiedpush_provider))
+                    .setMessage(Texts.get(R.string.ui_install_and_configure_a_provider_supporting_simple))
+                    .setPositiveButton(Texts.get(R.string.ui_provider_list),(d,w)->openUrl("https://unifiedpush.org/users/distributors/"))
+                    .setNegativeButton(Texts.get(R.string.ui_close),null).show();
+            }else new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_choose_a_unifiedpush_provider))
                 .setItems(providers.toArray(new String[0]),(d,n)->allowDelivery(providers.get(n))).show();
         }).show();
     }
@@ -542,20 +542,20 @@ public class MainActivity extends Activity implements Native.Listener {
         reset("list",false);
         LinearLayout bar=ui.row();
         ui.pad(bar,6,6);
-        bar.addView(ui.icon(R.drawable.ic_menu,"Аккаунты и настройки",this::accounts));
+        bar.addView(ui.icon(R.drawable.ic_menu,Texts.get(R.string.ui_accounts_and_settings),this::accounts));
         LinearLayout brand=ui.col();
-        brand.addView(ui.text("Чаты",25,ui.ink,true));
+        brand.addView(ui.text(Texts.get(R.string.ui_chats),25,ui.ink,true));
         connection=ui.text("",12,ui.muted,false);
         brand.addView(connection);
         updateStatus();
         ui.flex(bar,brand);
-        bar.addView(ui.icon(R.drawable.ic_bell,"Уведомления и звонки",this::toggleAlerts));
-        bar.addView(ui.icon(R.drawable.ic_story,"Истории",()->
-                new AlertDialog.Builder(this).setTitle("Истории")
-                    .setItems(new String[]{"Посмотреть истории","Добавить фото"},(d,i)->{
+        bar.addView(ui.icon(R.drawable.ic_bell,Texts.get(R.string.ui_notifications_and_calls),this::toggleAlerts));
+        bar.addView(ui.icon(R.drawable.ic_story,Texts.get(R.string.ui_stories),()->
+                new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_stories))
+                    .setItems(new String[]{Texts.get(R.string.ui_view_stories),Texts.get(R.string.ui_add_photo)},(d,i)->{
                         if(i==0){wantStories=true;cmd("stories");}else attachments.checkStory();
                     }).show()));
-        bar.addView(ui.icon(R.drawable.ic_search,"Найти чат",()->{
+        bar.addView(ui.icon(R.drawable.ic_search,Texts.get(R.string.ui_find_chat),()->{
             if(search.getVisibility()==View.VISIBLE) {
                 search.setText(""); search.setVisibility(View.GONE);hideKeyboard();
                 messageSearch.setVisibility(View.GONE);
@@ -566,7 +566,7 @@ public class MainActivity extends Activity implements Native.Listener {
             }
         }));
         page.addView(bar,FILL,WRAP);
-        search=ui.field("Чаты или @имя в Telegram",InputType.TYPE_CLASS_TEXT,128);
+        search=ui.field(Texts.get(R.string.ui_chats_or_username_on_telegram),InputType.TYPE_CLASS_TEXT,128);
         search.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         search.setOnEditorActionListener((v,action,key)->{
             if(action!=EditorInfo.IME_ACTION_SEARCH)return false;
@@ -582,7 +582,7 @@ public class MainActivity extends Activity implements Native.Listener {
             @Override public void afterTextChanged(Editable s) {main.removeCallbacks(find);main.postDelayed(find,250);}
         });
         messageSearch=new Button(this);
-        messageSearch.setText("В сообщениях");
+        messageSearch.setText(Texts.get(R.string.ui_in_messages));
         messageSearch.setVisibility(lastQuery.isEmpty()?View.GONE:View.VISIBLE);
         messageSearch.setOnClickListener(v->{
             hideKeyboard();
@@ -606,7 +606,7 @@ public class MainActivity extends Activity implements Native.Listener {
         page.addView(strip,FILL,WRAP);
         View rule=new View(this);rule.setBackgroundColor(ui.divider);
         page.addView(rule,FILL,1);
-        empty=ui.text("Загружаем чаты…",16,ui.muted,false);
+        empty=ui.text(Texts.get(R.string.ui_loading_chats),16,ui.muted,false);
         empty.setGravity(Gravity.CENTER);
         ui.pad(empty,16,30);
         page.addView(empty,FILL,WRAP);
@@ -644,7 +644,7 @@ public class MainActivity extends Activity implements Native.Listener {
             }
         });
         rows=ui.new Rows(false);
-        more=ui.button("Загрузить ещё",false,()->cmd("more"));
+        more=ui.button(Texts.get(R.string.ui_load_more),false,()->cmd("more"));
         more.setVisibility(View.GONE);
         chatList.addFooterView(more,null,false);
         chatList.setAdapter(rows);
@@ -671,9 +671,9 @@ public class MainActivity extends Activity implements Native.Listener {
             long folder=lastList==null?Long.MIN_VALUE:lastList.optLong("folder",Long.MIN_VALUE);
             Boolean pinState=lastQuery.isEmpty()?ChatPins.state(chat,folder):null;
             boolean restore=ChatPins.position(chat,-1)!=null;
-            String archive=restore?"Вернуть из архива":"В архив";
+            String archive=restore?Texts.get(R.string.ui_unarchive):Texts.get(R.string.ui_move_to_archive);
             String[] actions=pinState==null?new String[]{archive}:
-                    new String[]{pinState?"Открепить чат":"Закрепить чат",archive};
+                    new String[]{pinState?Texts.get(R.string.ui_unpin_chat):Texts.get(R.string.ui_pin_chat),archive};
             new AlertDialog.Builder(this).setItems(actions,(dialog,which)->{
                 if(epoch!=client.epoch() || !started || !screen.equals("list"))return;
                 JSONObject current=currentListChat(chatId);
@@ -698,7 +698,7 @@ public class MainActivity extends Activity implements Native.Listener {
         long unread=counts==null?0:counts.optLong(Long.toString(id));
         String label=unread==0?title:title+"  "+(unread>999?"999+":Long.toString(unread));
         TextView tab=ui.text(label,15,id==selected?ui.accent:ui.muted,true);
-        if(unread>0)tab.setContentDescription(title+", непрочитанных чатов "+unread);
+        if(unread>0)tab.setContentDescription(title+Texts.get(R.string.ui_unread_chats)+unread);
         ui.pad(tab,13,0);tab.setGravity(Gravity.CENTER);
         tab.setSelected(id==selected);
         tab.setTag(id);
@@ -740,47 +740,48 @@ public class MainActivity extends Activity implements Native.Listener {
         folderTabState=state;
         tabs.removeAllViews();
         for(int i=0;i<=count;i++){
-            if(i==main)folderTab("Все",0,selected,counts);
+            if(i==main)folderTab(Texts.get(R.string.ui_all),0,selected,counts);
             if(i<count){
                 JSONObject folder=folders.optJSONObject(i);
                 if(folder==null)continue;
                 folderTab(folderName(folder),folder.optLong("id"),selected,counts);
             }
         }
-        folderTab("Архив",-1,selected,counts);
+        folderTab(Texts.get(R.string.ui_archive),-1,selected,counts);
     }
     private static String folderName(JSONObject folder){
         JSONObject name=folder.optJSONObject("name");
         JSONObject formatted=name==null?null:name.optJSONObject("text");
-        return formatted==null?"Папка":formatted.optString("text","Папка");
+        return formatted==null?Texts.get(R.string.ui_folder):formatted.optString("text",Texts.get(R.string.ui_folder));
     }
 
     private void manageFolders(){
         JSONArray folders=lastList==null?null:lastList.optJSONArray("folders");
         ArrayList<String> labels=new ArrayList<>();
         ArrayList<Long> ids=new ArrayList<>();
-        labels.add("Новая папка");
+        labels.add(Texts.get(R.string.ui_new_folder));
         if(folders!=null)for(int i=0;i<folders.length();i++){
             JSONObject folder=folders.optJSONObject(i);
             if(folder==null || folder.optLong("id")<=0)continue;
             labels.add(folderName(folder));
             ids.add(folder.optLong("id"));
         }
-        new AlertDialog.Builder(this).setTitle("Папки Telegram").setItems(labels.toArray(new String[0]),(dialog,index)->{
+        new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_telegram_folders)).setItems(labels.toArray(new String[0]),(dialog,index)->{
             if(index==0)cmd("folderNew");
             else cmd("folderEdit","id",ids.get(index-1));
-        }).setNegativeButton("Закрыть",null).show();
+        }).setNegativeButton(Texts.get(R.string.ui_close),null).show();
     }
 
     void chooseChatFilter(){
-        new AlertDialog.Builder(this).setTitle("Фильтр чатов")
+        String[] categories={Texts.get(R.string.ui_all),Texts.get(R.string.ui_unread_2),Texts.get(R.string.ui_personal),Texts.get(R.string.ui_groups),Texts.get(R.string.ui_channels)};
+        new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_chat_filter))
                 .setSingleChoiceItems(categories,filter,(dialog,index)->{
                     filter=index;
                     firstChat=firstOffset=0;
                     if(lastList!=null)list(lastList);
                     chatList.setSelection(0);
                     dialog.dismiss();
-                }).setNegativeButton("Отмена",null).show();
+                }).setNegativeButton(Texts.get(R.string.ui_cancel),null).show();
     }
     static boolean matches(JSONObject item,int category){
         switch(category){
@@ -814,11 +815,11 @@ public class MainActivity extends Activity implements Native.Listener {
             rows.set(shown);
         }
         empty.setVisibility(rows.getCount()==0?View.VISIBLE:View.GONE);
-        empty.setText(e.optBoolean("loading")?"Загружаем чаты…":
-                !lastQuery.isEmpty()?"Нет совпадений":
-                filter==1?"Среди загруженных чатов нет непрочитанных":
-                filter!=0?"Среди загруженных чатов нет подходящих":
-                e.optBoolean("more")?"Загрузите следующую страницу":"Чатов пока нет");
+        empty.setText(e.optBoolean("loading")?Texts.get(R.string.ui_loading_chats):
+                !lastQuery.isEmpty()?Texts.get(R.string.ui_no_matches_2):
+                filter==1?Texts.get(R.string.ui_no_unread_chats_among_the_loaded_chats):
+                filter!=0?Texts.get(R.string.ui_no_matching_chats_among_those_loaded):
+                e.optBoolean("more")?Texts.get(R.string.ui_load_the_next_page):Texts.get(R.string.ui_no_chats_yet));
         more.setVisibility(e.optBoolean("more")?View.VISIBLE:View.GONE);
         if(restore && rows.getCount()>0)chatList.setSelectionFromTop(Math.min(firstChat,rows.getCount()-1),firstOffset);
     }
@@ -828,7 +829,7 @@ public class MainActivity extends Activity implements Native.Listener {
     }
 
     void microphone(long user){
-        if(calls.active()){notice("Сначала завершите звонок");return;}
+        if(calls.active()){notice(Texts.get(R.string.ui_end_the_call_first));return;}
         callTarget=user;
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) beginAudio();
         else requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},93);
@@ -846,12 +847,12 @@ public class MainActivity extends Activity implements Native.Listener {
         if(code==94)calls.permission(granted);
         else if(code==96){
             if(granted && pendingProvider!=null)client.delivery(pendingProvider);
-            else if(!granted)notice("Уведомления отключены в Android");
+            else if(!granted)notice(Texts.get(R.string.ui_notifications_are_disabled_in_android));
             pendingProvider=null;
         }
-        else if(code==95)notice(granted?"Уведомление о звонке включено":"Уведомления отключены в Android");
+        else if(code==95)notice(granted?Texts.get(R.string.ui_call_notification_enabled):Texts.get(R.string.ui_notifications_are_disabled_in_android));
         else if(code==93 && granted)beginAudio();
-        else if(code==93)notice("Нет доступа к микрофону");
+        else if(code==93)notice(Texts.get(R.string.ui_microphone_access_denied));
     }
     @Override public boolean audioBusy(){return calls.active() || voice.recording() || media.hasAudio();}
     boolean canAttach(Conversation room){
@@ -872,21 +873,21 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     boolean openUrl(String link){
         Uri uri=Uri.parse(link);
-        if(!"https".equalsIgnoreCase(uri.getScheme()) && !"tg".equalsIgnoreCase(uri.getScheme())){notice("Ссылка не поддерживается");return false;}
+        if(!"https".equalsIgnoreCase(uri.getScheme()) && !"tg".equalsIgnoreCase(uri.getScheme())){notice(Texts.get(R.string.ui_link_not_supported));return false;}
         try {startActivity(new Intent(Intent.ACTION_VIEW,uri).addCategory(Intent.CATEGORY_BROWSABLE));return true;}
-        catch(android.content.ActivityNotFoundException | SecurityException e){notice("Не найдено приложение для ссылки");return false;}
+        catch(android.content.ActivityNotFoundException | SecurityException e){notice(Texts.get(R.string.ui_no_app_found_to_open_the_link));return false;}
     }
     private void stories(JSONArray items){
         if(!wantStories)return;
         wantStories=false;
-        if(items.length()==0){notice("Пока нет загруженных историй. Попробуйте позже");return;}
+        if(items.length()==0){notice(Texts.get(R.string.ui_no_stories_loaded_yet_try_again_later));return;}
         String[] labels=new String[items.length()];
         for(int i=0;i<items.length();i++){
             JSONObject row=items.optJSONObject(i);
             labels[i]=(row.optBoolean("unread")?"•  ":"")+row.optString("title")+"  ·  "+
                 android.text.format.DateUtils.getRelativeTimeSpanString(row.optLong("date")*1000,System.currentTimeMillis(),60000);
         }
-        new AlertDialog.Builder(this).setTitle("Истории").setItems(labels,(d,i)->{
+        new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_stories)).setItems(labels,(d,i)->{
             JSONObject row=items.optJSONObject(i);
             cmd("story","id",row.optLong("id"),"story",row.optLong("story"));
         }).show();
@@ -916,7 +917,7 @@ public class MainActivity extends Activity implements Native.Listener {
         if(conversation==null || conversation.id!=event.optLong("chat")
                 || !conversation.sameAttachmentContext(event.optLong("generation"),event.optLong("reply"))
                 || !conversation.attachmentOptionsAllowed() || !conversation.canUpload(kind))return false;
-        notice("Не удалось запланировать отправку вложения");
+        notice(Texts.get(R.string.ui_couldnt_schedule_the_attachment));
         if("voice".equals(kind))return voice.retry(file,event.optInt("duration"),conversation);
         return attachments.retry(conversation,event,file);
     }
@@ -932,15 +933,15 @@ public class MainActivity extends Activity implements Native.Listener {
         }
         switch(e.optString("event")){
             case "failure": failure(e.optString("text"));break;
-            case "initFailed": failure("Не удалось открыть сессию Telegram.");break;
+            case "initFailed": failure(Texts.get(R.string.ui_couldnt_open_the_telegram_session));break;
             case "auth": auth(e);break;
             case "connection":
                 switch(e.optString("state")){
                     case "connectionStateReady":status="";Portrait.connected();break;
-                    case "connectionStateWaitingForNetwork":status="Нет сети";break;
-                    case "connectionStateUpdating":status="Обновление…";break;
-                    case "connectionStateConnectingToProxy":status="Подключение к прокси…";break;
-                    default:status="Подключение…";
+                    case "connectionStateWaitingForNetwork":status=Texts.get(R.string.ui_no_network);break;
+                    case "connectionStateUpdating":status=Texts.get(R.string.ui_updating);break;
+                    case "connectionStateConnectingToProxy":status=Texts.get(R.string.ui_connecting_to_proxy_2);break;
+                    default:status=Texts.get(R.string.ui_connecting_3);
                 }
                 updateStatus();break;
             case "error": endDownload();notice(e.optString("text"));break;
@@ -951,7 +952,7 @@ public class MainActivity extends Activity implements Native.Listener {
                 cache.refreshProfiles();
                 break;
             case "cache":case "cacheError":cache.render(e);break;
-            case "proxy":Toast.makeText(this,e.optBoolean("active")?"Прокси включён":"Прокси отключён",Toast.LENGTH_SHORT).show();break;
+            case "proxy":Toast.makeText(this,e.optBoolean("active")?Texts.get(R.string.ui_proxy_enabled):Texts.get(R.string.ui_proxy_disabled),Toast.LENGTH_SHORT).show();break;
             case "proxyError":notice(ConnectionDiagnostics.reason(e.optString("reason")));break;
             case "connectionDiagnostics":diagnostics.event(e);break;
             case "chats":list(e);break;
@@ -1004,7 +1005,7 @@ public class MainActivity extends Activity implements Native.Listener {
                 break;
             case "pickStory":attachments.storyAllowed(e);break;
             case "export":attachments.exportFile(e.optLong("ticket"));break;
-            case "storyPosted":notice("История опубликована");break;
+            case "storyPosted":notice(Texts.get(R.string.ui_story_published));break;
             case "stories":stories(e.optJSONArray("items"));break;
             case "player":refreshPlayer();break;
             case "musicQueue":
@@ -1019,8 +1020,8 @@ public class MainActivity extends Activity implements Native.Listener {
                 break;
             case "loading":
                 endDownload();
-                downloading=new AlertDialog.Builder(this).setMessage("Загрузка медиа…")
-                    .setNegativeButton("Отмена",(d,i)->cmd("cancel")).setOnCancelListener(d->cmd("cancel")).show();break;
+                downloading=new AlertDialog.Builder(this).setMessage(Texts.get(R.string.ui_loading_media))
+                    .setNegativeButton(Texts.get(R.string.ui_cancel),(d,i)->cmd("cancel")).setOnCancelListener(d->cmd("cancel")).show();break;
             case "mediaCancelled":endDownload();break;
             case "media":viewMedia(e);break;
         }

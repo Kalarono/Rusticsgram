@@ -35,7 +35,7 @@ final class GlobalSearch {
         Ui ui = activity.ui;
         LinearLayout form = ui.col();
         ui.pad(form, 16, 8);
-        query = ui.field("Поиск сообщений", InputType.TYPE_CLASS_TEXT, 128);
+        query = ui.field(Texts.get(R.string.ui_search_messages), InputType.TYPE_CLASS_TEXT, 128);
         search = () -> activity.cmd("globalSearch", "value", query.getText().toString().trim());
         query.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         query.setOnEditorActionListener((view, action, event) -> {
@@ -49,19 +49,19 @@ final class GlobalSearch {
             return true;
         });
         form.addView(query);
-        status = ui.text("Введите текст для поиска", 14, ui.muted, false);
+        status = ui.text(Texts.get(R.string.ui_enter_text_to_search), 14, ui.muted, false);
         form.addView(status);
         ListView list = ui.list();
         adapter = new ArrayAdapter<>(activity, android.R.layout.simple_list_item_1, new ArrayList<>());
         list.setAdapter(adapter);
         form.addView(list, new LinearLayout.LayoutParams(-1, ui.dp(160)));
         more = new Button(activity);
-        more.setText("Ещё");
+        more.setText(Texts.get(R.string.ui_more));
         more.setVisibility(View.GONE);
         more.setOnClickListener(v -> activity.cmd("globalMore"));
         form.addView(more);
-        dialog = new AlertDialog.Builder(activity).setTitle("Поиск сообщений")
-                .setView(form).setNegativeButton("Закрыть", null).create();
+        dialog = new AlertDialog.Builder(activity).setTitle(Texts.get(R.string.ui_search_messages))
+                .setView(form).setNegativeButton(Texts.get(R.string.ui_close), null).create();
         dialog.setOnDismissListener(d -> {
             if (!closed) {
                 closed = true;
@@ -75,7 +75,7 @@ final class GlobalSearch {
                 items = new JSONArray();
                 adapter.clear();
                 more.setVisibility(View.GONE);
-                status.setText(text.toString().trim().isEmpty() ? "Введите текст для поиска" : "Поиск…");
+                status.setText(text.toString().trim().isEmpty() ? Texts.get(R.string.ui_enter_text_to_search) : Texts.get(R.string.ui_search));
                 handler.postDelayed(search, 250);
             }
         });
@@ -103,14 +103,14 @@ final class GlobalSearch {
         adapter.clear();
         for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.optJSONObject(i);
-            if (item != null) adapter.add(item.optString("title", "Чат") + "\n" + item.optString("text"));
+            if (item != null) adapter.add(item.optString("title", Texts.get(R.string.ui_chat)) + "\n" + item.optString("text"));
         }
         adapter.notifyDataSetChanged();
         boolean loading = event.optBoolean("loading");
-        status.setText(event.optBoolean("error") ? "Не удалось выполнить поиск. Попробуйте ещё раз." :
-                loading ? "Поиск…" : items.length() == 0 ? "Ничего не найдено" :
-                event.optBoolean("limitReached") ? "Уточните запрос, чтобы найти больше сообщений" : "Найденные сообщения");
+        status.setText(event.optBoolean("error") ? Texts.get(R.string.ui_couldnt_search_try_again) :
+                loading ? Texts.get(R.string.ui_search) : items.length() == 0 ? Texts.get(R.string.ui_nothing_found) :
+                event.optBoolean("limitReached") ? Texts.get(R.string.ui_refine_your_query_to_find_more_messages) : Texts.get(R.string.ui_found_messages));
         more.setVisibility(event.optBoolean("more") && !loading ? View.VISIBLE : View.GONE);
-        more.setText(event.optBoolean("error") ? "Повторить" : "Ещё");
+        more.setText(event.optBoolean("error") ? Texts.get(R.string.ui_retry) : Texts.get(R.string.ui_more));
     }
 }

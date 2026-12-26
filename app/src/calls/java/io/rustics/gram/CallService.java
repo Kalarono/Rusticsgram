@@ -59,7 +59,7 @@ public final class CallService extends Service {
             NotificationManager manager = getSystemService(NotificationManager.class);
             if (Build.VERSION.SDK_INT >= 26) {
                 manager.createNotificationChannel(new NotificationChannel(CHANNEL,
-                        "Голосовые звонки", NotificationManager.IMPORTANCE_LOW));
+                        Texts.get(R.string.ui_voice_calls), NotificationManager.IMPORTANCE_LOW));
             }
             Intent open = new Intent(this, owner.activityClass())
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -72,10 +72,10 @@ public final class CallService extends Service {
             Notification.Builder builder = Build.VERSION.SDK_INT >= 26
                     ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
             Notification notification = builder.setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                    .setContentTitle("Голосовой звонок")
-                    .setContentText("Нажмите, чтобы вернуться к звонку")
+                    .setContentTitle(Texts.get(R.string.ui_voice_call))
+                    .setContentText(Texts.get(R.string.ui_tap_to_return_to_the_call))
                     .setContentIntent(content).setOngoing(true)
-                    .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Завершить", action)
+                    .addAction(android.R.drawable.ic_menu_close_clear_cancel, Texts.get(R.string.ui_end), action)
                     .build();
             if (Build.VERSION.SDK_INT >= 30) {
                 startForeground(NOTIFICATION, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);

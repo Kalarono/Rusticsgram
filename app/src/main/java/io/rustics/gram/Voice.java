@@ -10,7 +10,6 @@ import android.view.Gravity;
 import android.widget.TextView;
 import java.io.File;
 import java.io.IOException;
-import java.util.Locale;
 
 /** Owns the recording until the conversation accepts it or the user cancels. */
 final class Voice {
@@ -32,7 +31,7 @@ final class Voice {
         @Override public void run() {
             if (recorder == null || timer == null) return;
             long seconds = (SystemClock.elapsedRealtime() - started) / 1000;
-            timer.setText(String.format(Locale.getDefault(), "%02d:%02d", seconds / 60, seconds % 60));
+            timer.setText(String.format(Texts.locale(), "%02d:%02d", seconds / 60, seconds % 60));
             handler.postDelayed(this, 250);
         }
     };
@@ -64,7 +63,7 @@ final class Voice {
             recorder.setOnErrorListener((r, what, extra) -> {
                 if (r == recorder) {
                     cancel();
-                    activity.notice("Ошибка микрофона. Запись отменена.");
+                    activity.notice(Texts.get(R.string.ui_microphone_error_recording_canceled));
                 }
             });
             recorder.prepare();
@@ -76,11 +75,11 @@ final class Voice {
             int pad = (int) (24 * activity.getResources().getDisplayMetrics().density);
             timer.setPadding(pad, pad, pad, pad);
             AlertDialog.Builder recording = new AlertDialog.Builder(activity)
-                    .setTitle("Голосовое сообщение")
+                    .setTitle(Texts.get(R.string.ui_voice_message))
                     .setView(timer)
-                    .setNegativeButton("Отменить", (d, w) -> cancel())
-                    .setPositiveButton("Отправить", (d, w) -> finish(target,epoch,generation,reply,false));
-            if(target.attachmentOptionsAllowed())recording.setNeutralButton("Ещё",
+                    .setNegativeButton(Texts.get(R.string.ui_cancel_2), (d, w) -> cancel())
+                    .setPositiveButton(Texts.get(R.string.ui_send), (d, w) -> finish(target,epoch,generation,reply,false));
+            if(target.attachmentOptionsAllowed())recording.setNeutralButton(Texts.get(R.string.ui_more),
                 (d,w)->finish(target,epoch,generation,reply,true));
             dialog = recording.create();
             dialog.setOnDismissListener(d -> {
@@ -93,7 +92,7 @@ final class Voice {
             tick.run();
         } catch (Exception e) {
             cancel();
-            activity.notice("Не удалось начать запись. Проверьте доступ к микрофону.");
+            activity.notice(Texts.get(R.string.ui_couldnt_start_recording_check_microphone_access));
         }
     }
 
@@ -110,7 +109,7 @@ final class Voice {
             if (!result.isFile() || result.length() == 0) throw new IOException("Empty recording");
         } catch (Exception e) {
             cancel();
-            activity.notice("Запись слишком короткая или повреждена. Попробуйте ещё раз.");
+            activity.notice(Texts.get(R.string.ui_recording_is_too_short_or_corrupted_try));
             return;
         }
         release();
@@ -132,11 +131,11 @@ final class Voice {
             && target.sameAttachmentContext(generation,reply);
         if(!guard.valid()){discard();return;}
         AlertDialog preview=new AlertDialog.Builder(activity)
-            .setTitle("Голосовое сообщение")
-            .setMessage(target.destination()+" · "+seconds+" с")
-            .setNegativeButton("Отмена",null)
-            .setNeutralButton("Без звука",null)
-            .setPositiveButton("Позже",null).create();
+            .setTitle(Texts.get(R.string.ui_voice_message))
+            .setMessage(target.destination()+" · "+seconds+Texts.get(R.string.ui_with))
+            .setNegativeButton(Texts.get(R.string.ui_cancel),null)
+            .setNeutralButton(Texts.get(R.string.ui_silent),null)
+            .setPositiveButton(Texts.get(R.string.ui_later),null).create();
         dialog=preview;
         preview.setOnDismissListener(d->{if(dialog==d){dialog=null;discard();}});
         preview.show();

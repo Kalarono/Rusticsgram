@@ -52,15 +52,15 @@ public final class UploadFile {
     static File newDirectory(Context context) throws IOException {
         File root = new File(context.getNoBackupFilesDir(), "uploads").getCanonicalFile();
         if (!root.isDirectory() && !root.mkdirs() && !root.isDirectory())
-            throw new IOException("Не удалось создать каталог загрузок.");
+            throw new IOException(Texts.get(R.string.ui_couldnt_create_the_downloads_directory));
         File dir = new File(root, UUID.randomUUID().toString());
-        if (!dir.mkdir()) throw new IOException("Не удалось создать каталог загрузки.");
+        if (!dir.mkdir()) throw new IOException(Texts.get(R.string.ui_couldnt_create_download_directory));
         return dir;
     }
 
     static UploadFile prepare(Context context, Uri uri, boolean photo, boolean story) throws IOException {
         if (uri == null || !"content".equals(uri.getScheme()))
-            throw new IOException("Поддерживаются только файлы из приложения.");
+            throw new IOException(Texts.get(R.string.ui_only_files_from_the_app_are_supported));
         ContentResolver resolver = context.getContentResolver();
         File dir = newDirectory(context);
         File source = new File(dir, ".source");
@@ -71,10 +71,10 @@ public final class UploadFile {
             target = new File(dir, name);
             try (InputStream input = resolver.openInputStream(uri);
                  OutputStream output = new FileOutputStream(source)) {
-                if (input == null) throw new IOException("Файл недоступен.");
+                if (input == null) throw new IOException(Texts.get(R.string.ui_file_unavailable));
                 copyLimited(input, output);
             }
-            if (source.length() == 0) throw new IOException("Файл пуст.");
+            if (source.length() == 0) throw new IOException(Texts.get(R.string.ui_file_is_empty));
             int width = 0, height = 0;
             if (photo) {
                 Bitmap result = renderPhoto(source, story);
@@ -83,17 +83,17 @@ public final class UploadFile {
                     height = result.getHeight();
                     try (OutputStream output = new FileOutputStream(target)) {
                         if (!result.compress(Bitmap.CompressFormat.JPEG, 88, output))
-                            throw new IOException("Не удалось сохранить фото.");
+                            throw new IOException(Texts.get(R.string.ui_couldnt_save_the_photo));
                     }
                 } finally { result.recycle(); }
-                if (!source.delete()) throw new IOException("Не удалось удалить исходник фото.");
+                if (!source.delete()) throw new IOException(Texts.get(R.string.ui_couldnt_delete_source_photo));
             } else if (!source.renameTo(target)) {
-                throw new IOException("Не удалось сохранить файл.");
+                throw new IOException(Texts.get(R.string.ui_couldnt_save_the_file_2));
             }
             success = true;
             return new UploadFile(target, width, height);
         } catch (SecurityException | OutOfMemoryError e) {
-            throw new IOException("Не удалось прочитать файл.", e);
+            throw new IOException(Texts.get(R.string.ui_couldnt_read_file), e);
         } finally {
             if (!success) {
                 source.delete();
@@ -134,7 +134,7 @@ public final class UploadFile {
         int n;
         while ((n = input.read(buffer)) != -1) {
             total += n;
-            if (total > LIMIT) throw new IOException("Файл больше 32 МиБ.");
+            if (total > LIMIT) throw new IOException(Texts.get(R.string.ui_file_exceeds_32_mib));
             output.write(buffer, 0, n);
         }
     }
@@ -144,7 +144,7 @@ public final class UploadFile {
         options.inJustDecodeBounds = true;
         BitmapFactory.decodeFile(source.getAbsolutePath(), options);
         if (options.outWidth <= 0 || options.outHeight <= 0)
-            throw new IOException("Неверный формат изображения.");
+            throw new IOException(Texts.get(R.string.ui_invalid_image_format));
         int orientation;
         try {
             orientation = new ExifInterface(source.getAbsolutePath())
@@ -158,7 +158,7 @@ public final class UploadFile {
         options.inSampleSize = sample;
         options.inPreferredConfig = Bitmap.Config.ARGB_8888;
         Bitmap decoded = BitmapFactory.decodeFile(source.getAbsolutePath(), options);
-        if (decoded == null) throw new IOException("Не удалось декодировать фото.");
+        if (decoded == null) throw new IOException(Texts.get(R.string.ui_couldnt_decode_the_photo));
         try {
             Matrix matrix = new Matrix();
             switch (orientation) {

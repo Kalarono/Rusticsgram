@@ -47,11 +47,11 @@ final class Polls {
 
     static String validateDraft(String question,List<String> options,int correct) {
         if(question==null || question.trim().isEmpty() || length(question.trim())>255)
-            return "Введите вопрос до 255 символов";
-        if(options==null || options.size()<2 || options.size()>12)return "Нужно от 2 до 12 вариантов";
+            return Texts.get(R.string.ui_enter_a_question_up_to_255_characters);
+        if(options==null || options.size()<2 || options.size()>12)return Texts.get(R.string.ui_enter_2_to_12_options);
         for(String o:options)if(o==null || o.trim().isEmpty() || length(o.trim())>100)
-            return "Введите каждый вариант до 100 символов";
-        if(correct < -1 || correct>=options.size())return "Выберите правильный ответ";
+            return Texts.get(R.string.ui_enter_each_option_in_up_to_100);
+        if(correct < -1 || correct>=options.size())return Texts.get(R.string.ui_choose_the_correct_answer);
         return null;
     }
 
@@ -72,8 +72,8 @@ final class Polls {
     }
 
     private static String label(JSONObject option,boolean results) {
-        String s=option.optString("text","Вариант");
-        if(option.optBoolean("correct"))s+=" · верный ответ";
+        String s=option.optString("text",Texts.get(R.string.ui_option));
+        if(option.optBoolean("correct"))s+=Texts.get(R.string.ui_correct_answer);
         if(results && option.has("percent"))s+=" · "+option.optInt("percent")+"%";
         return s;
     }
@@ -118,24 +118,24 @@ final class Polls {
         LinearLayout header=ui.col();
         ui.pad(header,20,12);
         boolean anonymous=poll.optBoolean("anonymous");
-        header.addView(ui.text(anonymous?"Анонимное голосование":"Ваш голос виден другим",
+        header.addView(ui.text(anonymous?Texts.get(R.string.ui_anonymous_voting):Texts.get(R.string.ui_your_vote_is_visible_to_others),
                 14,anonymous?ui.muted:ui.warning,true));
-        TextView title=ui.text(poll.optString("question","Опрос"),18,ui.ink,true);
+        TextView title=ui.text(poll.optString("question",Texts.get(R.string.ui_poll)),18,ui.ink,true);
         title.setMaxLines(5);
         title.setMovementMethod(android.text.method.ScrollingMovementMethod.getInstance());
         header.addView(title);
         AlertDialog.Builder builder=new AlertDialog.Builder(host).setCustomTitle(header)
-                .setNegativeButton("Закрыть",null);
+                .setNegativeButton(Texts.get(R.string.ui_close),null);
         if(!canVote(poll)){
             StringBuilder text=new StringBuilder();
             for(int i=0;i<labels.length;i++){
                 if(i>0)text.append('\n');
                 text.append(selected[i]?"✓ ":"• ").append(labels[i]);
             }
-            if(poll.optBoolean("closed"))text.append("\nОпрос закрыт");
-            else if(poll.optBoolean("restricted"))text.append('\n').append(poll.optString("reason","Голосование недоступно"));
-            else if(hasChoice)text.append("\nГолос уже учтён");
-            if(poll.optBoolean("results"))text.append("\nГолосов: ").append(poll.optInt("total"));
+            if(poll.optBoolean("closed"))text.append(Texts.get(R.string.ui_poll_closed));
+            else if(poll.optBoolean("restricted"))text.append('\n').append(poll.optString("reason",Texts.get(R.string.ui_voting_unavailable)));
+            else if(hasChoice)text.append(Texts.get(R.string.ui_vote_already_counted));
+            if(poll.optBoolean("results"))text.append(Texts.get(R.string.ui_votes)).append(poll.optInt("total"));
             if(!poll.optString("explanation").isEmpty())text.append("\n\n").append(poll.optString("explanation"));
             room.showDialog(builder.setMessage(text.toString()));
             return true;
@@ -151,10 +151,10 @@ final class Polls {
                 updateVote((AlertDialog)d,poll,order,selected);
             });
         }
-        builder.setPositiveButton("Проголосовать",(d,w)->
+        builder.setPositiveButton(Texts.get(R.string.ui_vote),(d,w)->
                 vote(host,room,generation,epoch,id,key,poll,choices(order,selected)));
         if(hasChoice && poll.optBoolean("revote"))
-            builder.setNeutralButton("Снять голос",(d,w)->vote(host,room,generation,epoch,id,key,poll,new JSONArray()));
+            builder.setNeutralButton(Texts.get(R.string.ui_retract_vote),(d,w)->vote(host,room,generation,epoch,id,key,poll,new JSONArray()));
         AlertDialog dialog=room.showDialog(builder);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
         return true;
@@ -205,25 +205,25 @@ final class Polls {
             int padding=(int)(16*host.getResources().getDisplayMetrics().density);
             body.setPadding(padding,0,padding,0);
             question=new EditText(host);
-            question.setHint("Вопрос");
+            question.setHint(Texts.get(R.string.ui_question));
             question.setMinLines(2);
             body.addView(question);
             choices=new LinearLayout(host);
             choices.setOrientation(LinearLayout.VERTICAL);
             body.addView(choices);
             add=new Button(host);
-            add.setText("Добавить вариант");
+            add.setText(Texts.get(R.string.ui_add_option));
             add.setOnClickListener(v->{if(options.size()<12)addOption();});
             body.addView(add);
             anonymous=new CheckBox(host);
-            anonymous.setText("Анонимное голосование");
+            anonymous.setText(Texts.get(R.string.ui_anonymous_voting));
             anonymous.setChecked(true);
             body.addView(anonymous);
             multiple=new CheckBox(host);
-            multiple.setText("Несколько ответов");
+            multiple.setText(Texts.get(R.string.ui_multiple_answers));
             body.addView(multiple);
             quiz=new CheckBox(host);
-            quiz.setText("Викторина");
+            quiz.setText(Texts.get(R.string.ui_quiz));
             body.addView(quiz);
             quiz.setOnCheckedChangeListener((v,on)->{
                 if(on)multiple.setChecked(false);
@@ -243,7 +243,7 @@ final class Polls {
                 line=new LinearLayout(host);
                 line.setGravity(android.view.Gravity.CENTER_VERTICAL);
                 mark=new RadioButton(host);
-                mark.setContentDescription("Правильный ответ");
+                mark.setContentDescription(Texts.get(R.string.ui_correct_answer_2));
                 mark.setOnClickListener(v->{
                     if(correct!=null && correct!=mark)correct.setChecked(false);
                     correct=mark;
@@ -252,11 +252,11 @@ final class Polls {
                 line.addView(mark);
                 text=new EditText(host);
                 text.setSingleLine(true);
-                text.setHint("Вариант "+(index+1));
+                text.setHint(Texts.get(R.string.ui_option_2)+(index+1));
                 line.addView(text,new LinearLayout.LayoutParams(0,-2,1));
                 remove=new Button(host);
                 remove.setText("×");
-                remove.setContentDescription("Удалить вариант");
+                remove.setContentDescription(Texts.get(R.string.ui_remove_option));
                 remove.setOnClickListener(v->{
                     if(options.size()<=2)return;
                     if(correct==mark)correct=null;
@@ -278,7 +278,7 @@ final class Polls {
         private void updateOptions() {
             for(int i=0;i<options.size();i++){
                 Choice item=options.get(i);
-                item.text.setHint("Вариант "+(i+1));
+                item.text.setHint(Texts.get(R.string.ui_option_2)+(i+1));
                 item.mark.setVisibility(quiz.isChecked()?View.VISIBLE:View.GONE);
                 item.remove.setVisibility(options.size()>2?View.VISIBLE:View.GONE);
             }
@@ -293,8 +293,8 @@ final class Polls {
         void show() {
             ScrollView scroll=new ScrollView(host);
             scroll.addView(body);
-            AlertDialog dialog=room.showDialog(new AlertDialog.Builder(host).setTitle("Новый опрос")
-                    .setView(scroll).setNegativeButton("Отмена",null).setPositiveButton("Далее",null));
+            AlertDialog dialog=room.showDialog(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_new_poll))
+                    .setView(scroll).setNegativeButton(Texts.get(R.string.ui_cancel),null).setPositiveButton(Texts.get(R.string.ui_next),null));
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
                 if(!current()){dialog.dismiss();return;}
                 String q=question.getText().toString().trim();
@@ -306,20 +306,20 @@ final class Polls {
                     if(option.mark==correct)answer=i;
                 }
                 String error=validateDraft(q,values,quiz.isChecked()?answer:-1);
-                if(error==null && quiz.isChecked() && answer<0)error="Выберите правильный ответ";
+                if(error==null && quiz.isChecked() && answer<0)error=Texts.get(R.string.ui_choose_the_correct_answer);
                 if(error!=null){host.notice(error);return;}
                 boolean anon=anonymous.isChecked(),multi=multiple.isChecked(),isQuiz=quiz.isChecked();
                 int right=answer;
                 String destination=room.destination();
-                StringBuilder summary=new StringBuilder("Кому — ").append(destination).append('\n')
-                        .append(anon?"Анонимное голосование":"Голоса видны другим");
-                if(multi)summary.append(" · несколько ответов");
-                if(isQuiz)summary.append(" · викторина");
+                StringBuilder summary=new StringBuilder(Texts.get(R.string.ui_to)).append(destination).append('\n')
+                        .append(anon?Texts.get(R.string.ui_anonymous_voting):Texts.get(R.string.ui_votes_are_visible_to_others));
+                if(multi)summary.append(Texts.get(R.string.ui_multiple_answers_2));
+                if(isQuiz)summary.append(Texts.get(R.string.ui_quiz_2));
                 summary.append("\n\n").append(q);
                 for(int i=0;i<values.size();i++)summary.append(isQuiz && i==right?"\n✓ ":"\n• ").append(values.get(i));
-                room.showDialog(new AlertDialog.Builder(host).setTitle("Отправить опрос?")
+                room.showDialog(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_send_poll))
                         .setMessage(summary.toString())
-                        .setNegativeButton("Назад",null).setPositiveButton("Отправить",(d,w)->{
+                        .setNegativeButton(Texts.get(R.string.ui_back),null).setPositiveButton(Texts.get(R.string.ui_send),(d,w)->{
                             if(!dialog.isShowing() || !current() || !destination.equals(room.destination()))return;
                             dialog.dismiss();
                             JSONArray opts=new JSONArray(),correctIds=new JSONArray();

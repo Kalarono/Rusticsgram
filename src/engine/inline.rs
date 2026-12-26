@@ -89,7 +89,7 @@ impl Engine {
         if ty(value) != "callbackQueryAnswer" {
             self.events.push(
                 json!({"event":"inlineAnswer","chat":chat,"generation":self.generation,"token":token,
-                "text":"Бот не ответил на кнопку"}),
+                "text":tr!("Бот не ответил на кнопку", "Bot didn't respond to the button")}),
             );
             return;
         }

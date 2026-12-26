@@ -47,14 +47,14 @@ final class Comments {
         LinearLayout page=ui.col();
         page.setBackgroundColor(ui.surface);
         LinearLayout header=ui.row();
-        header.addView(ui.icon(R.drawable.ic_back,"Закрыть комментарии",this::close));
-        ui.flex(header,ui.text("Комментарии",20,ui.ink,true));
+        header.addView(ui.icon(R.drawable.ic_back,Texts.get(R.string.ui_close_comments),this::close));
+        ui.flex(header,ui.text(Texts.get(R.string.ui_comments),20,ui.ink,true));
         page.addView(header,FILL,WRAP);
-        status=ui.text("Загружаем обсуждение…",15,ui.muted,false);
+        status=ui.text(Texts.get(R.string.ui_loading_discussion),15,ui.muted,false);
         status.setGravity(Gravity.CENTER);
         ui.pad(status,16,16);
         page.addView(status,FILL,WRAP);
-        latest=ui.button("К новым комментариям",false,()->{
+        latest=ui.button(Texts.get(R.string.ui_go_to_new_comments),false,()->{
             retryLatest=false;
             request("commentLatest");
         });
@@ -69,7 +69,7 @@ final class Comments {
         });
         list.setStackFromBottom(true);
         list.setDivider(null);
-        earlier=ui.button("Предыдущие комментарии",false,()->request("commentMore"));
+        earlier=ui.button(Texts.get(R.string.ui_previous_comments),false,()->request("commentMore"));
         earlier.setVisibility(View.GONE);
         list.addHeaderView(earlier,null,false);
         rows=ui.new Rows(true);
@@ -95,13 +95,13 @@ final class Comments {
         page.addView(reply,FILL,WRAP);
         compose=ui.row();
         ui.pad(compose,8,6);
-        draft=ui.field("Комментарий",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|
+        draft=ui.field(Texts.get(R.string.ui_comment),InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|
                 InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,4096);
         draft.setSingleLine(false);
         draft.setMaxLines(5);
         draft.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         ui.flex(compose,draft);
-        send=ui.button("Отправить",true,this::submit);
+        send=ui.button(Texts.get(R.string.ui_send),true,this::submit);
         send.setOnLongClickListener(v->sendOptions());
         compose.addView(send,WRAP,WRAP);
         compose.setVisibility(View.GONE);
@@ -133,8 +133,8 @@ final class Comments {
 
     private void replyTo(JSONObject item){
         replyId=item.optLong("id");
-        reply.setText("Ответ: "+item.optString("sender","Участник")+"  ×");
-        reply.setContentDescription("Отменить ответ");
+        reply.setText(Texts.get(R.string.ui_reply)+item.optString("sender",Texts.get(R.string.ui_member))+"  ×");
+        reply.setContentDescription(Texts.get(R.string.ui_cancel_reply));
         reply.setVisibility(View.VISIBLE);
         draft.requestFocus();
     }
@@ -194,10 +194,10 @@ final class Comments {
             case "commentPageError":
                 if(event.optBoolean("retry")){
                     retryLatest=true;
-                    status.setText("Не удалось загрузить комментарии");
+                    status.setText(Texts.get(R.string.ui_couldnt_load_comments));
                     status.setVisibility(View.VISIBLE);
                 }else {
-                    android.widget.Toast.makeText(host,"Не удалось загрузить предыдущие комментарии",android.widget.Toast.LENGTH_SHORT).show();
+                    android.widget.Toast.makeText(host,Texts.get(R.string.ui_couldnt_load_previous_comments),android.widget.Toast.LENGTH_SHORT).show();
                 }
                 break;
             case "commentSent":
@@ -208,10 +208,10 @@ final class Comments {
                         draft.setText("");
                         if(replyId==sentReply)clearReply();
                     }
-                    if(scheduledAt!=null)host.notice("Запланировано на "+SchedulePicker.label(host,scheduledAt));
+                    if(scheduledAt!=null)host.notice(Texts.get(R.string.ui_scheduled_for)+SchedulePicker.label(host,scheduledAt));
                     else if(rows.getCount()>0)list.setSelection(rows.getCount());
                 }else {
-                    android.widget.Toast.makeText(host,"Не удалось отправить комментарий",android.widget.Toast.LENGTH_SHORT).show();
+                    android.widget.Toast.makeText(host,Texts.get(R.string.ui_couldnt_send_comment),android.widget.Toast.LENGTH_SHORT).show();
                 }
                 sentText=null;
                 scheduledAt=null;
@@ -238,14 +238,14 @@ final class Comments {
         boolean write=event.optBoolean("write");
         earlier.setVisibility(event.optBoolean("older")?View.VISIBLE:View.GONE);
         earlier.setEnabled(!loading);
-        latest.setText(retryLatest?"Повторить загрузку":"К новым комментариям");
+        latest.setText(retryLatest?Texts.get(R.string.ui_retry_upload):Texts.get(R.string.ui_go_to_new_comments));
         latest.setVisibility(detached || retryLatest?View.VISIBLE:View.GONE);
         latest.setEnabled(!loading);
         compose.setVisibility(write?View.VISIBLE:View.GONE);
         if(!write)clearReply();
         if(rows.getCount()==0){
             status.setVisibility(View.VISIBLE);
-            status.setText(loading?"Загружаем обсуждение…":retryLatest?"Не удалось загрузить комментарии":"Комментариев пока нет");
+            status.setText(loading?Texts.get(R.string.ui_loading_discussion):retryLatest?Texts.get(R.string.ui_couldnt_load_comments):Texts.get(R.string.ui_no_comments_yet));
         }else status.setVisibility(View.GONE);
         if(!received || (atEnd && !detached))list.setSelection(rows.getCount());
         else if(top!=null){

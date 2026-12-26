@@ -105,7 +105,7 @@ public class MusicService extends Service {
         }catch(RuntimeException denied){
             pending=null;
             host.cmd("musicStop","session",session);
-            host.notice("Не удалось запустить плеер");
+            host.notice(Texts.get(R.string.ui_couldnt_start_player));
         }
     }
 
@@ -156,7 +156,7 @@ public class MusicService extends Service {
             controls.queue(tracks);
             select(queue.optInt("index"));
         }catch(RuntimeException denied){
-            client.notice("Не удалось запустить плеер");
+            client.notice(Texts.get(R.string.ui_couldnt_start_player));
             stop();
         }
     }
@@ -218,7 +218,7 @@ public class MusicService extends Service {
     }
 
     private void fail(){
-        client.notice("Не удалось воспроизвести трек");
+        client.notice(Texts.get(R.string.ui_couldnt_play_the_track));
         stop();
     }
 
@@ -251,7 +251,7 @@ public class MusicService extends Service {
             try{
                 if(play && (client.audioBusy() || !focus.acquire())){
                     wantsPlay=false;
-                    client.notice("Аудио занято. Нажмите «Продолжить» позже");
+                    client.notice(Texts.get(R.string.ui_audio_is_busy_tap_continue_later));
                 }
                 if(wantsPlay){
                     audio.start();

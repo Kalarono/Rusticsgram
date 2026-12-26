@@ -29,7 +29,7 @@ final class ForumTopics {
         this.chat=chat;
         ui=host.ui;
         LinearLayout header=ui.row();
-        header.addView(ui.icon(R.drawable.ic_back,"Назад",host::back));
+        header.addView(ui.icon(R.drawable.ic_back,Texts.get(R.string.ui_back),host::back));
         title=ui.text("",18,ui.ink,true);
         title.setMinimumHeight(ui.dp(48));
         title.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -43,7 +43,7 @@ final class ForumTopics {
             title.setEllipsize(TextUtils.TruncateAt.END);
         }else ui.line(title);
         ui.flex(header,title);
-        TextView refresh=ui.button("Обновить",false,()->request(true));
+        TextView refresh=ui.button(Texts.get(R.string.ui_refresh),false,()->request(true));
         if(!compact)header.addView(refresh);
         page.addView(header);
         if(compact){
@@ -55,7 +55,7 @@ final class ForumTopics {
         ui.pad(status,16,12);
         page.addView(status);
         list=new ListView(host);
-        next=ui.button("Ещё темы",false,()->request(retry));
+        next=ui.button(Texts.get(R.string.ui_more_topics),false,()->request(retry));
         list.addFooterView(next,null,false);
         adapter=new BaseAdapter(){
             @Override public int getCount(){return items.length();}
@@ -69,7 +69,7 @@ final class ForumTopics {
                 JSONObject topic=getItem(position);
                 String label=topic.optString("title");
                 if(topic.optBoolean("pinned"))label="📌 "+label;
-                if(topic.optBoolean("closed"))label+=" · закрыта";
+                if(topic.optBoolean("closed"))label+=Texts.get(R.string.ui_closed);
                 int unread=topic.optInt("unread");
                 if(unread>0)label+=" · "+unread;
                 String icon=topic.optString("icon");
@@ -99,14 +99,14 @@ final class ForumTopics {
     void render(JSONObject event){
         generation=event.optLong("generation");
         title.setText(event.optString("title"));
-        title.setContentDescription("Открыть профиль · "+title.getText());
+        title.setContentDescription(Texts.get(R.string.ui_open_profile)+title.getText());
         items=event.optJSONArray("items");
         if(items==null)items=new JSONArray();
         retry=event.optBoolean("failed");
         boolean loading=event.optBoolean("loading");
         status.setVisibility(items.length()==0||retry?View.VISIBLE:View.GONE);
-        status.setText(retry?"Не удалось загрузить темы":loading?"Загружаем темы…":"Тем пока нет");
-        next.setText(retry?"Повторить":"Ещё темы");
+        status.setText(retry?Texts.get(R.string.ui_couldnt_load_topics):loading?Texts.get(R.string.ui_loading_topics):Texts.get(R.string.ui_no_topics_yet));
+        next.setText(retry?Texts.get(R.string.ui_retry):Texts.get(R.string.ui_more_topics));
         next.setVisibility(retry||event.optBoolean("more")?View.VISIBLE:View.GONE);
         next.setEnabled(!loading);
         adapter.notifyDataSetChanged();

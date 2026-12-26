@@ -13,9 +13,10 @@ import static io.rustics.gram.Ui.FILL;
 import static io.rustics.gram.Ui.WRAP;
 
 final class AppSettings {
-    private static final String[] THEMES={"Системная", "Светлая", "Тёмная"};
+    private final String[] themes={Texts.get(R.string.ui_system), Texts.get(R.string.ui_light), Texts.get(R.string.ui_dark)};
     private static final String[] MODES={"system", "light", "dark"};
-    private static final String[] SIZES={"Компактный", "Стандартный", "Крупный"};
+    private final String[] sizes={Texts.get(R.string.ui_compact), Texts.get(R.string.ui_standard), Texts.get(R.string.ui_large)};
+    private static final String[] LANGUAGES={"ru","en"};
     private static final int[] POINTS={14,16,19};
     private static final int[] SCALES={90,100,110,120};
     private static final String[] SCALE_LABELS={"90%","100%","110%","120%"};
@@ -71,40 +72,41 @@ final class AppSettings {
         rows=ui.col();
         ui.pad(rows,12,8);
         scroll.addView(rows,FILL,WRAP);
-        section("Оформление");
-        row("Тема",THEMES[themeIndex()],this::chooseTheme);
-        row("Масштаб интерфейса",SCALE_LABELS[scaleIndex(prefs)],this::chooseScale);
-        row("Текст сообщений",SIZES[sizeIndex(prefs)],()->chooseSize(signedIn));
-        toggle("Узор в переписке","chat.pattern");
-        section("Доступность");
-        toggle("Повышенная контрастность","accessibility.highContrast",false);
-        hint("Усиливает контраст текста, значков и разделителей.");
-        toggle("Уменьшить движение","accessibility.reduceMotion",false);
-        hint("Останавливает анимацию стикеров и эмодзи в реакциях.");
-        section("Сообщения");
-        toggle("Открывать с первого непрочитанного","chat.openUnread",true);
-        hint("При входе в чат показывает первое непрочитанное сообщение.");
-        toggle("Обрабатывать Markdown","markdown");
-        section("Подключение");
-        if(signedIn)row("Данные и память","Кэш и автозагрузка медиа",()->{
+        section(Texts.get(R.string.ui_appearance));
+        row(Texts.get(R.string.ui_language),languageNames()[languageIndex()],this::chooseLanguage);
+        row(Texts.get(R.string.ui_theme),themes[themeIndex()],this::chooseTheme);
+        row(Texts.get(R.string.ui_interface_scale),SCALE_LABELS[scaleIndex(prefs)],this::chooseScale);
+        row(Texts.get(R.string.ui_message_text),sizes[sizeIndex(prefs)],()->chooseSize(signedIn));
+        toggle(Texts.get(R.string.ui_chat_pattern),"chat.pattern");
+        section(Texts.get(R.string.ui_accessibility));
+        toggle(Texts.get(R.string.ui_high_contrast),"accessibility.highContrast",false);
+        hint(Texts.get(R.string.ui_increases_contrast_for_text_icons_and_dividers));
+        toggle(Texts.get(R.string.ui_reduce_motion),"accessibility.reduceMotion",false);
+        hint(Texts.get(R.string.ui_stops_sticker_and_emoji_animations_in_reactions));
+        section(Texts.get(R.string.ui_messages));
+        toggle(Texts.get(R.string.ui_open_at_first_unread_message),"chat.openUnread",true);
+        hint(Texts.get(R.string.ui_shows_the_first_unread_message_when_you));
+        toggle(Texts.get(R.string.ui_render_markdown),"markdown");
+        section(Texts.get(R.string.ui_connection));
+        if(signedIn)row(Texts.get(R.string.ui_data_and_storage),Texts.get(R.string.ui_cache_and_media_auto_download),()->{
             dialog.dismiss();
             host.showCache();
         });
-        row("Диагностика подключения","Состояние TDLib, прокси и задержка",()->{
+        row(Texts.get(R.string.ui_connection_diagnostics),Texts.get(R.string.ui_tdlib_status_proxy_and_latency),()->{
             dialog.dismiss();
             host.diagnostics.show();
         });
-        if(signedIn)row("Уведомления и звонки","Способ доставки и разрешения Android",()->{
+        if(signedIn)row(Texts.get(R.string.ui_notifications_and_calls),Texts.get(R.string.ui_delivery_method_and_android_permissions),()->{
             dialog.dismiss();
             host.toggleAlerts();
         });
-        row("MTProto-прокси","Сервер, порт и секрет",()->{
+        row(Texts.get(R.string.ui_mtproto_proxy),Texts.get(R.string.ui_server_port_and_secret),()->{
             dialog.dismiss();
             host.proxy();
         });
-        row("О приложении","Rusticsgram "+BuildConfig.VERSION_NAME,this::about);
-        dialog=new AlertDialog.Builder(host).setTitle("Настройки").setView(scroll)
-                .setPositiveButton("Готово",null).show();
+        row(Texts.get(R.string.ui_about),"Rusticsgram "+BuildConfig.VERSION_NAME,this::about);
+        dialog=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_settings)).setView(scroll)
+                .setPositiveButton(Texts.get(R.string.ui_done),null).show();
     }
 
     private void about(){
@@ -123,21 +125,21 @@ final class AppSettings {
         details.addView(ui.text((Calls.available()?"Calls":"Lite")+" · "+BuildConfig.VERSION_NAME,14,ui.muted,false));
         header.addView(details,new LinearLayout.LayoutParams(0,WRAP,1));
         content.addView(header,FILL,WRAP);
-        TextView description=ui.text("Неофициальный клиент Telegram для Android на Rust и TDLib.",15,ui.ink,false);
+        TextView description=ui.text(Texts.get(R.string.ui_an_unofficial_telegram_client_for_android_built),15,ui.ink,false);
         ui.pad(description,12,8);
         content.addView(description,FILL,WRAP);
-        section(content,"Участники проекта");
-        link(content,"artkovalsky","Автор проекта","https://github.com/artkovalsky");
-        link(content,"Kalarono","Разработчик · поиск, отправка и медиа","https://github.com/Kalarono");
-        section(content,"Исходный код");
-        link(content,"Rusticsgram на GitHub","Код и обсуждение ошибок","https://github.com/artkovalsky/Rusticsgram");
-        new AlertDialog.Builder(host).setTitle("О приложении").setView(scroll)
-                .setPositiveButton("Закрыть",null).show();
+        section(content,Texts.get(R.string.ui_project_contributors));
+        link(content,"artkovalsky",Texts.get(R.string.ui_project_author),"https://github.com/artkovalsky");
+        link(content,"Kalarono",Texts.get(R.string.ui_developer_search_sending_and_media),"https://github.com/Kalarono");
+        section(content,Texts.get(R.string.ui_source_code));
+        link(content,Texts.get(R.string.ui_rusticsgram_on_github),Texts.get(R.string.ui_code_and_bug_discussions),"https://github.com/artkovalsky/Rusticsgram");
+        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_about)).setView(scroll)
+                .setPositiveButton(Texts.get(R.string.ui_close),null).show();
     }
 
     private void link(LinearLayout container,String name,String description,String url){
         LinearLayout row=addRow(ui,container,name,description,ui.accent,()->host.openUrl(url));
-        row.setContentDescription(name+", "+description+", открыть на GitHub");
+        row.setContentDescription(name+", "+description+Texts.get(R.string.ui_open_on_github));
     }
 
     private int themeIndex(){
@@ -146,44 +148,70 @@ final class AppSettings {
         return 0;
     }
 
+    private String[] languageNames(){
+        return new String[]{Texts.get(R.string.language_russian),Texts.get(R.string.language_english)};
+    }
+
+    private int languageIndex(){
+        return "en".equals(Texts.code())?1:0;
+    }
+
+    private void chooseLanguage(){
+        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_language))
+                .setSingleChoiceItems(languageNames(),languageIndex(),(choice,index)->{
+                    choice.dismiss();
+                    if(index==languageIndex())return;
+                    if(host.calls.active()){
+                        host.notice(Texts.get(R.string.ui_you_can_change_the_language_after_the));
+                        return;
+                    }
+                    String code=LANGUAGES[index];
+                    prefs.edit().putString("ui.language",code).apply();
+                    Texts.configure(host);
+                    host.cmd("language","value",code);
+                    dialog.dismiss();
+                    host.recreate();
+                }).setNegativeButton(Texts.get(R.string.ui_cancel),null).show();
+    }
+
     private void chooseTheme(){
-        new AlertDialog.Builder(host).setTitle("Тема")
-                .setSingleChoiceItems(THEMES,themeIndex(),(choice,index)->{
+        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_theme))
+                .setSingleChoiceItems(themes,themeIndex(),(choice,index)->{
                     choice.dismiss();
                     if(index==themeIndex())return;
                     if(host.calls.active()){
-                        host.notice("Тему можно сменить после завершения звонка");
+                        host.notice(Texts.get(R.string.ui_you_can_change_the_theme_after_the));
                         return;
                     }
                     prefs.edit().putString("theme",MODES[index]).apply();
                     dialog.dismiss();
                     host.recreate();
-                }).setNegativeButton("Отмена",null).show();
+                }).setNegativeButton(Texts.get(R.string.ui_cancel),null).show();
     }
 
     private void chooseSize(boolean signedIn){
-        new AlertDialog.Builder(host).setTitle("Текст сообщений")
-                .setSingleChoiceItems(SIZES,sizeIndex(prefs),(choice,index)->{
+        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_message_text))
+                .setSingleChoiceItems(sizes,sizeIndex(prefs),(choice,index)->{
                     prefs.edit().putInt("chat.textSize",index).apply();
                     choice.dismiss();
                     dialog.dismiss();
                     show(signedIn);
-                }).setNegativeButton("Отмена",null).show();
+                }).setNegativeButton(Texts.get(R.string.ui_cancel),null).show();
     }
 
     private void chooseScale(){
-        new AlertDialog.Builder(host).setTitle("Масштаб интерфейса")
+        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_interface_scale))
                 .setSingleChoiceItems(SCALE_LABELS,scaleIndex(prefs),(choice,index)->{
                     choice.dismiss();
                     if(index==scaleIndex(prefs))return;
                     if(host.calls.active()){
-                        host.notice("Масштаб можно изменить после завершения звонка");
+                        host.notice(Texts.get(R.string.ui_you_can_change_the_scale_after_the));
                         return;
                     }
                     prefs.edit().putInt("ui.scale",SCALES[index]).apply();
                     dialog.dismiss();
                     host.recreate();
-                }).setNegativeButton("Отмена",null).show();
+                }).setNegativeButton(Texts.get(R.string.ui_cancel),null).show();
     }
 
     private void section(String title){
@@ -192,6 +220,7 @@ final class AppSettings {
 
     private void section(LinearLayout container,String title){
         TextView heading=ui.text(title,13,ui.accent,true);
+        if(android.os.Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true);
         ui.pad(heading,12,8);
         container.addView(heading,FILL,WRAP);
     }
@@ -238,7 +267,7 @@ final class AppSettings {
             if(key.equals("accessibility.highContrast")){
                 if(host.calls.active()){
                     button.setChecked(!checked);
-                    host.notice("Контрастность можно изменить после завершения звонка");
+                    host.notice(Texts.get(R.string.ui_you_can_change_contrast_after_the_call));
                     return;
                 }
                 prefs.edit().putBoolean(key,checked).apply();

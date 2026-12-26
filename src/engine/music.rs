@@ -98,7 +98,7 @@ impl Engine {
             self.music.files.insert(id, n(&media["file"]));
             let title = s(&media["title"]);
             tracks.push(
-                json!({"id":id,"title":if title.is_empty() {"Аудио"} else {title},
+                json!({"id":id,"title":if title.is_empty() {tr!("Аудио", "Audio")} else {title},
                 "performer":s(&media["performer"])}),
             );
         }

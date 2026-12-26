@@ -63,7 +63,7 @@ final class Sponsored extends LinearLayout {
         JSONObject current=row;
         String link=current.optString("url");
         new AlertDialog.Builder(host).setTitle(current.optString("title")).setMessage(link)
-            .setNegativeButton("Отмена",null).setPositiveButton("Открыть",(d,w)->{
+            .setNegativeButton(Texts.get(R.string.ui_cancel),null).setPositiveButton(Texts.get(R.string.ui_open),(d,w)->{
                 if(host.openUrl(link))host.cmd("adClick","id",current.optLong("id"),
                         "chat",current.optLong("chat"),"media",media);
             }).show();
@@ -75,11 +75,11 @@ final class Sponsored extends LinearLayout {
         row=model;
         String body=row.optString("text");
         for(String k:new String[]{"info","extra"})if(!row.optString(k).isEmpty())body+="\n"+row.optString(k);
-        label.setText((row.optBoolean("recommended")?"Рекомендация · ":"Реклама · ")+row.optString("title"));
+        label.setText((row.optBoolean("recommended")?Texts.get(R.string.ui_recommendation):Texts.get(R.string.ui_ad))+row.optString("title"));
         text.setText(body);
         button.setText(row.optString("button"));
         boolean movie="video".equals(row.optString("kind"));
-        image.setContentDescription(movie?"Воспроизвести видео":"Открыть рекламу");
+        image.setContentDescription(movie?Texts.get(R.string.ui_play_video):Texts.get(R.string.ui_open_ad));
         image.setVisibility(row.has("asset")?VISIBLE:GONE);
         logo.setVisibility(row.has("logo")?VISIBLE:GONE);
         if(!row.has("asset")&&!row.has("logo"))show();

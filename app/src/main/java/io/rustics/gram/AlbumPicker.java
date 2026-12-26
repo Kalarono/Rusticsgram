@@ -76,7 +76,7 @@ final class AlbumPicker {
         try{host.startActivityForResult(files,request);}
         catch(ActivityNotFoundException | SecurityException e){
             cancel();
-            host.notice("Не удалось открыть выбор файлов");
+            host.notice(Texts.get(R.string.ui_couldnt_open_the_file_picker));
         }
     }
 
@@ -95,7 +95,7 @@ final class AlbumPicker {
         ClipData clip=data.getClipData();
         int count=clip==null?0:clip.getItemCount();
         if(count<2 || count>MAX){
-            host.notice("Выберите от 2 до 10 фото или видео");
+            host.notice(Texts.get(R.string.ui_select_2_to_10_photos_or_videos));
             cancel();
             return true;
         }
@@ -103,14 +103,14 @@ final class AlbumPicker {
         for(int i=0;i<count;i++){
             Uri uri=clip.getItemAt(i).getUri();
             if(uri==null || !"content".equals(uri.getScheme()) || uris.contains(uri)){
-                host.notice("Выберите разные файлы из галереи");
+                host.notice(Texts.get(R.string.ui_choose_different_files_from_the_gallery));
                 cancel();
                 return true;
             }
             uris.add(uri);
         }
-        dialog=room.showDialog(new AlertDialog.Builder(host).setTitle("Подготовка альбома")
-            .setMessage("1 из "+count).setNegativeButton("Отмена",(d,w)->cancel())
+        dialog=room.showDialog(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_preparing_album))
+            .setMessage(Texts.get(R.string.ui_1_of)+count).setNegativeButton(Texts.get(R.string.ui_cancel),(d,w)->cancel())
             .setOnCancelListener(d->cancel()));
         Media.DECODER.execute(()->prepare(uris));
         return true;
@@ -184,14 +184,14 @@ final class AlbumPicker {
             for(Uri uri:uris){
                 if(closed)break;
                 int index=parts.size()+1;
-                host.main.post(()->{if(!closed && dialog!=null)dialog.setMessage(index+" из "+uris.size());});
+                host.main.post(()->{if(!closed && dialog!=null)dialog.setMessage(index+Texts.get(R.string.ui_of)+uris.size());});
                 parts.add(read(uri));
             }
         }catch(IOException | RuntimeException | OutOfMemoryError ex){
             int failed=parts.size()+1;
             for(Part part:parts)UploadFile.discardDraft(app,part.upload.file);
             host.main.post(()->{
-                if(valid())host.notice("Не удалось подготовить файл "+failed+". Выберите фото или MP4 (H.264) до 32 МиБ");
+                if(valid())host.notice(Texts.get(R.string.ui_couldnt_prepare_file)+failed+Texts.get(R.string.ui_choose_a_photo_or_mp4_h_264));
                 cancel();
             });
             return;
@@ -216,7 +216,7 @@ final class AlbumPicker {
         Editor(ArrayList<Part> parts){
             this.parts=parts;
             for(int i=0;i<parts.size();i++){
-                EditText caption=ui.field("Подпись",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,1024);
+                EditText caption=ui.field(Texts.get(R.string.ui_caption),InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,1024);
                 caption.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING|EditorInfo.IME_ACTION_DONE);
                 captions.add(caption);
             }
@@ -227,15 +227,15 @@ final class AlbumPicker {
             LinearLayout content=ui.col();
             ui.pad(content,14,8);
             scroll.addView(content,FILL,WRAP);
-            content.addView(ui.text("Кому — "+room.destination(),16,ui.ink,true));
+            content.addView(ui.text(Texts.get(R.string.ui_to)+room.destination(),16,ui.ink,true));
             content.addView(rows,FILL,WRAP);
             if(room.attachmentOptionsAllowed()){
-                silent.setText("Без звука");
+                silent.setText(Texts.get(R.string.ui_silent));
                 content.addView(silent);
             }
             render();
-            dialog=new AlertDialog.Builder(host).setTitle("Отправить альбом?").setView(scroll)
-                .setNegativeButton("Отмена",null).setPositiveButton("Отправить",(d,w)->send()).create();
+            dialog=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_send_album)).setView(scroll)
+                .setNegativeButton(Texts.get(R.string.ui_cancel),null).setPositiveButton(Texts.get(R.string.ui_send),(d,w)->send()).create();
             dialog.setOnDismissListener(d->{
                 if(!submitted)discard(parts);
                 closed=true;
@@ -272,16 +272,16 @@ final class AlbumPicker {
                 image.setImageBitmap(part.thumb);
                 image.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 image.setBackground(ui.rounded(ui.tint,8));
-                String type=upload.duration>0?"Видео":"Фото";
+                String type=upload.duration>0?Texts.get(R.string.ui_video):Texts.get(R.string.ui_photo);
                 image.setContentDescription(type+" "+(i+1));
                 line.addView(image,ui.dp(48),ui.dp(48));
-                String detail=upload.duration>0?upload.duration+" с":Formatter.formatShortFileSize(app,upload.file.length());
+                String detail=upload.duration>0?upload.duration+Texts.get(R.string.ui_with):Formatter.formatShortFileSize(app,upload.file.length());
                 TextView label=ui.text((i+1)+". "+type+"\n"+detail,13,ui.ink,false);
                 ui.pad(label,6,0);
                 ui.flex(line,label);
-                ImageButton up=ui.icon(R.drawable.ic_back,"Выше "+(i+1),()->move(index,index-1));
-                ImageButton down=ui.icon(R.drawable.ic_back,"Ниже "+(i+1),()->move(index,index+1));
-                ImageButton remove=ui.icon(R.drawable.ic_close,"Убрать "+(i+1),()->remove(index));
+                ImageButton up=ui.icon(R.drawable.ic_back,Texts.get(R.string.ui_move_up)+(i+1),()->move(index,index-1));
+                ImageButton down=ui.icon(R.drawable.ic_back,Texts.get(R.string.ui_move_down)+(i+1),()->move(index,index+1));
+                ImageButton remove=ui.icon(R.drawable.ic_close,Texts.get(R.string.ui_remove)+(i+1),()->remove(index));
                 up.setRotation(90);down.setRotation(270);
                 up.setEnabled(i>0);down.setEnabled(i+1<parts.size());remove.setEnabled(parts.size()>2);
                 for(ImageButton control:new ImageButton[]{up,down,remove}){
@@ -290,7 +290,7 @@ final class AlbumPicker {
                 }
                 rows.addView(line,FILL,WRAP);
                 EditText caption=captions.get(i);
-                caption.setHint("Подпись "+(i+1));
+                caption.setHint(Texts.get(R.string.ui_caption_2)+(i+1));
                 caption.setContentDescription(caption.getHint());
                 rows.addView(caption,FILL,WRAP);
             }
@@ -303,7 +303,7 @@ final class AlbumPicker {
                 UploadFile part=parts.get(i).upload;
                 boolean movie=part.duration>0;
                 if(movie?!room.canAlbumVideo():!room.canAlbumPhoto()){
-                    host.notice("Права на отправку альбома изменились");
+                    host.notice(Texts.get(R.string.ui_permission_to_send_albums_has_changed));
                     return;
                 }
                 items.put(Native.obj("kind",movie?"video":"photo","file",part.file.getAbsolutePath(),

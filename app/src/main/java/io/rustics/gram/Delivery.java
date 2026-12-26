@@ -31,12 +31,12 @@ public final class Delivery extends Service {
         try{
             NotificationManager m=getSystemService(NotificationManager.class);
             if(Build.VERSION.SDK_INT>=26)m.createNotificationChannel(new NotificationChannel(CHANNEL,
-                    "Подключение Telegram",NotificationManager.IMPORTANCE_LOW));
+                    Texts.get(R.string.ui_connecting_to_telegram_2),NotificationManager.IMPORTANCE_LOW));
             Notification.Builder b=Build.VERSION.SDK_INT>=26?new Notification.Builder(this,CHANNEL):new Notification.Builder(this);
             PendingIntent open=PendingIntent.getActivity(this,40,new Intent(this,MainActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_CLEAR_TOP),PendingIntent.FLAG_IMMUTABLE);
             startForeground(943,b.setSmallIcon(R.drawable.ic_notify).setContentTitle("Rusticsgram")
-                .setContentText("Фоновая доставка включена").setOngoing(true).setShowWhen(false)
+                .setContentText(Texts.get(R.string.ui_background_delivery_enabled)).setOngoing(true).setShowWhen(false)
                 .setCategory(Notification.CATEGORY_SERVICE).setContentIntent(open).build());
             Native.get(this).ensureRunning();
             return START_STICKY;

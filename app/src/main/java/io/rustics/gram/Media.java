@@ -75,7 +75,7 @@ public final class Media {
         close();
         File file = path == null ? null : new File(path);
         if (file == null || !file.isFile() || !file.canRead()) {
-            errors.error("Файл недоступен.");
+            errors.error(Texts.get(R.string.ui_file_unavailable));
             return;
         }
         String name = file.getName().toLowerCase(java.util.Locale.ROOT);
@@ -93,7 +93,7 @@ public final class Media {
         boolean webp = "webp".equals(kind) || sticker && name.endsWith(".webp");
         long limit = (tgs || webm) ? TGS_LIMIT : (photo || webp || gif || gifVideo) ? IMAGE_LIMIT : (voice?24L:64L) * 1024 * 1024;
         if ((!photo && !movie && !voice && !audio && !tgs && !webp && !silentLoop) || file.length() > limit) {
-            errors.error("Неподдерживаемый формат или слишком большой файл.");
+            errors.error(Texts.get(R.string.ui_unsupported_format_or_file_too_large));
             return;
         }
         audible=voice || audio || movie;
@@ -174,26 +174,26 @@ public final class Media {
             frame.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         } else if (voice) {
             Button toggle = new Button(activity);
-            toggle.setText("Пауза");
+            toggle.setText(Texts.get(R.string.ui_pause));
             frame.addView(toggle, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
             toggle.setOnClickListener(v -> {
                 if (player == null) return;
                 try {
                     if (player.isPlaying()) {
                         player.pause();
-                        toggle.setText("Воспроизвести");
+                        toggle.setText(Texts.get(R.string.ui_play));
                     } else {
                         player.start();
-                        toggle.setText("Пауза");
+                        toggle.setText(Texts.get(R.string.ui_pause));
                     }
                 } catch (IllegalStateException ignored) { }
             });
         }
         dialog = new AlertDialog.Builder(activity)
-                .setTitle(audio ? (title.isEmpty() ? "Аудио" : title)
-                        : gif || gifVideo ? "GIF" : photo ? "Фото" : movie ? "Видео" : voice ? "Голосовое сообщение" : "Стикер")
+                .setTitle(audio ? (title.isEmpty() ? Texts.get(R.string.ui_audio) : title)
+                        : gif || gifVideo ? "GIF" : photo ? Texts.get(R.string.ui_photo) : movie ? Texts.get(R.string.ui_video) : voice ? Texts.get(R.string.ui_voice_message) : Texts.get(R.string.ui_sticker))
                 .setView(body)
-                .setPositiveButton("Закрыть", (d, w) -> close())
+                .setPositiveButton(Texts.get(R.string.ui_close), (d, w) -> close())
                 .create();
         dialog.setOnDismissListener(d -> {
             if (dialog == d) close();
@@ -275,7 +275,7 @@ public final class Media {
             this.token = token;
             this.count = count;
             toggle = new Button(activity);
-            toggle.setText("Подготовка…");
+            toggle.setText(Texts.get(R.string.ui_preparing));
             toggle.setEnabled(false);
             toggle.setOnClickListener(v -> {
                 if (token != generation || player == null) return;
@@ -293,7 +293,7 @@ public final class Media {
             body.addView(toggle);
 
             position = new SeekBar(activity);
-            position.setContentDescription("Позиция воспроизведения");
+            position.setContentDescription(Texts.get(R.string.ui_playback_position));
             position.setEnabled(false);
             position.setMax(0);
             position.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -345,14 +345,14 @@ public final class Media {
 
         private void start() {
             player.start();
-            toggle.setText("Пауза");
+            toggle.setText(Texts.get(R.string.ui_pause));
             count.run();
             refresh();
         }
 
         private void stopped() {
             main.removeCallbacks(refresh);
-            toggle.setText("Воспроизвести");
+            toggle.setText(Texts.get(R.string.ui_play));
         }
 
         private void seek(int millis) {
@@ -445,7 +445,7 @@ public final class Media {
     private void fail(int token) {
         if (token != generation) return;
         close();
-        errors.error("Не удалось открыть медиафайл.");
+        errors.error(Texts.get(R.string.ui_couldnt_open_the_media_file));
     }
 
     public Runnable onClosed;
