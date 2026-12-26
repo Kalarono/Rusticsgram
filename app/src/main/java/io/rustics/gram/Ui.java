@@ -302,7 +302,7 @@ class Ui {
                 boolean largeEmoji=emojiCount>0;
                 JSONObject stickerMedia=item.optJSONObject("media");
                 JSONObject stickerPreview=stickerMedia==null || chatId==0 || item.optBoolean("spoiler")
-                        || item.optBoolean("timed")?null:stickerMedia.optJSONObject("preview");
+                        || item.optBoolean("timed") || item.optBoolean("ephemeral")?null:stickerMedia.optJSONObject("preview");
                 boolean graphic=largeEmoji || stickerPreview!=null;
                 h.messageBg.setColor(graphic?Color.TRANSPARENT:mine?bubble:panel);
                 String sender=item.optString("sender");
@@ -323,7 +323,9 @@ class Ui {
                         params.width=dp(side);params.height=dp(side);
                         h.sticker.setLayoutParams(params);
                     }
+                    JSONObject motion=stickerMedia.optBoolean("animatedEmoji")?null:stickerMedia.optJSONObject("motion");
                     h.sticker.bind(chatId,id,stickerPreview.optLong("file"),
+                            motion==null?0:motion.optLong("file"),motion==null?"":motion.optString("format"),
                             largeEmoji?body:stickerMedia.optString("emoji"),body);
                 }else if(h.sticker!=null){
                     h.sticker.setVisibility(View.GONE);

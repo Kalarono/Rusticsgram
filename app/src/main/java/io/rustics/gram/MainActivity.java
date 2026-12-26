@@ -29,6 +29,7 @@ public class MainActivity extends Activity implements Native.Listener {
     final Handler main = new Handler(Looper.getMainLooper());
     private FrameLayout root;
     private LinearLayout page;
+    private MusicBar musicBar;
     private String screen = "", status = "", currentName = "";
     private TextView error, connection, empty;
     private Button more;
@@ -126,9 +127,12 @@ public class MainActivity extends Activity implements Native.Listener {
         super.onStart();
         started=true;
         Portrait.scrolling(false);
+        StickerThumb.scrolling(false);
         connect();
         calls.background(false);
         calls.resumeIncoming();
+        if(calls.active())MusicService.pauseForOtherAudio();
+        refreshPlayer();
     }
     void connect(){
         client.attach(this);
@@ -138,10 +142,12 @@ public class MainActivity extends Activity implements Native.Listener {
         if(recipients!=null)recipients.dismiss();
         if(globalSearch!=null){globalSearch.close();globalSearch=null;}
         started=false;
+        refreshPlayer();
         cardPicker.stopLocation();
         closeComments();
         closeProfile();
         Portrait.scrolling(true);
+        StickerThumb.scrolling(true);
         calls.background(true);
         attachments.pause();
         pauseMedia();
@@ -202,7 +208,20 @@ public class MainActivity extends Activity implements Native.Listener {
         imeVisible=visible;
         if(conversation!=null)conversation.imeVisibility(visible);
     }
+    private void refreshPlayer(){
+        MusicService player=started && ("room".equals(screen) || "list".equals(screen)
+                || "forum".equals(screen)) ? MusicService.current() : null;
+        if(musicBar!=null && musicBar.player!=player){
+            musicBar.close();
+            musicBar=null;
+        }
+        if(player==null)return;
+        if(musicBar==null)musicBar=new MusicBar(this,page,player);
+        musicBar.update();
+    }
+
     private void reset(String name,boolean secure){
+        if(musicBar!=null){musicBar.close();musicBar=null;}
         cardPicker.reset();
         if(recipients!=null)recipients.dismiss();
         if(globalSearch!=null){globalSearch.close();globalSearch=null;}
@@ -226,10 +245,12 @@ public class MainActivity extends Activity implements Native.Listener {
         empty=null;
         more=null;
         root.removeAllViews();
+        StickerThumb.scrolling(!started);
         screen=name;
         page=ui.col();
         page.setGravity(Gravity.TOP);
         root.addView(page,FILL,FILL);
+        refreshPlayer();
     }
     private void loading(){
         reset("loading",true);
@@ -766,6 +787,7 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     private void beginAudio(){
         if(!started || conversation==null || calls.active())return;
+        MusicService.pauseForOtherAudio();
         if(callTarget!=0)calls.dial(callTarget);
         else if(conversation.canUpload("voice"))voice.start(conversation);
     }
@@ -783,6 +805,7 @@ public class MainActivity extends Activity implements Native.Listener {
         else if(code==93 && granted)beginAudio();
         else if(code==93)notice("Нет доступа к микрофону");
     }
+    @Override public boolean audioBusy(){return calls.active() || voice.recording() || media.hasAudio();}
     boolean canAttach(Conversation room){
         return showsConversation(room) && (room==null ? screen.equals("list") : room.canAttach());
     }
@@ -914,15 +937,30 @@ public class MainActivity extends Activity implements Native.Listener {
             case "folderEditor":
                 if(screen.equals("list"))FolderEditor.show(this,e);
                 break;
-            case "call":calls.update(e.optJSONObject("value"));break;
+            case "call":
+                calls.update(e.optJSONObject("value"));
+                if(calls.active())MusicService.pauseForOtherAudio();
+                break;
             case "pickStory":attachments.storyAllowed(e);break;
             case "export":attachments.exportFile(e.optLong("ticket"));break;
             case "storyPosted":notice("История опубликована");break;
             case "stories":stories(e.optJSONArray("items"));break;
+            case "player":refreshPlayer();break;
+            case "musicQueue":
+                endDownload();
+                if(conversation!=null && conversation.canPlayQueue(e) && !calls.active()){
+                    media.close();
+                    MusicService.start(this,e);
+                }else{
+                    MusicService.stopAll();
+                    cmd("musicStop","session",e.optLong("session"));
+                }
+                break;
             case "loading":
                 endDownload();
                 downloading=new AlertDialog.Builder(this).setMessage("Загрузка медиа…")
                     .setNegativeButton("Отмена",(d,i)->cmd("cancel")).setOnCancelListener(d->cmd("cancel")).show();break;
+            case "mediaCancelled":endDownload();break;
             case "media":viewMedia(e);break;
         }
     }

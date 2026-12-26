@@ -1231,6 +1231,212 @@ fn send_reply_and_ack_replace_local_id() {
     assert_eq!(e.history.rows[&34]["pending"], false);
 }
 #[test]
+fn visible_sticker_can_request_a_bounded_original_beside_its_thumbnail() {
+    let mut e = active();
+    open(&mut e, 77);
+    for (i, format) in ["stickerFormatTgs", "stickerFormatWebm"].iter().enumerate() {
+        let id = i as i64 + 1;
+        let mut m = msg(77, id);
+        m["content"] = json!({"@type":"messageSticker","sticker":{"format":{"@type":format},
+            "sticker":{"id":12,"size":262144},"thumbnail":{"format":{"@type":"thumbnailFormatWebp"},
+                "file":{"id":13,"size":1024}}}});
+        post(&mut e, m);
+        let media = &e.history.rows[&id]["media"];
+        assert_eq!(media["preview"]["file"], 13);
+        assert_eq!(media["motion"]["file"], 12);
+        assert_eq!(media["motion"]["format"], *format);
+        e.requests.clear();
+        e.flush();
+        e.command(&json!({"cmd":"stickerThumb","id":id,"file":12,"chat":77,"token":9}));
+        let req = e.requests.pop().unwrap();
+        assert_eq!(req["file_id"], 12);
+        assert_eq!(req["limit"], 262144);
+        e.update(
+            &json!({"@type":"file","@extra":req["@extra"],"id":12,"size":262144,
+            "local":{"is_downloading_completed":true,"path":"/private/12"}}),
+        );
+        let done = e.flush().pop().unwrap();
+        assert_eq!(done["path"], "/private/12");
+        assert_eq!(done["format"], *format);
+    }
+}
+
+#[test]
+fn sticker_motion_wins_over_a_duplicate_preview_and_rejects_stale_results() {
+    let mut e = active();
+    open(&mut e, 77);
+    let mut sticker = msg(77, 42);
+    sticker["content"] = json!({"@type":"messageSticker","sticker":{"format":{"@type":"stickerFormatTgs"},
+        "sticker":{"id":12,"size":65536},"thumbnail":{"format":{"@type":"thumbnailFormatWebp"},
+        "file":{"id":12,"size":65536}}}});
+    post(&mut e, sticker);
+    e.flush();
+    e.requests.clear();
+    e.command(&json!({"cmd":"stickerThumb","id":42,"file":12,"chat":77,"token":9}));
+    let req = e.requests.pop().unwrap();
+    assert_eq!(req["@extra"][4], "stickerFormatTgs");
+    e.update(
+        &json!({"@type":"updateMessageContent","chat_id":77,"message_id":42,
+        "new_content":{"@type":"messageText","text":{"text":"замена"}}}),
+    );
+    e.update(
+        &json!({"@type":"file","@extra":req["@extra"],"id":12,"size":65536,
+        "local":{"is_downloading_completed":true,"path":"/private/12"}}),
+    );
+    let result = e
+        .flush()
+        .into_iter()
+        .find(|r| r["event"] == "stickerThumb")
+        .unwrap();
+    assert_eq!(result["path"], "");
+}
+
+#[test]
+fn animations_download_only_on_tap_with_a_bound_and_a_separate_caption() {
+    let mut e = active();
+    open(&mut e, 77);
+    for (mime, name, kind) in [
+        ("image/gif", "a", "gif"),
+        ("video/mp4", "a.gif", "gifVideo"),
+        ("", "SAMPLE.GIF", "gif"),
+        ("application/octet-stream", "clip.mp4", "gifVideo"),
+    ] {
+        let mut m = msg(77, 42);
+        m["content"] = json!({"@type":"messageAnimation","animation":{"mime_type":mime,
+            "file_name":name,"animation":{"id":12,"size":150}},"caption":{"text":"Подпись"}});
+        e.requests.clear();
+        post(&mut e, m);
+        e.flush();
+        assert!(!e.requests.iter().any(|r| ty(r) == "downloadFile"));
+        e.command(&json!({"cmd":"media","id":42}));
+        let req = e.requests.last().expect("GIF tap should start a download");
+        assert_eq!(ty(req), "downloadFile");
+        assert_eq!(req["file_id"], 12);
+        assert_eq!(req["limit"], 16 * 1024 * 1024);
+        let extra = req["@extra"].clone();
+        e.update(&json!({"@type":"file","id":12,"size":150,"@extra":extra,
+            "local":{"is_downloading_completed":true,"path":"/private/12"}}));
+        let ready = e
+            .flush()
+            .into_iter()
+            .find(|r| r["event"] == "media")
+            .unwrap();
+        assert_eq!(ready["kind"], kind);
+        assert_eq!(ready["source"]["caption"], "Подпись");
+    }
+}
+
+#[test]
+fn animation_does_not_open_after_replacement_or_with_mismatched_downloads() {
+    for reason in [
+        "replaced",
+        "oversize",
+        "wrong_file",
+        "spoiler",
+        "large_before",
+        "hidden",
+    ] {
+        let mut e = active();
+        open(&mut e, 77);
+        let mut m = msg(77, 42);
+        m["content"] = json!({"@type":"messageAnimation","animation":{"mime_type":"image/gif",
+            "animation":{"id":12,"size":150}},"caption":{"text":"hidden","entities":[
+                {"offset":0,"length":6,"type":{"@type":"textEntityTypeSpoiler"}}]}});
+        if reason == "large_before" {
+            m["content"]["animation"]["animation"]["size"] = json!(16 * 1024 * 1024 + 1);
+        }
+        if reason == "hidden" {
+            m["content"]["is_secret"] = json!(true);
+        }
+        post(&mut e, m);
+        e.flush();
+        e.requests.clear();
+        e.command(&json!({"cmd":"media","id":42}));
+        if matches!(reason, "large_before" | "hidden") {
+            assert!(!e.requests.iter().any(|r| ty(r) == "downloadFile"));
+            continue;
+        }
+        let req = e.requests.pop().unwrap();
+        if reason == "replaced" {
+            e.update(
+                &json!({"@type":"updateMessageContent","chat_id":77,"message_id":42,
+                "new_content":{"@type":"messageText","text":{"text":"edited"}}}),
+            );
+        }
+        e.update(
+            &json!({"@type":"file","@extra":req["@extra"],"id":if reason=="wrong_file"{11}else{12},
+            "size":if reason=="oversize"{16*1024*1024+1}else{150},
+            "local":{"is_downloading_completed":true,"path":"/private/12"}}),
+        );
+        let events = e.flush();
+        let shown = events.iter().find(|r| r["event"] == "media");
+        if reason == "spoiler" {
+            assert_eq!(shown.unwrap()["source"]["caption"], "");
+        } else {
+            assert!(shown.is_none(), "{reason}");
+            assert!(events
+                .iter()
+                .any(|r| r["event"] == "error" || r["event"] == "mediaCancelled"));
+        }
+    }
+}
+
+#[test]
+fn tapping_music_builds_a_chat_queue_without_downloading_the_other_tracks() {
+    let mut e = active();
+    open(&mut e, 77);
+    for (id, kind, save, size) in [
+        (7, "messageAudio", true, 42),
+        (3, "messageAudio", true, 41),
+        (8, "messageAudio", false, 21),
+        (6, "messageVoiceNote", true, 31),
+        (10, "messageAudio", true, 64 * 1024 * 1024 + 1),
+        (9, "messageAudio", true, 91),
+    ] {
+        let mut track = msg(77, id);
+        track["can_be_saved"] = json!(save);
+        track["content"] = json!({"@type":kind,"audio":{"audio":{"id":100+id,"size":size},
+            "title":format!("Трек {id}"),"performer":"Исполнитель"},"caption":{"text":"Личная подпись"}});
+        post(&mut e, track);
+    }
+    e.flush();
+    e.requests.clear();
+    let mut play =
+        json!({"cmd":"media","playlist":true,"id":7,"chat":77,"generation":e.generation+1});
+    e.command(&play);
+    assert!(e.requests.is_empty() && e.events.is_empty());
+    play["generation"] = json!(e.generation);
+    e.command(&play);
+    let queue = e
+        .flush()
+        .into_iter()
+        .find(|r| r["event"] == "musicQueue")
+        .unwrap();
+    assert_eq!(queue["index"], 1);
+    assert_eq!(queue["chat"], 77);
+    assert_eq!(queue["generation"], e.generation);
+    assert_eq!(
+        array(&queue["tracks"])
+            .iter()
+            .map(|t| n(&t["id"]))
+            .collect::<Vec<_>>(),
+        [3, 7, 9]
+    );
+    assert_eq!(queue["tracks"][1]["title"], "Трек 7");
+    assert_eq!(queue["tracks"][1]["performer"], "Исполнитель");
+    assert!(!queue.to_string().contains("подпись"));
+    assert!(e.requests.is_empty());
+    play["id"] = json!(8);
+    e.command(&play);
+    assert_eq!(
+        e.requests.last().unwrap()["file_id"],
+        108,
+        "private audio stays in the foreground viewer"
+    );
+    assert!(!e.events.iter().any(|r| r["event"] == "musicQueue"));
+}
+
+#[test]
 fn audio_download_propagates_metadata_and_honors_limits_and_spoilers() {
     let mut e = active();
     open(&mut e, 77);

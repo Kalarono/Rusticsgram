@@ -140,7 +140,10 @@ final class Conversation {
             if(row==null || rows.tap(v))return;
             if(!row.optBoolean("ad") && MessageCards.open(host,this,row))return;
             if(!row.optBoolean("ad") && Polls.open(host,this,row))return;
-            if(!row.optBoolean("ad") && row.optJSONObject("media")!=null)host.cmd("media","id",row.optLong("id"));
+            JSONObject media=row.optJSONObject("media");
+            if(!row.optBoolean("ad") && media!=null)
+                host.cmd("media","id",row.optLong("id"),"chat",id,"generation",generation,
+                    "playlist","audio".equals(media.optString("kind")));
         });
         list.setOnItemLongClickListener((parent,v,pos,key)->{
             JSONObject item=rows.getItem(pos-1);
@@ -151,7 +154,10 @@ final class Conversation {
             return true;
         });
         list.setOnScrollListener(new AbsListView.OnScrollListener(){
-            public void onScrollStateChanged(AbsListView v,int state){ if(state==SCROLL_STATE_IDLE)scheduleRead(); }
+            public void onScrollStateChanged(AbsListView v,int state){
+                if(host.showsConversation(Conversation.this))StickerThumb.scrolling(state!=SCROLL_STATE_IDLE);
+                if(state==SCROLL_STATE_IDLE)scheduleRead();
+            }
             public void onScroll(AbsListView v,int first,int count,int total){scheduleRead();}
         });
         ui.flex(page,list);
@@ -513,6 +519,10 @@ final class Conversation {
     String destination(){return title.getText().toString();}
     boolean attachmentOptionsAllowed(){return !secret;}
     long attachmentGeneration(){return generation;}
+    boolean canPlayQueue(JSONObject queue){
+        return !secret && !protectedContent && id==queue.optLong("chat")
+                && generation==queue.optLong("generation");
+    }
     long attachmentReply(){return replyId;}
     boolean sameAttachmentContext(long openedGeneration,long openedReply){
         return generation==openedGeneration && replyId==openedReply && host.canAttach(this);
