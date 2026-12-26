@@ -48,6 +48,8 @@ final class Conversation {
     // The main thread assigns each submission a process-wide ID, including retries.
     private static long nextSendToken;
     private long typedAt, generation, replyId, token, reactionToken, deleteToken, actionToken;
+    private static long nextReplyToken;
+    private long replyToken;
     private long topic, historyPage, lastUnreadPage=-1;
     private String pending, subtitle, keyHash="";
     private int timer;
@@ -516,6 +518,7 @@ final class Conversation {
     private void quote(JSONObject item){
         clearReply();
         replyId=item.optLong("id");
+        replyToken=++nextReplyToken;
         reply.setText("×  Ответ  ·  "+(item.optBoolean("spoiler")?"Скрытый текст":item.optString("text")));
         reply.setVisibility(View.VISIBLE);
         draft.requestFocus();
@@ -581,8 +584,7 @@ final class Conversation {
         if(!host.canAttach(this) || composeHidden() || !allowSticker || editId!=0 || item.optInt("file")<=0)return;
         host.cmd("sticker","chat",id,"file",item.optInt("file"),"width",item.optInt("width"),
             "height",item.optInt("height"),"emoji",item.optString("emoji"),"reply",replyId,
-            "generation",generation,"topic",topic,"latest",detached);
-        clearReply();
+            "generation",generation,"topic",topic,"latest",detached,"replyToken",replyToken);
     }
     boolean sameAttachmentContext(long openedGeneration,long openedReply){
         return generation==openedGeneration && replyId==openedReply && host.canAttach(this);
@@ -603,7 +605,7 @@ final class Conversation {
         clearReply();
     }
     private void clearReply(){
-        reply.setVisibility(View.GONE);replyId=0;
+        reply.setVisibility(View.GONE);replyId=0;replyToken=0;
         if(editId!=0){
             editId=0;draft.setText(beforeEdit);draft.setSelection(draft.length());beforeEdit=null;
         }
@@ -928,6 +930,12 @@ final class Conversation {
                 host.main.removeCallbacks(endTyping);
                 status.setText(e.optBoolean("active")?"Печатает…":subtitle);
                 host.main.postDelayed(endTyping,5500);break;
+            case "stickerSent":
+                // A send from search can be acknowledged before the new timeline is rendered.
+                if(e.optLong("topic")==topic && (e.optLong("generation")==generation || e.optLong("origin")==generation)
+                        && replyToken!=0 && e.optLong("replyToken")==replyToken
+                        && e.optLong("reply")==replyId && editId==0)clearReply();
+                break;
             case "sent":
                 if(pending==null || token!=e.optLong("token"))return;
                 long sendAt=e.optLong("sendAt");
