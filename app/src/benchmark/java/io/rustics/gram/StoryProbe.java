@@ -142,6 +142,7 @@ final class StoryProbe {
         File output=new File(host.getCacheDir(),"story-probe-remux.mp4");
         StoryVideoEncoder.DEFAULT.start(host,uri,output,new StoryVideoEncoder.Listener(){
             @Override public void progress(int percent){}
+            @Override public void diagnostic(String phase,Throwable failure){Log.i(TAG,phase,failure);}
             @Override public void done(boolean success){
                 if(!success){Log.e(TAG,"FAIL remux on matching HEVC input");return;}
                 Media.DECODER.execute(()->{
@@ -167,6 +168,9 @@ final class StoryProbe {
         File output=new File(host.getCacheDir(),"story-probe-output.mp4");
         StoryVideoEncoder.DEFAULT.start(host,uri,output,new StoryVideoEncoder.Listener(){
             @Override public void progress(int percent){}
+            @Override public void diagnostic(String phase,Throwable failure){
+                if(supported)Log.i(TAG,phase,failure);
+            }
             @Override public void done(boolean success){
                 if(!success){
                     if(supported)Log.e(TAG,"FAIL HEVC encoder advertised but export failed");

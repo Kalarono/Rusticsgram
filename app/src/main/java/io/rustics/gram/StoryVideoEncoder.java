@@ -56,6 +56,7 @@ final class StoryVideoEncoder {
     interface Listener {
         void progress(int percent);
         void done(boolean success);
+        default void diagnostic(String stage,Throwable failure){}
     }
 
     static final class Info {
@@ -119,7 +120,7 @@ final class StoryVideoEncoder {
             this.output=output;this.listener=listener;
             Context app=context.getApplicationContext();
             checking=Media.DECODER.submit(()->{
-                boolean reuse=canReuseVideo(app,uri);
+                boolean reuse=canReuseVideo(app,uri,listener);
                 main.post(()->start(app,uri,reuse));
             });
         }
@@ -146,10 +147,14 @@ final class StoryVideoEncoder {
                         .setMuxerFactory(new StreamableMuxer()).setEncoderFactory(encoders.build())
                         .addListener(new Transformer.Listener(){
                             @Override public void onCompleted(Composition c,ExportResult r){finish(true);}
-                            @Override public void onError(Composition c,ExportResult r,ExportException error){finish(false);}
+                            @Override public void onError(Composition c,ExportResult r,ExportException error){
+                                listener.diagnostic("export "+error.errorCode,error);
+                                finish(false);
+                            }
                             @Override public void onFallbackApplied(Composition c,TransformationRequest requested,
                                                                      TransformationRequest fallback){
                                 if(active && !MimeTypes.VIDEO_H265.equals(fallback.videoMimeType)){
+                                    listener.diagnostic("fallback "+fallback.videoMimeType,null);
                                     cancel();listener.done(false);
                                 }
                             }
@@ -157,6 +162,7 @@ final class StoryVideoEncoder {
                 transformer.start(edited.build(),output.getAbsolutePath());
                 main.post(poll);
             } catch(RuntimeException | LinkageError error){
+                listener.diagnostic("start",error);
                 if(transformer!=null){try{transformer.cancel();}catch(RuntimeException ignored){} transformer=null;}
                 main.post(()->finish(false));
             }
@@ -174,13 +180,16 @@ final class StoryVideoEncoder {
         }
     }
 
-    private static boolean canReuseVideo(Context context,Uri uri){
+    private static boolean canReuseVideo(Context context,Uri uri,Listener listener){
         MediaExtractor extractor=new MediaExtractor();
         try {
             extractor.setDataSource(context,uri,null);
             tracks(extractor);
             return true;
-        }catch(IOException | RuntimeException e){return false;}
+        }catch(IOException | RuntimeException e){
+            listener.diagnostic("re-encode",e);
+            return false;
+        }
         finally{extractor.release();}
     }
 
