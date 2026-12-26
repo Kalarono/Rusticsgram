@@ -41,7 +41,7 @@ fn secret_media_preview_is_opaque_and_only_the_protected_viewer_can_open_it() {
     for hidden in ["private-photo", "hidden caption", "cover"] {
         assert!(!row.to_string().contains(hidden));
     }
-    for cmd in ["media", "shown", "seen", "saveDocument"] {
+    for cmd in ["media", "shown", "seen"] {
         e.command(
             &json!({"cmd":cmd,"chat":90,"id":23,"message":23,"ids":[23],"generation":e.generation}),
         );
@@ -388,4 +388,20 @@ fn secret_media_outgoing_never_sends_read_or_open_and_respects_the_shorter_deadl
         e.update(&json!({"@type":"updateMessageContentOpened","chat_id":90,"message_id":23}));
         assert_eq!(e.flush()[0]["state"], "closed");
     }
+}
+
+#[test]
+fn secret_media_cannot_be_exported_as_an_ordinary_document() {
+    let mut m = photo();
+    m["content"] = json!({"@type":"messageDocument","document":{"mime_type":"image/jpeg","file_name":"private-photo","document":{"id":80}}});
+    let mut e = secret(m);
+    e.command(
+        &json!({"cmd":"export","id":23,"chat":90,"file":80,"ticket":7,
+            "generation":e.generation,"topic":0}),
+    );
+    assert!(e.requests.is_empty());
+    assert!(e
+        .flush()
+        .iter()
+        .all(|v| v["event"] != "export" && v["event"] != "media"));
 }
