@@ -197,6 +197,12 @@ impl Engine {
             _ => "",
         };
         let mut row = message(m, name);
+        if !row["media"].is_null()
+            && m["can_be_saved"] == true
+            && m["auto_delete_in"].as_f64().unwrap_or_default() == 0.0
+        {
+            row["autoDownload"] = json!(true);
+        }
         if !m["forward_info"].is_null() {
             row["forward"] = json!(clip(
                 if forward.is_empty() {
@@ -293,6 +299,17 @@ impl Engine {
                 // Cancellation already completed this request on the UI.
                 return;
             }
+        }
+        if tag == "me" && self.auth != "Ready" {
+            return;
+        }
+        if tag == "autoFile" {
+            self.auto_response(extra);
+            return;
+        }
+        if matches!(tag, "cacheRead" | "cacheWrite") {
+            self.cache_response(u);
+            return;
         }
         if tag == "album" {
             self.album_response(u);
@@ -653,7 +670,8 @@ impl Engine {
             "me" => {
                 self.me = n(&u["id"]);
                 self.dirty_history |= self.me != 0 && self.chat == self.me;
-                self.events.push(json!({"event":"me","name":user_name(u)}));
+                self.events
+                    .push(json!({"event":"me","id":self.me,"name":user_name(u)}));
             }
             "storySelf" if n(&u["id"]) == self.me && self.me > 0 => {
                 self.send(json!({"@type":"canPostStory","chat_id":self.me,"@extra":["canPost",self.generation,extra[2]]}));
@@ -1291,6 +1309,18 @@ impl Engine {
                 }
             }
             _ => {}
+        }
+        if id == self.chat
+            && self.chat != 0
+            && matches!(
+                kind,
+                "updateDeleteMessages"
+                    | "updateMessageContent"
+                    | "updateChatHasProtectedContent"
+                    | "updateChatMessageAutoDeleteTime"
+            )
+        {
+            self.prefetch();
         }
     }
 

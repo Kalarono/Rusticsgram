@@ -533,6 +533,9 @@ fn add(e: &mut Engine, id: i64, order: i64) {
           "type":{"@type":"chatTypePrivate","user_id":id}}}),
     );
 }
+mod auto_download;
+mod cache;
+
 fn active() -> Engine {
     let mut e = Engine::new(&json!({"dir":"account-1","api":42,"hash":"private","key":"key"}));
     state(&mut e, "Ready");
