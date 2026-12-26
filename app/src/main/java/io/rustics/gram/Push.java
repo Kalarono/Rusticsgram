@@ -59,6 +59,7 @@ public final class Push extends BroadcastReceiver {
         },20000);
     }
     static void refresh(Context c){
+        if(restoreRetry(c))return;
         if(!token(c).isEmpty() && !prefs(c).getBoolean("push.blocked",false))send(c,"REGISTER",null);
     }
     static boolean hasGoogleServices(Context c){
@@ -105,7 +106,7 @@ public final class Push extends BroadcastReceiver {
     static void resumeForProfile(Context c){
         String provider=prefs(c).getString("push.app","");
         if(!provider.isEmpty() && token(c).isEmpty())connect(c,provider);
-        else registerEndpoint(c);
+        else if(!restoreRetry(c))registerEndpoint(c);
     }
     private static void unregister(Context c){
         Native.get(c).submit(Native.obj("cmd","push","value","","token","","web",web(c)));
@@ -113,6 +114,7 @@ public final class Push extends BroadcastReceiver {
     private static void forget(Context c){
         finishRegistration(c).remove("push.token").remove("push.app").remove("push.endpoint").remove("push.status")
             .remove("push.public").remove("push.auth").remove("push.check").remove("push.verified")
+            .remove("push.announced")
             .remove("push.registered").remove("push.revision").remove("push.unavailable")
             .remove("push.retry").remove("push.blocked").remove("push.server.retry")
             .remove("push.server.blocked").apply();
@@ -142,7 +144,9 @@ public final class Push extends BroadcastReceiver {
         retryingRevision="";
         SharedPreferences p=prefs(c);
         if(!p.contains("push.wake.ticket"))return;
-        p.edit().remove("push.wake.ticket").remove("push.wake.slot").remove("push.wake.revision").apply();
+        p.edit().remove("push.wake.ticket").remove("push.wake.slot").remove("push.wake.revision")
+                .remove("push.wake.since").remove("push.wake.delay").remove("push.wake.retryAt")
+                .remove("push.wake.scheduled").apply();
         JobScheduler scheduler=c.getSystemService(JobScheduler.class);
         if(scheduler!=null)scheduler.cancel(RETRY_JOB);
     }
@@ -171,7 +175,10 @@ public final class Push extends BroadcastReceiver {
     }
 
     private static long remaining(SharedPreferences p){
-        String prefix=retryPrefix(p);
+        return remaining(p,retryPrefix(p));
+    }
+
+    private static long remaining(SharedPreferences p,String prefix){
         long delay=p.getLong(prefix+"delay",0);
         if(delay<=0)return 0;
         // elapsedRealtime survives process restarts and wall-clock changes.
@@ -196,10 +203,41 @@ public final class Push extends BroadcastReceiver {
         SharedPreferences p=prefs(app);
         String ticket=UUID.randomUUID().toString();
         p.edit().putString("push.wake.ticket",ticket).putInt("push.wake.slot",p.getInt("slot",1))
-                .putString("push.wake.revision",revision).apply();
+                .putString("push.wake.revision",revision)
+                .putLong("push.wake.since",SystemClock.elapsedRealtime()).putLong("push.wake.delay",wait)
+                .putLong("push.wake.retryAt",System.currentTimeMillis()+wait).apply();
+        armTimer(app,ticket,revision,wait);
+        scheduleWake(app,ticket,wait);
+    }
+
+    private static void armTimer(Context app,String ticket,String revision,long wait){
+        if(registrationRetry!=null)main.removeCallbacks(registrationRetry);
         retryingRevision=revision;
         registrationRetry=()->runRetry(app,ticket);
         main.postDelayed(registrationRetry,wait);
+    }
+
+    // Re-offer a rejected job on a later foreground/boot event. Do not
+    // poll the scheduler, rotate the ticket or restart the backoff period.
+    static boolean restoreRetry(Context c){
+        Context app=c.getApplicationContext();
+        SharedPreferences p=prefs(app);
+        String ticket=p.getString("push.wake.ticket","");
+        if(ticket.isEmpty())return false;
+        String revision=p.getString("push.wake.revision","");
+        if(p.getInt("push.wake.slot",0)!=p.getInt("slot",1) || token(app).isEmpty()
+                || (!revision.isEmpty() && !revision.equals(p.getString("push.revision","")))){
+            cancelRetry(app);
+            return false;
+        }
+        long wait=remaining(p,"push.wake.");
+        if(wait<=0){runRetry(app,ticket);return true;}
+        if(registrationRetry==null || !revision.equals(retryingRevision))armTimer(app,ticket,revision,wait);
+        if(!p.getBoolean("push.wake.scheduled",false))scheduleWake(app,ticket,wait);
+        return true;
+    }
+
+    private static void scheduleWake(Context app,String ticket,long wait){
         // The system can wake a cold process. The job carries no endpoint,
         // user ID or push token, and shares one ticket with the live timer.
         JobScheduler scheduler=app.getSystemService(JobScheduler.class);
@@ -207,9 +245,10 @@ public final class Push extends BroadcastReceiver {
         PersistableBundle extras=new PersistableBundle();
         extras.putString("ticket",ticket);
         try {
-            scheduler.schedule(new JobInfo.Builder(RETRY_JOB,new ComponentName(app,Retry.class))
+            int result=scheduler.schedule(new JobInfo.Builder(RETRY_JOB,new ComponentName(app,Retry.class))
                     .setMinimumLatency(wait).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setPersisted(true).setExtras(extras).build());
+            if(result==JobScheduler.RESULT_SUCCESS)prefs(app).edit().putBoolean("push.wake.scheduled",true).apply();
         } catch(IllegalStateException|SecurityException ignored){
             // Restricted devices still have the in-process timer and resume path.
         }
@@ -293,7 +332,10 @@ public final class Push extends BroadcastReceiver {
         if(revision.equals(probingRevision))probingRevision="";
         if(!revision.equals(prefs(c).getString("push.revision","")) ||
                 prefs(c).getBoolean("push.verified",false) || !prefs(c).contains("push.endpoint"))return;
-        prefs(c).edit().remove("push.check").remove("push.endpoint").remove("push.revision").apply();
+        // The gateway probe is local. Clearing its address does not undo
+        // the distributor's previous NEW_ENDPOINT for this token.
+        prefs(c).edit().putBoolean("push.announced",true).remove("push.check")
+                .remove("push.endpoint").remove("push.revision").apply();
         status(c,text);
     }
     static boolean validEndpoint(String url){
@@ -356,7 +398,8 @@ public final class Push extends BroadcastReceiver {
                 }
                 break;
             case "REGISTRATION_FAILED":
-                if(prefs(c).contains("push.endpoint"))return;
+                // UnifiedPush requires ignoring failures after NEW_ENDPOINT for this token.
+                if(prefs(c).contains("push.endpoint") || prefs(c).getBoolean("push.announced",false))return;
                 registrationFailed(c,intent.getStringExtra("reason"));
                 return;
             case "UNREGISTERED":
