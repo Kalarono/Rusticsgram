@@ -1,6 +1,8 @@
 use crate::model::*;
 use serde_json::{json, Value as V};
 use std::collections::HashMap;
+pub(crate) mod albums;
+pub(crate) mod cards;
 mod chat_pins;
 mod chat_search;
 mod comments;
@@ -9,6 +11,7 @@ mod global_search;
 mod inline;
 mod markdown;
 mod message_pins;
+pub(crate) mod polls;
 mod profile;
 mod recipients;
 mod reply_keyboard;
@@ -58,6 +61,9 @@ pub struct Engine {
     comments: Option<comments::Thread>,
     history: History,
     chat_search: chat_search::ChatSearch,
+    last_attachment: u64,
+    attachment_sends: std::collections::HashSet<u64>,
+    polls: polls::Polls,
     pin_serial: u64,
     pending_pins: HashMap<(i64, bool), u64>,
     selection: Option<selection::Selection>,
@@ -85,6 +91,7 @@ pub struct Engine {
     download: i64,
     media_token: u64,
     uploads: HashMap<(i64, i64), String>,
+    albums: albums::Albums,
 }
 
 impl Engine {
@@ -138,8 +145,13 @@ impl Engine {
         self.selection = None;
         self.clear_panels();
     }
-    fn clear_panels(&mut self) {
+    fn clear_message_actions(&mut self) {
+        self.attachment_sends.clear();
+        self.polls.clear();
         self.pending_pins.clear();
+    }
+    fn clear_panels(&mut self) {
+        self.clear_message_actions();
         self.global_reset();
         self.clear_chat_search();
         self.clear_shared_media();
@@ -221,7 +233,7 @@ impl Engine {
     }
     fn leave(&mut self) {
         self.selection = None;
-        self.pending_pins.clear();
+        self.clear_message_actions();
         self.clear_chat_search();
         self.clear_shared_media();
         self.global_search.pending = None;
@@ -331,6 +343,23 @@ impl Engine {
             self.events
                 .push(json!({"event":"cleanup","path":c["file"]}));
         }
+    }
+
+    // Each confirmed poll or card is independent. Track only its token, never the
+    // contact details, coordinates or poll contents, while awaiting TDLib's reply.
+    fn send_attachment(&mut self, c: &V, input: V) {
+        let token = c["token"].as_u64().unwrap_or_default();
+        if token <= self.last_attachment {
+            return;
+        }
+        self.last_attachment = token;
+        self.attachment_sends.insert(token);
+        let mut req = json!({"@type":"sendMessage","chat_id":self.chat,"topic_id":self.topic_key(),
+            "input_message_content":input,"@extra":["attachment",token,self.generation,self.chat,self.topic_id(),c["cmd"]]});
+        if n(&c["reply"]) > 0 {
+            req["reply_to"] = json!({"@type":"inputMessageReplyToMessage","message_id":c["reply"]});
+        }
+        self.send(req);
     }
 
     fn compose(&mut self, c: &V) {
@@ -532,6 +561,7 @@ impl Engine {
                 self.resume_network();
                 if self.auth=="Ready" && !self.foreground {self.online();}
             },
+            "album" => self.send_album(c),
             _ if self.auth!="Ready" => self.reject_send(c),
             "alerts" => {
                 self.alerts=c["enabled"]==true;
@@ -657,6 +687,8 @@ impl Engine {
                 let action=if c["active"]==true {"chatActionTyping"} else {"chatActionCancel"};
                 self.send(json!({"@type":"sendChatAction","chat_id":self.chat,"topic_id":self.topic_key(),"action":{"@type":action},"@extra":["quiet"]}));
             }
+            "sendCard" => self.card_command(c),
+            "votePoll"|"sendPoll" => self.poll_command(c),
             "text"|"edit"|"voice"|"videoNote"|"sticker"|"photo"|"file" => self.compose(c),
             "checkStory" if self.chat==0 => {
                 if self.me<=0 { self.error("Профиль ещё загружается. Попробуйте через несколько секунд"); return; }

@@ -625,6 +625,18 @@ fn rejected_text_always_releases_the_matching_composer() {
     );
 }
 #[test]
+fn hidden_poll_questions_are_redacted_in_chat_list_previews() {
+    let mut m = msg(77, 12);
+    m["content"] = json!({"@type":"messagePoll","poll":{"question":{"text":"hidden",
+        "entities":[{"offset":0,"length":6,"type":{"@type":"textEntityTypeSpoiler"}}]}}});
+    assert_eq!(preview(&m), "Спойлер");
+    m["content"]["poll"]["question"]["entities"] = json!([]);
+    assert_eq!(preview(&m), "Опрос · hidden");
+    m["ephemeral_content"] = json!({"@type":"ephemeralMessageContent"});
+    assert_eq!(preview(&m), "Исчезающее сообщение");
+}
+
+#[test]
 fn pinned_search_and_message_actions_follow_the_selected_topic() {
     let mut e = active();
     e.chats.get_mut(&77).unwrap()["supergroup"] = json!(42);

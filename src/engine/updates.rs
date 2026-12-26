@@ -100,7 +100,7 @@ impl Engine {
         self.chats
             .retain(|id, _| *id == current || keep.contains(id) || search.contains(id));
     }
-    fn put_message(&mut self, m: &V, history: bool) {
+    pub(super) fn put_message(&mut self, m: &V, history: bool) {
         let id = n(&m["id"]);
         if id == 0
             || !m["scheduling_state"].is_null()
@@ -181,6 +181,7 @@ impl Engine {
                 .find(|path| self.recovering.contains_key(*path))
                 .unwrap_or_default(),
             "messageDocument" => s(&c["document"]["document"]["local"]["path"]),
+            "messageVideo" => s(&c["video"]["video"]["local"]["path"]),
             "messageVoiceNote" => s(&c["voice_note"]["voice"]["local"]["path"]),
             "messageVideoNote" => s(&c["video_note"]["video"]["local"]["path"]),
             _ => return,
@@ -196,6 +197,7 @@ impl Engine {
         }
     }
     fn done_upload(&mut self, chat: i64, id: i64) {
+        self.albums.finished(chat, id);
         if let Some(path) = self.uploads.remove(&(chat, id)) {
             self.events.push(json!({"event":"cleanup","path":path}));
         }
@@ -236,6 +238,36 @@ impl Engine {
         let extra = &u["@extra"];
         let tag = s(&extra[0]);
         let key = n(&extra[1]);
+        if tag == "album" {
+            self.album_response(u);
+            return;
+        }
+        if tag == "poll" {
+            self.poll_response(u);
+            return;
+        }
+        if tag == "attachment" {
+            if self
+                .attachment_sends
+                .remove(&extra[1].as_u64().unwrap_or_default())
+                && self.foreground
+                && self.auth == "Ready"
+                && extra[2] == self.generation
+                && extra[3] == self.chat
+                && extra[4] == self.topic_id()
+            {
+                if ty(u) == "message" {
+                    self.put_message(u, false);
+                } else {
+                    self.error(if extra[5] == "sendPoll" {
+                        "Не удалось отправить опрос"
+                    } else {
+                        "Не удалось отправить карточку"
+                    });
+                }
+            }
+            return;
+        }
         if matches!(tag, "selectionCheck" | "selectionMember" | "selectionSent") {
             self.selection_response(u);
             return;
@@ -540,6 +572,7 @@ impl Engine {
             }
             "me" => {
                 self.me = n(&u["id"]);
+                self.dirty_history |= self.me != 0 && self.chat == self.me;
                 self.events.push(json!({"event":"me","name":user_name(u)}));
             }
             "storySelf" if n(&u["id"]) == self.me && self.me > 0 => {
@@ -999,12 +1032,13 @@ impl Engine {
             {
                 self.events.push(json!({"event":"typing","chat":id,"active":ty(&u["action"])=="chatActionTyping"}));
             }
-            "updateFile"
-                if !self.recovering.is_empty()
-                    && u["file"]["remote"]["is_uploading_active"] == true =>
-            {
-                if let Some(stale) = self.recovering.get_mut(s(&u["file"]["local"]["path"])) {
-                    *stale = false;
+            "updateFile" => {
+                self.album_progress(&u["file"]);
+                if !self.recovering.is_empty() && u["file"]["remote"]["is_uploading_active"] == true
+                {
+                    if let Some(stale) = self.recovering.get_mut(s(&u["file"]["local"]["path"])) {
+                        *stale = false;
+                    }
                 }
             }
             "updateStory" if u["story"]["is_being_posted"] == true => {
@@ -1060,7 +1094,11 @@ impl Engine {
                     self.history.remove(old);
                     self.put_message(m, false);
                 }
-                if kind == "updateMessageSendFailed" {
+                if kind == "updateMessageSendFailed"
+                    && self.foreground
+                    && n(&m["chat_id"]) == self.chat
+                    && self.matches_topic(&m["topic_id"])
+                {
                     self.error("Не удалось отправить сообщение");
                 }
             }
@@ -1095,12 +1133,20 @@ impl Engine {
                     self.dirty_history = true;
                 }
             }
-            "updateDeleteMessages" if id == self.chat && u["from_cache"] != true => {
-                self.remove_pins(array(&u["message_ids"]));
-                for msg in array(&u["message_ids"]) {
-                    self.history.remove(n(msg));
+            "updateDeleteMessages" if u["from_cache"] != true => {
+                let ids = array(&u["message_ids"]);
+                if u["is_permanent"] == true {
+                    for msg in ids {
+                        self.done_upload(id, n(msg));
+                    }
                 }
-                self.dirty_history = true;
+                if id == self.chat {
+                    self.remove_pins(ids);
+                    for msg in ids {
+                        self.history.remove(n(msg));
+                    }
+                    self.dirty_history = true;
+                }
             }
             _ => {}
         }
@@ -1111,6 +1157,7 @@ impl Engine {
             && !self.foreground
             && !self.network_paused
             && self.uploads.is_empty()
+            && !self.albums.waiting()
             && !self.scheduling_upload()
             && self.story_uploads.is_empty()
             && !self.closed
@@ -1182,6 +1229,9 @@ impl Engine {
         {
             if let Some(chat) = self.chats.get(&self.chat) {
                 let mut chat = chat.clone();
+                if self.me != 0 && n(&chat["user"]) == self.me {
+                    chat["saved"] = json!(true);
+                }
                 if let Some(topic) = self.topic_snapshot() {
                     chat["title"] = topic["title"].clone();
                     chat["outbox"] = topic["outbox"].clone();

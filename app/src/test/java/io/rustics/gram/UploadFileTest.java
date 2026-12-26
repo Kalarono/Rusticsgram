@@ -94,6 +94,31 @@ public class UploadFileTest {
         assertFalse(parent.exists());
     }
 
+    @Test public void albumMarkersBelongToOneAccountAndNeverPartiallyCommit() throws Exception {
+        try(FileOutputStream file=new FileOutputStream(source)){file.write(1);}
+        File a=prepare(false,false).file;
+        File b=prepare(false,false).file;
+        File other=prepare(false,false).file;
+        assertTrue(UploadFile.mark(context,other,2));
+        org.json.JSONArray items=new org.json.JSONArray()
+            .put(Native.obj("file",a.getPath())).put(Native.obj("file",other.getPath()));
+        assertFalse(UploadFile.markAlbum(context,items,1));
+        assertEquals(0,UploadFile.recover(context,1,false).length());
+        assertEquals(1,UploadFile.recover(context,2,false).length());
+        items.put(1,Native.obj("file",a.getPath()));
+        assertFalse(UploadFile.markAlbum(context,items,1));
+        assertEquals(0,UploadFile.recover(context,1,false).length());
+        items.put(1,Native.obj("file",b.getPath()));
+        assertTrue(UploadFile.markAlbum(context,items,1));
+        assertFalse(UploadFile.markAlbum(context,items,1));
+        assertFalse(UploadFile.markAlbum(context,items,2));
+        UploadFile.discardDraft(context,a);
+        UploadFile.discardDraft(context,b);
+        assertTrue(a.isFile() && b.isFile());
+        assertEquals(2,UploadFile.recover(context,1,true).length());
+        assertEquals(1,UploadFile.recover(context,2,true).length());
+    }
+
     @Test public void rejectsWrongSchemeAndOversizedStream() throws Exception {
         try {
             UploadFile.prepare(context, Uri.parse("file:///tmp/file"), false, false);

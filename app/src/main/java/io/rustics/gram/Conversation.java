@@ -24,6 +24,7 @@ final class Conversation {
     private final TextView title, status, reply;
     private final Button older, latest, mediaOnlyButton;
     private JSONObject mediaOnly;
+    private boolean allowPoll, allowPhoto, allowVideo;
     private final ImageButton action;
     private final ImageButton botToggle, formatButton;
     private final BotReplyKeyboard botKeyboard;
@@ -137,6 +138,8 @@ final class Conversation {
             JSONObject row=rows.getItem(pos-1);
             if(selection.active()){selection.toggle(row);return;}
             if(row==null || rows.tap(v))return;
+            if(!row.optBoolean("ad") && MessageCards.open(host,this,row))return;
+            if(!row.optBoolean("ad") && Polls.open(host,this,row))return;
             if(!row.optBoolean("ad") && row.optJSONObject("media")!=null)host.cmd("media","id",row.optLong("id"));
         });
         list.setOnItemLongClickListener((parent,v,pos,key)->{
@@ -488,8 +491,25 @@ final class Conversation {
     }
     private boolean composeHidden(){return compose.getVisibility()!=View.VISIBLE;}
     boolean canAttach(){return !selection.active() && (!composeHidden() || mediaOnly!=null);}
-    boolean canUpload(String kind){return !composeHidden() || (mediaOnly!=null && mediaOnly.optBoolean(kind));}
+    boolean canUpload(String kind){
+        if("photo".equals(kind))return allowPhoto;
+        return !composeHidden() || (mediaOnly!=null && mediaOnly.optBoolean(kind));
+    }
     boolean mediaOnly(){return mediaOnly!=null;}
+    boolean cardsExportAllowed(){return !secret && !protectedContent;}
+    boolean canSendPoll(){return allowPoll && host.canAttach(this);}
+    boolean canAlbumPhoto(){return allowPhoto && host.canAttach(this);}
+    boolean canAlbumVideo(){return allowVideo && host.canAttach(this);}
+    private boolean allowed(JSONObject chat,String kind,String permission){
+        if(channel)return false;
+        if(mediaOnly!=null)return mediaOnly.optBoolean(kind);
+        if(composeHidden())return false;
+        JSONArray denied=chat.optJSONArray("deniedMedia");
+        if(denied!=null)for(int i=0;i<denied.length();i++)if(permission.equals(denied.optString(i)))return false;
+        return true;
+    }
+    JSONObject currentItem(long id){return rows.getItem(rows.index(id));}
+    void afterExtraSend(){afterUpload(null);}
     String destination(){return title.getText().toString();}
     boolean attachmentOptionsAllowed(){return !secret;}
     long attachmentGeneration(){return generation;}
@@ -708,6 +728,10 @@ final class Conversation {
         status.setText(subtitle);
         compose.setVisibility(writable?View.VISIBLE:View.GONE);
         mediaOnly=writable || secret || channel?null:chat.optJSONObject("mediaOnly");
+        allowPhoto=allowed(chat,"photo","can_send_photos");
+        allowVideo=allowed(chat,"video","can_send_videos");
+        allowPoll=!secret && allowed(chat,"poll","can_send_polls") && !chat.optBoolean("direct")
+            && (user==0 || chat.optBoolean("bot") || chat.optBoolean("saved"));
         mediaOnlyButton.setVisibility(mediaOnly!=null?View.VISIBLE:View.GONE);
         int start=list.getFirstVisiblePosition();
         int anchorIndex=Math.max(1,start);

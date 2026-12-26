@@ -339,6 +339,12 @@ class Ui {
                 else {h.preview.setContentDescription(null);h.preview.setText(body);}
                 String state=item.optBoolean("failed")?"Не отправлено · ":item.optBoolean("pending")?"Отправка · ":
                         item.optBoolean("edited")?"изм. · ":"";
+                if(item.optBoolean("album")){
+                    int progress=item.optInt("uploadProgress",-1);
+                    if(item.optBoolean("pending") && !item.optBoolean("failed") && progress<100)
+                        state=progress<0?"Загрузка · ":"Загрузка "+progress+"% · ";
+                    else state="Альбом · "+state;
+                }
                 h.time.setBackground(graphic?h.emojiTimeBg:null);
                 pad(h.time,graphic?6:0,graphic?2:0);
                 h.time.setTextColor(item.optBoolean("failed")?warning:graphic?ink:mine?(dark?0xffabdfd3:0xff326e60):muted);
