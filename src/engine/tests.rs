@@ -1877,6 +1877,7 @@ fn background_start_stays_offline_and_registers_only_selected_endpoint() {
 #[test]
 fn push_registration_retries_rate_limits_and_server_errors() {
     let mut e = active();
+    let command = json!({"cmd":"push","value":"https://host.example/a","token":"token","revision":"revision"});
     for (code, retryable) in [
         (500, true),
         (502, true),
@@ -1885,12 +1886,16 @@ fn push_registration_retries_rate_limits_and_server_errors() {
         (403, false),
         (429, true),
     ] {
-        e.update(&json!({"@type":"error","code":code,"message":"synthetic","@extra":["push","token","revision"]}));
+        e.command(&command);
+        let tag = e.requests.last().unwrap()["@extra"].clone();
+        e.update(&json!({"@type":"error","code":code,"message":"synthetic","@extra":tag}));
         assert_eq!(e.flush()[0]["retryable"], retryable, "error {code}");
     }
+    e.command(&command);
+    let tag = e.requests.last().unwrap()["@extra"].clone();
     e.update(
         &json!({"@type":"error","code":429,"message":"Too Many Requests: retry after 90",
-        "@extra":["push","token","revision"]}),
+        "@extra":tag}),
     );
     let response = e.flush().pop().unwrap();
     assert_eq!(response["retryAfter"], 90);
@@ -2805,4 +2810,60 @@ fn recent_sticker_checks_the_original_view_permissions_and_connection_before_lea
             assert!(e.history.detached, "{case}");
         }
     }
+}
+
+#[test]
+fn push_same_registration_waits_for_a_nonzero_receiver_and_only_issues_one_request() {
+    for web in [false, true] {
+        let mut e = active();
+        let push = json!({"cmd":"push","value":"https://host.example/a","web":web,
+            "token":"key","revision":"rev"});
+        e.command(&push);
+        e.command(&push);
+        assert_eq!(
+            e.requests
+                .iter()
+                .filter(|r| ty(r) == "registerDevice")
+                .count(),
+            1
+        );
+        let tag = e.requests[0]["@extra"].clone();
+        e.update(&json!({"@type":"pushReceiverId","id":"0","@extra":tag}));
+        let result = e.flush().pop().unwrap();
+        assert_eq!(result["ok"], false);
+        assert_eq!(result["retryable"], true);
+        e.command(&push);
+        assert_eq!(e.requests.len(), 2);
+        let second = e.requests[1]["@extra"].clone();
+        e.update(&json!({"@type":"pushReceiverId","id":"-71547477777771001","@extra":second}));
+        assert_eq!(e.flush()[0]["ok"], true);
+        e.command(&json!({"cmd":"push","value":"","web":web,"token":"","revision":"ticket"}));
+        let revoke = e.requests.last().unwrap()["@extra"].clone();
+        e.update(&json!({"@type":"pushReceiverId","id":"0","@extra":revoke}));
+        assert_eq!(e.flush()[0]["ok"], true);
+    }
+}
+
+#[test]
+fn push_superseded_registration_never_marks_a_new_subscription_as_ready() {
+    let mut e = active();
+    for rev in ["a", "b"] {
+        e.command(
+            &json!({"cmd":"push","value":format!("https://host.example/{rev}"),
+            "token":"current","revision":rev}),
+        );
+    }
+    let old = e.requests[0]["@extra"].clone();
+    let new = e.requests[1]["@extra"].clone();
+    e.update(&json!({"@type":"pushReceiverId","id":0,"@extra":old}));
+    assert!(e.flush().iter().all(|v| v["ok"] != true));
+    e.command(
+        &json!({"cmd":"push","value":"https://host.example/b","token":"current","revision":"b"}),
+    );
+    assert_eq!(e.requests.len(), 2);
+    e.update(&json!({"@type":"error","code":503,"message":"synthetic","@extra":new}));
+    let event = e.flush().pop().unwrap();
+    assert_eq!(event["revision"], "b");
+    assert_eq!(event["ok"], false);
+    assert_eq!(event["retryable"], true);
 }

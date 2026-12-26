@@ -110,6 +110,10 @@ public final class Push extends BroadcastReceiver {
         else if(!restoreRetry(c))registerEndpoint(c);
     }
     private static void unregister(Context c){
+        if(web(c) && prefs(c).contains(retryPrefix(prefs(c))+"retireWeb")){
+            retirePendingWebPush(c);
+            return;
+        }
         Native.get(c).submit(Native.obj("cmd","push","value","","token","","web",web(c)));
     }
     // TDLib keeps one Web Push registration per account. Retire a superseded
@@ -117,6 +121,7 @@ public final class Push extends BroadcastReceiver {
     // A cold client replays this ticket when its own session reaches Ready.
     private static void replaceWebPush(Context c){
         SharedPreferences p=prefs(c);
+        if(p.contains(retryPrefix(p)+"retireWeb"))return;
         if(!p.contains("push.endpoint") || (!p.getBoolean("push.verified",false) && !active(c)))return;
         p.edit().putString(retryPrefix(p)+"retireWeb",UUID.randomUUID().toString()).apply();
         Native.get(c).pushWake();
@@ -129,10 +134,22 @@ public final class Push extends BroadcastReceiver {
             Native.get(c).submit(Native.obj("cmd","push","value","","token","","web",true,"revision",ticket));
         }
     }
-    static void webPushRetired(Context c,String ticket){
+    static void webPushRetired(Context c,String ticket,boolean confirmed,long retryAfter){
         SharedPreferences p=prefs(c);
-        String key=retryPrefix(p)+"retireWeb";
-        if(!ticket.isEmpty() && ticket.equals(p.getString(key,"")))p.edit().remove(key).apply();
+        String prefix=retryPrefix(p), key=prefix+"retireWeb";
+        if(ticket.isEmpty() || !ticket.equals(p.getString(key,"")))return;
+        p.edit().remove(key).apply();
+        if(!confirmed){
+            // TDLib clears its saved token even on an unregister error. A
+            // second empty request can succeed locally without contacting
+            // Telegram. Never re-register the discarded address to retry.
+            if(retryAfter>0){
+                long wait=Math.max(remaining(c,prefix),1000L*Math.min(0xffffffffL,retryAfter));
+                deadline(c,prefix,wait).apply();
+            }
+            if(web(c))status(c,"Telegram не подтвердил отключение прежнего адреса Web Push");
+        }
+        if(web(c))registerEndpoint(c);
     }
     private static void forget(Context c){
         finishRegistration(c).remove("push.token").remove("push.app").remove("push.endpoint").remove("push.status")
@@ -346,12 +363,9 @@ public final class Push extends BroadcastReceiver {
         SharedPreferences p=prefs(c);
         if(token(c).isEmpty() || !validEndpoint(url) || p.getBoolean("push.unavailable",false)
                 || p.getBoolean("push.server.blocked",false))return;
-        if(web(c) && (!p.getBoolean("push.verified",false) || !WebPush.gateway(url)))return;
+        if(web(c) && (!p.getBoolean("push.verified",false) || !WebPush.gateway(url)
+                || p.contains(retryPrefix(p)+"retireWeb")))return;
         if(waitingForRetry(c,p))return;
-        if(web(c) && Native.get(c).readyForPush(p.getInt("slot",1))){
-            // A later deregistration could otherwise remove this new endpoint.
-            p.edit().remove(retryPrefix(p)+"retireWeb").apply();
-        }
         Native.get(c).submit(Native.obj("cmd","push","value",url,"token",token(c),"web",web(c),
                 "revision",p.getString("push.revision",""),"publicKey",p.getString("push.public",""),
                 "authKey",p.getString("push.auth","")));
