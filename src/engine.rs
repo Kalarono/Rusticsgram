@@ -524,14 +524,35 @@ impl Engine {
         self.send(req);
     }
 
+    fn sticker_send_allowed(&self, c: &V) -> bool {
+        self.foreground
+            && self.connection_available()
+            && c["generation"] == self.generation
+            && n(&c["file"]) > 0
+            && self.chats.get(&self.chat).is_some_and(|chat| {
+                let secret = n(&chat["secret"]);
+                chat["write"] != false
+                    && chat["channel"] != true
+                    && (secret == 0
+                        || self
+                            .secret
+                            .get(&secret)
+                            .is_some_and(|(state, _)| state == "secretChatStateReady"))
+                    && (secret != 0
+                        || !array(&chat["deniedMedia"])
+                            .iter()
+                            .any(|permission| permission == "can_send_other_messages"))
+            })
+    }
+
     fn compose(&mut self, c: &V) {
         let id = self.chat;
-        if c["cmd"] == "sticker"
-            && c.get("generation").is_some()
-            && !self.catalog_sticker_send_allowed(c)
-        {
-            self.reject_send(c);
-            if self.foreground && c["generation"] == self.generation && n(&c["chat"]) == self.chat {
+        if c["cmd"] == "sticker" && !self.sticker_send_allowed(c) {
+            if self.foreground
+                && c["generation"] == self.generation
+                && n(&c["chat"]) == id
+                && n(&c["topic"]) == self.topic_id()
+            {
                 self.error("Стикер недоступен. Проверьте подключение и права чата");
             }
             return;

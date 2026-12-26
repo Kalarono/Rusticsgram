@@ -68,6 +68,9 @@ final class Native {
         return Calls.ringing() || (listener!=null && listener.audioBusy()) || (calls!=null && calls.active());
     }
     boolean alertsEnabled(){return prefs.getBoolean("alerts",false);}
+    boolean readyForPush(int account){
+        return started && !switching && slot==account && auth!=null && "Ready".equals(auth.optString("stage"));
+    }
     void ensureRunning(){if(!started && !switching)start();}
     void notice(String message){
         if(listener!=null)listener.onEvent(obj("event","notice","text",message));
@@ -213,6 +216,10 @@ final class Native {
             return;
         }
         if(type.equals("push")){
+            if(e.optString("token").isEmpty()){
+                if(!switching && e.optBoolean("ok"))Push.webPushRetired(app,e.optString("revision",""));
+                return;
+            }
             if(!switching && !prefs.getBoolean("push.unavailable",false) && !Push.token(app).isEmpty() && Push.token(app).equals(e.optString("token"))
                     && !prefs.getBoolean("push.server.blocked",false)
                     && prefs.getString("push.revision","").equals(e.optString("revision",""))){
