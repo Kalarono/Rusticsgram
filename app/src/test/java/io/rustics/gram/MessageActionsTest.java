@@ -22,6 +22,7 @@ import org.robolectric.util.ReflectionHelpers;
 
 import static io.rustics.gram.Native.obj;
 import static org.junit.Assert.*;
+import static org.robolectric.util.ReflectionHelpers.ClassParameter.from;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=34, qualifiers="w320dp-h640dp-mdpi")
@@ -29,6 +30,12 @@ public class MessageActionsTest {
     public static class Host extends ScreenTest.OfflineActivity {
         JSONObject pin, media, jump, selection, chooserRequest;
         String notice;
+        boolean connected;
+        @Override void connect(){
+            if(connected)client.attach(this);
+            else super.connect();
+            connected=true;
+        }
         @Override void notice(String text){notice=text;}
         @Override void cmd(String command,Object... fields){
             if(command.equals("pinMessage"))pin=obj(fields);
@@ -313,6 +320,54 @@ public class MessageActionsTest {
             "ok",false,"forwarded",1,"total",2));
         assertTrue(host.notice.contains("1 из 2"));
         selectPair();
+        assertTrue(list.getAdapter().getView(1,null,list).isActivated());
+    }
+
+    private void deliver(JSONObject event){
+        ReflectionHelpers.callInstanceMethod(host.client,"deliver",
+            from(JSONObject.class,event),from(int.class,host.client.epoch()));
+    }
+
+    @Test public void backgroundForwardReceiptIsShownOnceWhenTheChatReturns(){
+        selectPair();
+        confirm(chooseTarget());
+        long token=host.selection.optLong("token");
+        host.notice=null;
+        controller.pause().stop();
+        deliver(obj("event","selectionResult","chat",77,"generation",3,"token",token,
+            "receipt",true,"ok",false,"forwarded",1,"total",2));
+        deliver(obj("event","selectionResult","chat",77,"generation",3,"token",token-1,
+            "ok",true,"text","Содержимое буфера обмена"));
+        assertNull(host.notice);
+        controller.restart().start().resume();
+        assertEquals("Принято к пересылке 1 из 2",host.notice);
+        host.notice=null;
+        controller.pause().stop();
+        ReflectionHelpers.callInstanceMethod(host.client,"deliver",from(JSONObject.class,
+            obj("event","selectionResult","chat",77,"generation",3,"token",token,
+                "receipt",true,"ok",false,"error","Другой профиль")),from(int.class,host.client.epoch()-1));
+        controller.restart().start().resume();
+        assertNull(host.notice);
+    }
+
+    @Test public void lateDeletionFailureDoesNotClearANewSelectionAfterResume(){
+        selectPair();
+        tap("Удалить выбранные");
+        long token=host.selection.optLong("token");
+        host.onEvent(obj("event","selectionDeleteChoices","chat",77,"generation",3,
+            "token",token,"local",true));
+        choose("У меня");
+        confirm(ShadowAlertDialog.getLatestAlertDialog());
+        controller.pause().stop();
+        controller.restart().start().resume();
+        selectPair();
+        host.notice=null;
+        deliver(obj("event","selectionResult","chat",77,"generation",2,"token",token,
+            "receipt",true,"ok",false,"error","Другая тема"));
+        assertNull(host.notice);
+        deliver(obj("event","selectionResult","chat",77,"generation",3,"token",token,
+            "receipt",true,"ok",false,"error","Удаление не подтверждено"));
+        assertEquals("Удаление не подтверждено",host.notice);
         assertTrue(list.getAdapter().getView(1,null,list).isActivated());
     }
 

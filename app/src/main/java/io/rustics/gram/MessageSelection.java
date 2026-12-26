@@ -77,6 +77,7 @@ final class MessageSelection {
             if(present!=ids.size())clear();
         }
         generation=gen;
+        epoch=host.client.epoch();
         allowExport=chat.optInt("secret")==0 && !chat.optBoolean("protected");
         if(active())refresh();
     }
@@ -205,19 +206,29 @@ final class MessageSelection {
         }));
     }
 
+    private void reportReceipt(JSONObject event){
+        if(event.has("forwarded")){
+            int sent=event.optInt("forwarded"), total=event.optInt("total");
+            host.notice(sent==0?"Пересылка не подтверждена":"Принято к пересылке "+sent+" из "+total);
+        }else host.notice(event.optBoolean("ok")?"Удаление подтверждено":event.optString("error"));
+    }
+
     void event(JSONObject event){
-        if(!visible() || token==0 || token!=event.optLong("token")
-                || generation!=event.optLong("generation"))return;
+        if(!visible() || generation!=event.optLong("generation"))return;
+        if(token==0 || token!=event.optLong("token")){
+            // A receipt can outlive the highlights. Never apply it to a new selection.
+            if(event.optBoolean("receipt") && event.isNull("text"))reportReceipt(event);
+            return;
+        }
         if("selectionDeleteChoices".equals(event.optString("event"))){
             if(!confirmed)deletionOptions(event);
             return;
         }
         token=0;
         confirmed=false;
-        if(event.has("forwarded")){
-            int sent=event.optInt("forwarded"), total=event.optInt("total");
-            host.notice(sent==0?"Пересылка не подтверждена":"Принято к пересылке "+sent+" из "+total);
-            if(sent>0)clear(); else refresh();
+        if(event.optBoolean("receipt") || event.has("forwarded")){
+            reportReceipt(event);
+            if(event.optBoolean("ok") || event.optInt("forwarded")>0)clear(); else refresh();
             return;
         }
         if(!event.optBoolean("ok")){

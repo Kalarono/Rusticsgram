@@ -136,6 +136,9 @@ impl Engine {
     }
     fn clear_transient_views(&mut self) {
         self.selection = None;
+        self.clear_panels();
+    }
+    fn clear_panels(&mut self) {
         self.pending_pins.clear();
         self.global_reset();
         self.clear_chat_search();
@@ -493,7 +496,8 @@ impl Engine {
                 self.foreground = c["active"]==true;
                 if self.auth=="Ready" { self.online(); self.start_inbox(); }
                 if !self.foreground {
-                    self.clear_transient_views();
+                    self.pause_selection();
+                    self.clear_panels();
                     self.cancel_media();
                 }
             }

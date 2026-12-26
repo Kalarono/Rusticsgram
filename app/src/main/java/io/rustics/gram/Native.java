@@ -42,7 +42,7 @@ final class Native {
     private WeakReference<Calls> backgroundCall = new WeakReference<>(null);
     private JSONObject auth, screen, connection, profile;
     // Keep the result while the Activity is stopped. Never retain the message text here.
-    private JSONObject deferredSent;
+    private JSONObject deferredSent, deferredSelection;
     private int epoch;
     private int slot;
     private boolean started, switching;
@@ -132,6 +132,10 @@ final class Native {
                 target.onEvent(deferredSent);
                 deferredSent = null;
             }
+            if (deferredSelection != null) {
+                target.onEvent(deferredSelection);
+                deferredSelection = null;
+            }
             submit(obj("cmd","foreground","active",true));
         }
     }
@@ -150,7 +154,7 @@ final class Native {
     private void start() {
         started = true;
         epoch++;
-        deferredSent = null;
+        deferredSent = deferredSelection = null;
         prefs.edit().putInt("slot",slot).apply();
         submit(obj("cmd","begin","slot",slot,"epoch",epoch,"background",listener==null));
     }
@@ -165,6 +169,7 @@ final class Native {
         if(logout)delivery(null);
         alerts.clear();
         slot = selected;
+        deferredSelection = null;
         screen = auth = connection = profile = null;
         if (started) {
             switching = true;
@@ -208,6 +213,7 @@ final class Native {
         }
         Calls calls = backgroundCall.get();
         if (type.equals("failure") || (type.equals("auth") && !"Ready".equals(e.optString("stage")))) {
+            deferredSelection = null;
             Portrait.reset();
             EmojiThumb.reset();
             StickerThumb.reset();
@@ -256,6 +262,8 @@ final class Native {
         if (type.equals("chats") || type.equals("history") || type.equals("forum")) screen = e;
         if (listener != null) listener.onEvent(e);
         else if (type.equals("sent")) deferredSent=e;
+        else if (type.equals("selectionResult") && e.optBoolean("receipt") && e.isNull("text"))
+            deferredSelection=e;
         else if (type.equals("call")) {
             JSONObject update=e.optJSONObject("value");
             if(calls!=null && (calls.active() || update.optString("@extra").startsWith("rustics-call-")))calls.update(update);

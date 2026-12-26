@@ -73,6 +73,22 @@ impl Engine {
             "generation":self.generation,"token":token,"ok":error.is_empty(),"error":error,"text":text}));
     }
 
+    fn selection_receipt(&mut self, token: i64, error: &str) {
+        self.events
+            .push(json!({"event":"selectionResult","chat":self.chat,
+            "generation":self.generation,"token":token,"ok":error.is_empty(),"error":error,
+            "receipt":true}));
+    }
+
+    pub(super) fn pause_selection(&mut self) {
+        // A background app may receive a result, but must never start a new mutation.
+        if let Some(batch) = self.selection.take_if(|batch| !batch.submitted) {
+            if matches!(batch.action, Action::Forward(_) | Action::Delete(_)) {
+                self.selection_receipt(batch.token, "Действие отменено до отправки запроса");
+            }
+        }
+    }
+
     fn selectable(&self, ids: &[i64]) -> bool {
         !ids.is_empty()
             && ids.len() <= WINDOW
@@ -179,12 +195,20 @@ impl Engine {
 
     pub(super) fn selection_response(&mut self, u: &V) {
         let extra = &u["@extra"];
-        if !self.foreground
-            || self.auth != "Ready"
+        if self.auth != "Ready"
             || extra[1] != self.generation
             || extra[2] != self.chat
             || extra[3] != self.selection_serial
         {
+            return;
+        }
+        if extra[0] == "selectionSent" {
+            if let Some(batch) = self.selection.take_if(|batch| batch.submitted) {
+                self.selection_sent(u, batch);
+            }
+            return;
+        }
+        if !self.foreground {
             return;
         }
         if extra[0] == "selectionMember" {
@@ -201,12 +225,6 @@ impl Engine {
                 self.forward_selection(batch, target);
             } else {
                 self.selection_result(batch.token, "Пересылка в этот чат недоступна", None);
-            }
-            return;
-        }
-        if extra[0] == "selectionSent" {
-            if let Some(batch) = self.selection.take() {
-                self.selection_sent(u, batch);
             }
             return;
         }
@@ -307,7 +325,7 @@ impl Engine {
             } else {
                 "Удаление не подтверждено"
             };
-            self.selection_result(batch.token, error, None);
+            self.selection_receipt(batch.token, error);
             return;
         }
         // TDLib can return a null entry for any message it was unable to forward.
@@ -326,7 +344,7 @@ impl Engine {
         self.events
             .push(json!({"event":"selectionResult","chat":self.chat,
             "generation":self.generation,"token":batch.token,"ok":forwarded == total,
-            "forwarded":forwarded,"total":total}));
+            "receipt":true,"forwarded":forwarded,"total":total}));
     }
 }
 
@@ -775,18 +793,83 @@ mod tests {
             let busy = e.events.pop().unwrap();
             assert_eq!(busy["token"], 9);
             assert_eq!(busy["ok"], false);
+            if action == "delete" {
+                e.command(&json!({"cmd":"foreground","active":false}));
+            }
             e.update(
                 &json!({"@type":if action=="delete" {"error"} else {"messages"},
                 "@extra":request["@extra"], "messages":[{"id":7},null]}),
             );
             let result = e.events.last().unwrap();
             assert_eq!(result["token"], 8);
+            assert_eq!(result["receipt"], true);
             assert_eq!(result["ok"], false);
             if action == "forward" {
                 assert_eq!(result["forwarded"], 1);
+            } else {
+                assert_eq!(result["error"], "Удаление не подтверждено");
+                e.command(&json!({"cmd":"foreground","active":true}));
+                e.requests.clear();
             }
             command(&mut e, "copy", 10);
             assert_eq!(e.requests.len(), 2);
+        }
+    }
+
+    #[test]
+    fn backgrounding_cancels_checks_but_keeps_submitted_receipts() {
+        for stage in ["checking", "background", "resumed", "logged_out"] {
+            let mut e = engine();
+            e.chats
+                .insert(55, json!({"id":55,"user":55,"secret":0,"write":true}));
+            command(&mut e, "forward", 8);
+            let checks = std::mem::take(&mut e.requests);
+            if stage != "checking" {
+                for check in &checks {
+                    props(&mut e, check, json!({"can_be_forwarded":true}));
+                }
+            }
+            let sent = e.requests.pop();
+            e.events.clear();
+            e.command(&json!({"cmd":"foreground","active":false}));
+            if stage == "checking" {
+                for check in &checks {
+                    props(&mut e, check, json!({"can_be_forwarded":true}));
+                }
+                assert!(e.selection.is_none());
+                assert!(!e.requests.iter().any(|r| ty(r) == "forwardMessages"));
+            } else {
+                if stage == "resumed" {
+                    e.command(&json!({"cmd":"foreground","active":true}));
+                    command(&mut e, "forward", 9);
+                    assert!(!e.requests.iter().any(|r| ty(r) == "getMessageProperties"));
+                } else if stage == "logged_out" {
+                    e.command(&json!({"cmd":"logout"}));
+                }
+                let result = json!({"@type":"messages","@extra":sent.unwrap()["@extra"],
+                    "messages":[{"id":7},null]});
+                e.update(&result);
+                e.update(&result);
+            }
+            let receipts: Vec<_> = e
+                .flush()
+                .into_iter()
+                .filter(|ev| ev["event"] == "selectionResult" && ev["receipt"] == true)
+                .collect();
+            if stage == "logged_out" {
+                assert!(receipts.is_empty());
+                continue;
+            }
+            assert_eq!(receipts.len(), 1, "{stage}");
+            let ev = &receipts[0];
+            assert_eq!(ev["token"], 8);
+            assert_eq!(ev["ok"], false);
+            assert!(ev["text"].is_null());
+            if stage == "checking" {
+                assert!(!s(&ev["error"]).is_empty());
+            } else {
+                assert_eq!(ev["forwarded"], 1);
+            }
         }
     }
 
