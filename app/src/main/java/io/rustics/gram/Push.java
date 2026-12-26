@@ -111,7 +111,7 @@ public final class Push extends BroadcastReceiver {
         Native.get(c).submit(Native.obj("cmd","push","value","","token","","web",web(c)));
     }
     private static void forget(Context c){
-        clearRetry(c).remove("push.token").remove("push.app").remove("push.endpoint").remove("push.status")
+        finishRegistration(c).remove("push.token").remove("push.app").remove("push.endpoint").remove("push.status")
             .remove("push.public").remove("push.auth").remove("push.check").remove("push.verified")
             .remove("push.registered").remove("push.revision").remove("push.unavailable")
             .remove("push.retry").remove("push.blocked").remove("push.server.retry")
@@ -147,26 +147,37 @@ public final class Push extends BroadcastReceiver {
         if(scheduler!=null)scheduler.cancel(RETRY_JOB);
     }
 
+    private static String retryPrefix(SharedPreferences p){
+        return "push.server."+p.getInt("slot",1)+".";
+    }
+
+    static void signedOut(Context c){
+        clearRetry(c).apply();
+    }
+
     private static SharedPreferences.Editor clearRetry(Context c){
         cancelRetry(c);
-        return prefs(c).edit().remove("push.server.since").remove("push.server.delay").remove("push.server.retryAt");
+        String prefix=retryPrefix(prefs(c));
+        return prefs(c).edit().remove(prefix+"since").remove(prefix+"delay").remove(prefix+"retryAt");
     }
 
     static SharedPreferences.Editor finishRegistration(Context c){
         // A concurrent request can finish after Telegram imposed a wait.
-        // Stop this callback but retain the deadline for the next endpoint.
+        // Stop this callback but retain this profile's deadline even if it is
+        // temporarily inactive, or another distributor supplies an endpoint.
         if(remaining(prefs(c))<=0)return clearRetry(c);
         cancelRetry(c);
         return prefs(c).edit();
     }
 
     private static long remaining(SharedPreferences p){
-        long delay=p.getLong("push.server.delay",0);
+        String prefix=retryPrefix(p);
+        long delay=p.getLong(prefix+"delay",0);
         if(delay<=0)return 0;
         // elapsedRealtime survives process restarts and wall-clock changes.
         // If the device restarted, bound the wall-clock fallback by the original delay.
-        long elapsed=SystemClock.elapsedRealtime()-p.getLong("push.server.since",0);
-        long wall=p.getLong("push.server.retryAt",0)-System.currentTimeMillis();
+        long elapsed=SystemClock.elapsedRealtime()-p.getLong(prefix+"since",0);
+        long wall=p.getLong(prefix+"retryAt",0)-System.currentTimeMillis();
         return Math.max(0,elapsed>=0?delay-elapsed:Math.min(delay,wall));
     }
 
@@ -237,10 +248,11 @@ public final class Push extends BroadcastReceiver {
         int attempt=Math.max(1,Math.min(p.getInt("push.server.retry",0)+(previous==0?1:0),10));
         long backoff=Math.min(900000L,2000L << (attempt-1));
         long delay=Math.max(previous>0?previous:backoff,1000L*Math.min(0xffffffffL,Math.max(0L,retryAfterSeconds)));
+        String prefix=retryPrefix(p);
         p.edit().remove("push.registered").putInt("push.server.retry",attempt)
-                .putLong("push.server.since",SystemClock.elapsedRealtime())
-                .putLong("push.server.delay",delay)
-                .putLong("push.server.retryAt",System.currentTimeMillis()+delay).apply();
+                .putLong(prefix+"since",SystemClock.elapsedRealtime())
+                .putLong(prefix+"delay",delay)
+                .putLong(prefix+"retryAt",System.currentTimeMillis()+delay).apply();
         waitingForRetry(c,p);
     }
     static void registerEndpoint(Context c){
