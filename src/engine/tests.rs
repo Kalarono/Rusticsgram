@@ -2693,9 +2693,11 @@ fn document_download_does_not_open_after_chat_becomes_protected() {
     m["content"] = json!({"@type":"messageDocument","document":{"document":{"id":12,"size":150},"file_name":"report.pdf"}});
     post(&mut e, m);
     e.flush();
-    e.command(&json!({"cmd":"media","id":8}));
+    e.command(&json!({"cmd":"media","id":8,"chat":77,"generation":e.generation}));
+    assert_eq!(ty(e.requests.last().unwrap()), "getMessageProperties");
     let check = e.requests.last().unwrap()["@extra"].clone();
     e.update(&json!({"@type":"messageProperties","can_be_saved":true,"@extra":check}));
+    assert_eq!(ty(e.requests.last().unwrap()), "downloadFile");
     let download = e.requests.last().unwrap()["@extra"].clone();
     e.update(
         &json!({"@type":"updateChatHasProtectedContent","chat_id":77,"has_protected_content":true}),
