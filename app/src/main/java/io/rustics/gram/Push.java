@@ -27,6 +27,7 @@ public final class Push extends BroadcastReceiver {
     private static final Handler main=new Handler(Looper.getMainLooper());
     private static String probingRevision="";
     private static String retryingRevision="";
+    private static Runnable registrationRetry;
     static boolean web(Context c){
         String provider=prefs(c).getString("push.app","");
         return EMBEDDED.equals(provider) || WebPush.PROVIDER.equals(provider);
@@ -105,7 +106,7 @@ public final class Push extends BroadcastReceiver {
         Native.get(c).submit(Native.obj("cmd","push","value","","token","","web",web(c)));
     }
     private static void forget(Context c){
-        prefs(c).edit().remove("push.token").remove("push.app").remove("push.endpoint").remove("push.status")
+        clearRetry(prefs(c).edit()).remove("push.token").remove("push.app").remove("push.endpoint").remove("push.status")
             .remove("push.public").remove("push.auth").remove("push.check").remove("push.verified")
             .remove("push.registered").remove("push.revision").remove("push.unavailable")
             .remove("push.retry").remove("push.blocked").remove("push.server.retry")
@@ -133,37 +134,72 @@ public final class Push extends BroadcastReceiver {
             },delay);
         }
     }
-    static void registrationRejected(Context c,boolean retryable,long retryAfterSeconds){
-        SharedPreferences p=prefs(c);
-        p.edit().remove("push.registered").apply();
-        if(!retryable){
-            p.edit().putBoolean("push.server.blocked",true).apply();
-            return;
-        }
+    private static void cancelRetry(){
+        if(registrationRetry!=null)main.removeCallbacks(registrationRetry);
+        registrationRetry=null;
+        retryingRevision="";
+    }
+
+    static SharedPreferences.Editor clearRetry(SharedPreferences.Editor editor){
+        cancelRetry();
+        return editor.remove("push.server.since").remove("push.server.delay").remove("push.server.retryAt");
+    }
+
+    private static long remaining(SharedPreferences p){
+        long delay=p.getLong("push.server.delay",0);
+        if(delay<=0)return 0;
+        // elapsedRealtime survives process restarts and wall-clock changes.
+        // If the device restarted, bound the wall-clock fallback by the original delay.
+        long elapsed=SystemClock.elapsedRealtime()-p.getLong("push.server.since",0);
+        long wall=p.getLong("push.server.retryAt",0)-System.currentTimeMillis();
+        return Math.max(0,elapsed>=0?delay-elapsed:Math.min(delay,wall));
+    }
+
+    private static boolean waitingForRetry(Context c,SharedPreferences p){
+        long wait=remaining(p);
+        if(wait<=0)return false;
         String key=token(c), revision=p.getString("push.revision","");
-        if(key.isEmpty() || revision.isEmpty() || revision.equals(retryingRevision)
-                || p.getBoolean("push.server.blocked",false))return;
-        int attempt=Math.min(p.getInt("push.server.retry",0)+1,10);
-        p.edit().putInt("push.server.retry",attempt).apply();
+        if(key.isEmpty() || revision.isEmpty() || revision.equals(retryingRevision))return true;
+        cancelRetry();
         retryingRevision=revision;
         Context app=c.getApplicationContext();
-        long backoff=Math.min(900000L,2000L << (attempt-1));
-        long delay=Math.max(backoff,1000L*Math.min(0xffffffffL,Math.max(0L,retryAfterSeconds)));
-        main.postDelayed(()->{
-            if(revision.equals(retryingRevision))retryingRevision="";
+        registrationRetry=()->{
+            cancelRetry();
             SharedPreferences current=prefs(app);
             if(key.equals(token(app)) && revision.equals(current.getString("push.revision",""))
                     && !active(app) && !current.getBoolean("push.server.blocked",false)
-                    && !current.getBoolean("push.unavailable",false))refresh(app);
-        },delay);
+                    && !current.getBoolean("push.unavailable",false)
+                    && !waitingForRetry(app,current))refresh(app);
+        };
+        main.postDelayed(registrationRetry,wait);
+        return true;
+    }
+
+    static void registrationRejected(Context c,boolean retryable,long retryAfterSeconds){
+        SharedPreferences p=prefs(c);
+        if(!retryable){
+            clearRetry(p.edit()).remove("push.registered").putBoolean("push.server.blocked",true).apply();
+            return;
+        }
+        String key=token(c), revision=p.getString("push.revision","");
+        if(key.isEmpty() || revision.isEmpty() || p.getBoolean("push.server.blocked",false))return;
+        long previous=remaining(p);
+        int attempt=Math.max(1,Math.min(p.getInt("push.server.retry",0)+(previous==0?1:0),10));
+        long backoff=Math.min(900000L,2000L << (attempt-1));
+        long delay=Math.max(previous>0?previous:backoff,1000L*Math.min(0xffffffffL,Math.max(0L,retryAfterSeconds)));
+        p.edit().remove("push.registered").putInt("push.server.retry",attempt)
+                .putLong("push.server.since",SystemClock.elapsedRealtime())
+                .putLong("push.server.delay",delay)
+                .putLong("push.server.retryAt",System.currentTimeMillis()+delay).apply();
+        waitingForRetry(c,p);
     }
     static void registerEndpoint(Context c){
         String url=prefs(c).getString("push.endpoint","");
         SharedPreferences p=prefs(c);
-        if(!retryingRevision.isEmpty() && retryingRevision.equals(p.getString("push.revision","")))return;
         if(token(c).isEmpty() || !validEndpoint(url) || p.getBoolean("push.unavailable",false)
                 || p.getBoolean("push.server.blocked",false))return;
         if(web(c) && (!p.getBoolean("push.verified",false) || !WebPush.gateway(url)))return;
+        if(waitingForRetry(c,p))return;
         Native.get(c).submit(Native.obj("cmd","push","value",url,"token",token(c),"web",web(c),
                 "revision",p.getString("push.revision",""),"publicKey",p.getString("push.public",""),
                 "authKey",p.getString("push.auth","")));
@@ -231,6 +267,7 @@ public final class Push extends BroadcastReceiver {
                 prefs(c).edit().putString("push.endpoint",url).putString("push.revision",revision)
                         .remove("push.check").remove("push.verified").remove("push.registered").remove("push.unavailable")
                         .remove("push.retry").remove("push.blocked")
+                        .remove("push.server.blocked").remove("push.server.retry")
                         .putString("push.status","Подключение Telegram…").apply();
                 if(web(c))checkGateway(c,url,revision);
                 else {

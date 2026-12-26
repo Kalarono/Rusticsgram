@@ -191,6 +191,73 @@ public class PushDeliveryTest {
                 i->(Push.DISTRIBUTOR+"REGISTER").equals(i.getAction())));
     }
 
+    @Test public void restartingDuringAFloodWaitRestoresOnlyTheRemainingDelay(){
+        seed();
+        deliver(obj("event","push","ok",false,"retryable",true,"retryAfter",90,
+                "token","old-token","revision","old-revision"),client.epoch());
+        ShadowLooper clock=Shadow.extract(Looper.getMainLooper());
+        clock.idleFor(Duration.ofSeconds(30));
+        // Simulate process death: the provider preferences survive, but the
+        // old Handler and static scheduled work cannot resume on their own.
+        android.os.Handler handler=ReflectionHelpers.getStaticField(Push.class,"main");
+        handler.removeCallbacksAndMessages(null);
+        ReflectionHelpers.setStaticField(Push.class,"retryingRevision","");
+        Push.resumeForProfile(app);
+        Push.resumeForProfile(app);
+        assertEquals("old-revision",ReflectionHelpers.getStaticField(Push.class,"retryingRevision"));
+        ShadowApplication appShadow=Shadow.extract(app);
+        clock.idleFor(Duration.ofSeconds(59));
+        assertFalse(appShadow.getBroadcastIntents().stream().anyMatch(
+                i->(Push.DISTRIBUTOR+"REGISTER").equals(i.getAction())));
+        clock.idleFor(Duration.ofSeconds(2));
+        assertEquals(1,appShadow.getBroadcastIntents().stream().filter(
+                i->(Push.DISTRIBUTOR+"REGISTER").equals(i.getAction())).count());
+    }
+
+    @Test public void aPreviousProfilesRateLimitCannotBlockAnotherProfile(){
+        seed();
+        deliver(obj("event","push","ok",false,"retryable",true,"retryAfter",90,
+                "token","old-token","revision","old-revision"),client.epoch());
+        Push.pauseForProfile(app);
+        assertFalse(prefs.contains("push.server.retryAt"));
+        Shadow.<ShadowLooper>extract(Looper.getMainLooper()).idleFor(Duration.ofSeconds(91));
+        assertFalse(Shadow.<ShadowApplication>extract(app).getBroadcastIntents().stream().anyMatch(
+                i->(Push.DISTRIBUTOR+"REGISTER").equals(i.getAction())));
+    }
+
+    @Test public void concurrentRateLimitsKeepTheLongerWaitForTheSameEndpoint(){
+        seed();
+        for(int seconds:new int[]{0,90,4}){
+            deliver(obj("event","push","ok",false,"retryable",true,"retryAfter",seconds,
+                    "token","old-token","revision","old-revision"),client.epoch());
+        }
+        ShadowLooper clock=Shadow.extract(Looper.getMainLooper());
+        ShadowApplication appShadow=Shadow.extract(app);
+        clock.idleFor(Duration.ofSeconds(89));
+        assertFalse(appShadow.getBroadcastIntents().stream().anyMatch(
+                i->(Push.DISTRIBUTOR+"REGISTER").equals(i.getAction())));
+        clock.idleFor(Duration.ofSeconds(2));
+        assertEquals(1,appShadow.getBroadcastIntents().stream().filter(
+                i->(Push.DISTRIBUTOR+"REGISTER").equals(i.getAction())).count());
+    }
+
+    @Test public void permanentFailureBelongsToTheRejectedEndpointOnly(){
+        seed();
+        deliver(obj("event","push","ok",false,"retryable",false,"token","old-token",
+                "revision","old-revision"),client.epoch());
+        assertTrue(prefs.getBoolean("push.server.blocked",false));
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+"NEW_ENDPOINT")
+                .putExtra("token","old-token").putExtra("endpoint",ENDPOINT));
+        assertTrue(prefs.getBoolean("push.server.blocked",false));
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+"NEW_ENDPOINT")
+                .putExtra("token","old-token").putExtra("endpoint",ENDPOINT+"-new"));
+        assertFalse(prefs.getBoolean("push.server.blocked",false));
+        reply("old-token","old-revision");
+        assertFalse(Push.active(app));
+        reply("old-token",prefs.getString("push.revision",""));
+        assertTrue(Push.active(app));
+    }
+
     @Test public void rejectedTelegramRegistrationRequestsTheEndpointAgain(){
         seed();
         deliver(obj("event","push","ok",false,"retryable",true,"token","old-token","revision","old-revision"),0);
