@@ -15,6 +15,7 @@ pub(super) struct Selection {
     action: Action,
     ids: Vec<i64>,
     pending: BTreeSet<i64>,
+    submitted: bool,
     local: bool,
     all: bool,
 }
@@ -86,6 +87,23 @@ impl Engine {
         {
             return;
         }
+        // A submitted TDLib operation is not cancellable. Keep its receipt until the
+        // result arrives or the conversation changes, even if Android closes selection.
+        if self
+            .selection
+            .as_ref()
+            .is_some_and(|s| s.submitted && s.generation == self.generation)
+        {
+            if c["action"] != "cancel" && token > self.last_selection_token {
+                self.last_selection_token = token;
+                self.selection_result(
+                    token,
+                    "Дождитесь ответа Telegram на предыдущее действие",
+                    None,
+                );
+            }
+            return;
+        }
         if c["action"] == "cancel" {
             if self.selection.as_ref().is_some_and(|s| s.token == token) {
                 self.selection = None;
@@ -141,6 +159,7 @@ impl Engine {
             generation: self.generation,
             action,
             pending: ids.iter().copied().collect(),
+            submitted: false,
             ids,
             local: true,
             all: true,
@@ -213,7 +232,7 @@ impl Engine {
         }
     }
 
-    fn selection_checked(&mut self, batch: Selection) {
+    fn selection_checked(&mut self, mut batch: Selection) {
         let token = batch.token;
         if !self.selectable(&batch.ids) {
             self.selection_result(token, "Выбранные сообщения изменились", None);
@@ -250,6 +269,7 @@ impl Engine {
                     );
                     return;
                 }
+                batch.submitted = true;
                 self.send(json!({"@type":"deleteMessages","chat_id":self.chat,
                     "message_ids":batch.ids,"revoke":revoke,
                     "@extra":["selectionSent",self.generation,self.chat,self.selection_serial]}));
@@ -258,7 +278,8 @@ impl Engine {
         }
     }
 
-    fn forward_selection(&mut self, batch: Selection, target: i64) {
+    fn forward_selection(&mut self, mut batch: Selection, target: i64) {
+        batch.submitted = true;
         self.selection_serial += 1;
         self.send(
             json!({"@type":"forwardMessages","chat_id":target,"from_chat_id":self.chat,
@@ -675,6 +696,57 @@ mod tests {
         );
         assert!(!e.requests.iter().any(|r| ty(r) == "forwardMessages"));
         assert_eq!(e.events.last().unwrap()["ok"], false);
+    }
+
+    #[test]
+    fn clearing_highlights_never_withdraws_an_already_submitted_request() {
+        for action in ["forward", "delete"] {
+            let mut e = engine();
+            e.chats
+                .insert(55, json!({"id":55,"user":55,"secret":0,"write":true}));
+            if action == "delete" {
+                command(&mut e, "deleteOptions", 8);
+                for check in std::mem::take(&mut e.requests) {
+                    props(&mut e, &check, json!({"can_be_deleted_for_all_users":true}));
+                }
+                e.events.clear();
+            }
+            command(&mut e, action, 8);
+            for check in std::mem::take(&mut e.requests) {
+                props(
+                    &mut e,
+                    &check,
+                    json!({"can_be_deleted_for_all_users":true, "can_be_forwarded":true}),
+                );
+            }
+            let request = e.requests.pop().unwrap();
+            assert_eq!(
+                ty(&request),
+                if action == "delete" {
+                    "deleteMessages"
+                } else {
+                    "forwardMessages"
+                }
+            );
+            command(&mut e, "cancel", 8);
+            command(&mut e, "forward", 9);
+            assert!(e.requests.is_empty());
+            let busy = e.events.pop().unwrap();
+            assert_eq!(busy["token"], 9);
+            assert_eq!(busy["ok"], false);
+            e.update(
+                &json!({"@type":if action=="delete" {"error"} else {"messages"},
+                "@extra":request["@extra"], "messages":[{"id":7},null]}),
+            );
+            let result = e.events.last().unwrap();
+            assert_eq!(result["token"], 8);
+            assert_eq!(result["ok"], false);
+            if action == "forward" {
+                assert_eq!(result["forwarded"], 1);
+            }
+            command(&mut e, "copy", 10);
+            assert_eq!(e.requests.len(), 2);
+        }
     }
 
     #[test]

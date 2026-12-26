@@ -28,7 +28,7 @@ final class MessageSelection {
     private final TreeSet<Long> ids=new TreeSet<>();
     private long generation, token, revision;
     private int epoch;
-    private boolean allowExport;
+    private boolean allowExport, confirmed;
 
     MessageSelection(MainActivity host, Conversation room, Ui.Rows rows, LinearLayout page,
                      View header, View footer){
@@ -68,12 +68,13 @@ final class MessageSelection {
     }
 
     void render(long gen,JSONObject chat){
+        if((active() || confirmed) && (gen!=generation || !visible()))reset();
         if(active()){
             int present=0;
             for(int i=0;i<rows.getCount();i++){
                 if(ids.contains(rows.getItemId(i)) && selectable(rows.getItem(i)))present++;
             }
-            if(gen!=generation || !visible() || present!=ids.size())clear();
+            if(present!=ids.size())clear();
         }
         generation=gen;
         allowExport=chat.optInt("secret")==0 && !chat.optBoolean("protected");
@@ -81,6 +82,10 @@ final class MessageSelection {
     }
 
     void toggle(JSONObject item){
+        if(confirmed && visible()){
+            host.notice("Дождитесь ответа Telegram на предыдущее действие");
+            return;
+        }
         if(!selectable(item) || !host.showsConversation(room) || token!=0)return;
         if(!active()){
             epoch=host.client.epoch();
@@ -105,14 +110,28 @@ final class MessageSelection {
         delete.setEnabled(token==0);
     }
 
-    boolean clear(){
+    void reset(){
+        clear(false);
+        token=0;
+        confirmed=false;
+    }
+
+    boolean clear(){return clear(true);}
+
+    private boolean clear(boolean keepResult){
         if(!active())return false;
         revision++;
         if(host.recipients!=null)host.recipients.dismiss();
         if(prompt!=null){prompt.dismiss();prompt=null;}
-        if(token!=0 && visible())host.cmd("selection","action","cancel","chat",room.id,
-            "generation",generation,"token",token);
-        token=0;
+        // Dismissing highlights cannot recall an operation already confirmed by the user.
+        if(confirmed && keepResult && visible()){
+            host.notice("Действие подтверждено. Ждём ответа Telegram");
+        }else{
+            if(token!=0 && !confirmed && visible())host.cmd("selection","action","cancel","chat",room.id,
+                "generation",generation,"token",token);
+            token=0;
+            confirmed=false;
+        }
         ids.clear();
         refresh();
         rows.notifyDataSetChanged();
@@ -138,6 +157,7 @@ final class MessageSelection {
                 .setPositiveButton("Переслать",(d,w)->{
                     if(start!=revision || !visible() || token!=0 || !allowExport)return;
                     prompt=null;
+                    confirmed=true;
                     token=TOKENS.incrementAndGet();
                     refresh();
                     host.cmd("selection","action","forward","chat",room.id,"generation",generation,
@@ -176,8 +196,9 @@ final class MessageSelection {
             prompt=room.showDialog(question(revoke?"Удалить у всех?":"Удалить у меня?",request)
                 .setMessage("Выбрано сообщений — "+ids.size())
                 .setPositiveButton("Удалить",(dialog,which)->{
-                    if(!visible() || request!=token)return;
+                    if(!visible() || request!=token || confirmed)return;
                     prompt=null;
+                    confirmed=true;
                     host.cmd("selection","action","delete","chat",room.id,"generation",generation,
                         "token",token,"ids",new JSONArray(ids),"revoke",revoke);
                 }));
@@ -188,10 +209,11 @@ final class MessageSelection {
         if(!visible() || token==0 || token!=event.optLong("token")
                 || generation!=event.optLong("generation"))return;
         if("selectionDeleteChoices".equals(event.optString("event"))){
-            deletionOptions(event);
+            if(!confirmed)deletionOptions(event);
             return;
         }
         token=0;
+        confirmed=false;
         if(event.has("forwarded")){
             int sent=event.optInt("forwarded"), total=event.optInt("total");
             host.notice(sent==0?"Пересылка не подтверждена":"Принято к пересылке "+sent+" из "+total);
@@ -207,7 +229,7 @@ final class MessageSelection {
             host.getSystemService(ClipboardManager.class).setPrimaryClip(
                 ClipData.newPlainText("Rusticsgram",event.optString("text")));
             if(android.os.Build.VERSION.SDK_INT<33)host.notice("Скопировано");
-        }
+        }else if(event.isNull("text"))host.notice("Удаление подтверждено");
         clear();
     }
 }

@@ -563,7 +563,7 @@ final class Conversation {
     }
     boolean clearSelection(){return selection.clear();}
     void pause(){
-        clearSelection();
+        selection.reset();
         actionToken++;
         scheduled.close();
         closeSearchPanels();

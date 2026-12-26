@@ -297,6 +297,39 @@ public class MessageActionsTest {
         assertTrue((ShadowAlertDialog.getLatestAlertDialog().getWindow().getAttributes().flags & secure)!=0);
     }
 
+    @Test public void dismissingSelectionAfterForwardStillReportsPartialAcceptance(){
+        selectPair();
+        confirm(chooseTarget());
+        JSONObject forward=host.selection;
+        long token=forward.optLong("token");
+        host.back();
+        assertSame(forward,host.selection);
+        assertFalse(list.getAdapter().getView(1,null,list).isActivated());
+        longPress(1);
+        choose("Выбрать");
+        assertFalse(list.getAdapter().getView(1,null,list).isActivated());
+        host.onEvent(obj("event","selectionResult","chat",77,"generation",3,"token",token,
+            "ok",false,"forwarded",1,"total",2));
+        assertTrue(host.notice.contains("1 из 2"));
+        selectPair();
+        assertTrue(list.getAdapter().getView(1,null,list).isActivated());
+    }
+
+    @Test public void rowRemovalDoesNotSwallowTheResultOfConfirmedDeletion(){
+        selectPair();
+        tap("Удалить выбранные");
+        long token=host.selection.optLong("token");
+        host.onEvent(obj("event","selectionDeleteChoices","chat",77,"generation",3,
+            "token",token,"local",true));
+        choose("У меня");
+        confirm(ShadowAlertDialog.getLatestAlertDialog());
+        history(3,new JSONArray());
+        assertEquals("delete",host.selection.optString("action"));
+        host.onEvent(obj("event","selectionResult","chat",77,"generation",3,
+            "token",token,"ok",false,"error","Удаление не подтверждено"));
+        assertEquals("Удаление не подтверждено",host.notice);
+    }
+
     @Test public void opensPinnedMessagesDirectlyFromChatMenu(){
         tap("Действия с чатом");
         choose("Закреплённые сообщения");
