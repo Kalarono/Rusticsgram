@@ -332,14 +332,23 @@ public final class Push extends BroadcastReceiver {
         if(revision.equals(probingRevision))probingRevision="";
         if(!revision.equals(prefs(c).getString("push.revision","")) ||
                 prefs(c).getBoolean("push.verified",false) || !prefs(c).contains("push.endpoint"))return;
-        // The gateway probe is local. Clearing its address does not undo
-        // the distributor's previous NEW_ENDPOINT for this token.
+        rejectGateway(c,text);
+    }
+    private static void rejectGateway(Context c,String text){
+        // An unsupported replacement or a failed local probe still follows
+        // NEW_ENDPOINT. Keep that fact for this token, not the previous address.
+        cancelRetry(c);
         prefs(c).edit().putBoolean("push.announced",true).remove("push.check")
-                .remove("push.endpoint").remove("push.revision").apply();
+                .remove("push.endpoint").remove("push.revision").remove("push.verified")
+                .remove("push.public").remove("push.auth").remove("push.registered").apply();
         status(c,text);
     }
+    private static boolean fits(String value,int bytes){
+        return value!=null && value.length()<=bytes
+                && value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length<=bytes;
+    }
     static boolean validEndpoint(String url){
-        return url!=null && url.length()<=1000 && url.startsWith("https://") && RichText.safeUrl(url);
+        return fits(url,1000) && url.regionMatches(true,0,"https://",0,8) && RichText.safeUrl(url);
     }
     @Override public void onReceive(Context context,Intent intent){
         Context c=context.getApplicationContext();
@@ -347,11 +356,16 @@ public final class Push extends BroadcastReceiver {
         if(key.isEmpty() || action==null || !action.startsWith(CONNECTOR))return;
         if(!key.equals(intent.getStringExtra("token")))return;
         String id=intent.getStringExtra("id");
-        if(id!=null && id.length()<=100)send(c,"MESSAGE_ACK",id);
+        if(id!=null && !fits(id,100))return;
+        if((CONNECTOR+"NEW_ENDPOINT").equals(action) && !validEndpoint(intent.getStringExtra("endpoint")))return;
+        if(id!=null)send(c,"MESSAGE_ACK",id);
         switch(action.substring(CONNECTOR.length())){
             case "NEW_ENDPOINT":
-                String url=intent.getStringExtra("endpoint");
-                if(!validEndpoint(url))return;
+                String url="https://"+intent.getStringExtra("endpoint").substring(8);
+                if(web(c) && !WebPush.gateway(url)){
+                    rejectGateway(c,"Несовместимый адрес шлюза Web Push");
+                    return;
+                }
                 if(url.equals(prefs(c).getString("push.endpoint",""))){
                     if(!active(c)){
                         prefs(c).edit().remove("push.unavailable").remove("push.retry").remove("push.blocked").apply();
@@ -360,10 +374,6 @@ public final class Push extends BroadcastReceiver {
                             checkGateway(c,url,prefs(c).getString("push.revision",""));
                         }else registerEndpoint(c);
                     }
-                    return;
-                }
-                if(web(c) && !WebPush.gateway(url)){
-                    status(c,"Несовместимый адрес шлюза Web Push");
                     return;
                 }
                 Native.get(c).pushWake();
