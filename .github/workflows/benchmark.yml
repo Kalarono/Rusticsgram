@@ -45,8 +45,15 @@ jobs:
             "platform-tools" "emulator" "$IMAGE"
           echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_USER_HOME=$ANDROID_USER_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd \
-            --name rustics-offline -k "$IMAGE"
+            --name rustics-offline --path "$ANDROID_AVD_HOME/rustics-offline.avd" -k "$IMAGE"
+          test -s "$ANDROID_AVD_HOME/rustics-offline.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx rustics-offline
       - name: Select a supported ABI and check Lite → Calls → Lite
         run: |
           "$ANDROID_HOME/emulator/emulator" -avd rustics-offline -port 5554 -no-window \
