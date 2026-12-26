@@ -145,6 +145,14 @@ public final class Push extends BroadcastReceiver {
         return editor.remove("push.server.since").remove("push.server.delay").remove("push.server.retryAt");
     }
 
+    static SharedPreferences.Editor finishRegistration(SharedPreferences prefs){
+        // A concurrent request can finish after Telegram imposed a wait.
+        // Stop this callback but retain the deadline for the next endpoint.
+        if(remaining(prefs)<=0)return clearRetry(prefs.edit());
+        cancelRetry();
+        return prefs.edit();
+    }
+
     private static long remaining(SharedPreferences p){
         long delay=p.getLong("push.server.delay",0);
         if(delay<=0)return 0;
@@ -178,7 +186,7 @@ public final class Push extends BroadcastReceiver {
     static void registrationRejected(Context c,boolean retryable,long retryAfterSeconds){
         SharedPreferences p=prefs(c);
         if(!retryable){
-            clearRetry(p.edit()).remove("push.registered").putBoolean("push.server.blocked",true).apply();
+            finishRegistration(p).remove("push.registered").putBoolean("push.server.blocked",true).apply();
             return;
         }
         String key=token(c), revision=p.getString("push.revision","");

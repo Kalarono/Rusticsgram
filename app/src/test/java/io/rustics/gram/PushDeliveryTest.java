@@ -225,6 +225,35 @@ public class PushDeliveryTest {
                 i->(Push.DISTRIBUTOR+"REGISTER").equals(i.getAction())));
     }
 
+    @Test public void lateSuccessDoesNotShortenTheServerWaitForAReplacementEndpoint(){
+        aLateReplyDuringFloodWait(true);
+    }
+
+    @Test public void lateRejectionDoesNotShortenTheServerWaitForAReplacementEndpoint(){
+        aLateReplyDuringFloodWait(false);
+    }
+
+    private void aLateReplyDuringFloodWait(boolean success){
+        seed();
+        deliver(obj("event","push","ok",false,"retryable",true,"retryAfter",90,
+                "token","old-token","revision","old-revision"),client.epoch());
+        ShadowLooper clock=Shadow.extract(Looper.getMainLooper());
+        ShadowApplication appShadow=Shadow.extract(app);
+        clock.idleFor(Duration.ofSeconds(30));
+        deliver(obj("event","push","ok",success,"retryable",false,
+                "token","old-token","revision","old-revision"),client.epoch());
+        assertEquals(success,Push.active(app));
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+"NEW_ENDPOINT")
+                .putExtra("token","old-token").putExtra("endpoint",ENDPOINT+"-new"));
+        assertFalse(Push.active(app));
+        clock.idleFor(Duration.ofSeconds(59));
+        assertFalse(appShadow.getBroadcastIntents().stream().anyMatch(
+                i->(Push.DISTRIBUTOR+"REGISTER").equals(i.getAction())));
+        clock.idleFor(Duration.ofSeconds(2));
+        assertEquals(1,appShadow.getBroadcastIntents().stream().filter(
+                i->(Push.DISTRIBUTOR+"REGISTER").equals(i.getAction())).count());
+    }
+
     @Test public void concurrentRateLimitsKeepTheLongerWaitForTheSameEndpoint(){
         seed();
         for(int seconds:new int[]{0,90,4}){
