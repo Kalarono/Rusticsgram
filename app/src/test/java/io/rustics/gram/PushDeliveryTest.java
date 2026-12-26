@@ -311,12 +311,63 @@ public class PushDeliveryTest {
                 i->(Push.DISTRIBUTOR+"REGISTER").equals(i.getAction())).count());
     }
 
+    @Test @Config(sdk=23) public void signingOutRemovesTheOldUsersJobAndDeadline() throws Exception {
+        seed();
+        Push.registrationRejected(app,true,90);
+        JobInfo job=pendingRetry();
+        assertEquals("android.permission.BIND_JOB_SERVICE",
+                app.getPackageManager().getServiceInfo(job.getService(),0).permission);
+        deliver(obj("event","auth","stage","WaitPhoneNumber"),client.epoch());
+        assertTrue(app.getSystemService(JobScheduler.class).getAllPendingJobs().isEmpty());
+        seed();
+        Push.registerEndpoint(app);
+        assertTrue(app.getSystemService(JobScheduler.class).getAllPendingJobs().isEmpty());
+        runJob(job);
+        assertEquals(0,registrations());
+    }
+
+    @Test public void floodWaitBelongsToTheProfileEvenAcrossRoundTripSwitches(){
+        seed();
+        ShadowLooper clock=Shadow.extract(Looper.getMainLooper());
+        Push.registrationRejected(app,true,90);
+        clock.idleFor(Duration.ofSeconds(15));
+        Push.pauseForProfile(app);
+        prefs.edit().putInt("slot",2).apply();
+        seed();
+        Push.registerEndpoint(app);
+        assertTrue(app.getSystemService(JobScheduler.class).getAllPendingJobs().isEmpty());
+        Push.registrationRejected(app,true,30);
+        assertEquals(30000,pendingRetry().getMinLatencyMillis());
+        clock.idleFor(Duration.ofSeconds(15));
+        Push.pauseForProfile(app);
+        prefs.edit().putInt("slot",1).apply();
+        seed();
+        Push.registerEndpoint(app);
+        assertEquals(60000,pendingRetry().getMinLatencyMillis());
+        clock.idleFor(Duration.ofSeconds(59));
+        assertEquals(0,registrations());
+        clock.idleFor(Duration.ofSeconds(2));
+        assertEquals(1,registrations());
+    }
+
+    @Test public void choosingAnotherProviderCannotBypassAnActiveFloodWait(){
+        seed();
+        Push.registrationRejected(app,true,90);
+        Push.disconnect(app);
+        seed();
+        Push.registerEndpoint(app);
+        assertEquals(90000,pendingRetry().getMinLatencyMillis());
+    }
+
     @Test public void aPreviousProfilesRateLimitCannotBlockAnotherProfile(){
         seed();
         deliver(obj("event","push","ok",false,"retryable",true,"retryAfter",90,
                 "token","old-token","revision","old-revision"),client.epoch());
         Push.pauseForProfile(app);
-        assertFalse(prefs.contains("push.server.retryAt"));
+        prefs.edit().putInt("slot",2).apply();
+        seed();
+        Push.registerEndpoint(app);
+        assertTrue(app.getSystemService(JobScheduler.class).getAllPendingJobs().isEmpty());
         Shadow.<ShadowLooper>extract(Looper.getMainLooper()).idleFor(Duration.ofSeconds(91));
         assertFalse(Shadow.<ShadowApplication>extract(app).getBroadcastIntents().stream().anyMatch(
                 i->(Push.DISTRIBUTOR+"REGISTER").equals(i.getAction())));
