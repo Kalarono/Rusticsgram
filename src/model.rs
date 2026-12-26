@@ -283,6 +283,7 @@ pub fn chat(c: &V) -> V {
         "avatar": s(&c["photo"]["minithumbnail"]["data"]),
         "avatarFile": n(&c["photo"]["small"]["id"]),
         "outbox": n(&c["last_read_outbox_message_id"]),
+        "readInbox": n(&c["last_read_inbox_message_id"]), "last": n(&last["id"]),
         "id": n(&c["id"]), "title": clip(s(&c["title"]), 128),
         "user": n(&t["user_id"]), "secret": n(&t["secret_chat_id"]), "supergroup": n(&t["supergroup_id"]),
         "timer": n(&c["message_auto_delete_time"]),
@@ -461,7 +462,11 @@ pub struct History {
     pub rows: BTreeMap<i64, V>,
     pub loading: bool,
     pub older: bool,
+    pub newer: bool,
     pub detached: bool,
+    pub seeking_unread: bool,
+    pub unread_focus: i64,
+    pub suppress_seen: bool,
     pub page: u64,
     pub read: i64,
     pub deleted: Vec<i64>,
@@ -473,6 +478,7 @@ impl History {
             if prepend {
                 self.rows.pop_last();
                 self.detached = true;
+                self.newer = true;
             } else {
                 self.rows.pop_first();
                 self.older = true;

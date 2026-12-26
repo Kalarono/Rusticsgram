@@ -67,7 +67,8 @@ final class ForumTopics {
         list.setAdapter(adapter);
         list.setOnItemClickListener((parent,row,position,id)->{
             if(position<items.length() && host.showsForum(this)){
-                host.cmd("forumOpen","chat",chat,"generation",generation,"id",id);
+                host.cmd("forumOpen","chat",chat,"generation",generation,"id",id,
+                        "openUnread",AppSettings.openUnread(host));
             }
         });
         ui.flex(page,list);

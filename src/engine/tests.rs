@@ -1,6 +1,98 @@
 use super::*;
 
 #[test]
+fn reaction_emoji_requests_choose_only_small_animated_originals_when_enabled() {
+    for format in ["stickerFormatTgs", "stickerFormatWebm"] {
+        for (animate, size, want) in [
+            (true, 131072, 42),
+            (false, 131072, 12),
+            (true, 0, 12),
+            (true, 131073, 12),
+        ] {
+            let mut e = active();
+            let id = "5700000000000000001";
+            e.command(&json!({"cmd":"emojiThumb","emoji":id,"token":17,"reaction":true,"animate":animate}));
+            let meta = e.requests.pop().unwrap();
+            assert_eq!(meta["custom_emoji_ids"][0], id);
+            e.update(&json!({"@type":"stickers","@extra":meta["@extra"],"stickers":[
+                {"format":{"@type":format},"full_type":{"custom_emoji_id":"123"},
+                 "sticker":{"id":99,"size":128}},
+                {"format":{"@type":format},"full_type":{"custom_emoji_id":id},
+                 "thumbnail":{"format":{"@type":"thumbnailFormatWebp"},"file":{"id":12,"size":100}},
+                 "sticker":{"id":42,"size":size}}
+            ]}));
+            let file = e.requests.pop().unwrap();
+            assert_eq!(file["file_id"], want);
+            assert_eq!(file["limit"], 131072);
+            e.update(
+                &json!({"@type":"file","@extra":file["@extra"],"id":want,"size":100,
+                    "local":{"is_downloading_completed":true,"path":"/private/emoji"}}),
+            );
+            let result = e.flush().pop().unwrap();
+            assert_eq!(result["path"], "/private/emoji");
+            assert_eq!(result["emoji"], id);
+            assert_eq!(result["format"], if want == 42 { format } else { "image" });
+        }
+    }
+}
+
+#[test]
+fn reaction_emoji_stale_or_invalid_downloads_never_reach_the_decoder() {
+    for case in [
+        "power",
+        "cancel",
+        "background",
+        "changed",
+        "wrong_id",
+        "large",
+        "incomplete",
+        "error",
+        "old_file",
+        "unknown",
+    ] {
+        let mut e = active();
+        e.command(&json!({"cmd":"emojiThumb","emoji":"123","reaction":true,"animate":case!="power","token":7}));
+        let meta = e.requests.pop().unwrap();
+        match case {
+            "cancel" => e.command(&json!({"cmd":"cancelEmojiMotion","token":7})),
+            "background" => e.foreground = false,
+            "changed" => e.generation += 1,
+            _ => {}
+        }
+        let size = if case == "unknown" { 0 } else { 110 };
+        e.update(
+            &json!({"@type":"stickers","@extra":meta["@extra"],"stickers":[
+                {"format":{"@type":"stickerFormatTgs"},"full_type":{"custom_emoji_id":"123"},
+                 "sticker":{"id":12,"size":size}}
+            ]}),
+        );
+        if matches!(
+            case,
+            "power" | "cancel" | "background" | "changed" | "unknown"
+        ) {
+            assert!(e.requests.is_empty(), "{case}");
+        } else {
+            let req = e.requests.pop().unwrap();
+            if case == "old_file" {
+                e.generation += 1;
+            }
+            e.update(
+                &json!({"@type":if case=="error" {"error"} else {"file"},"@extra":req["@extra"],
+                "id":if case=="wrong_id"{13}else{12},"size":if case=="large"{131073}else{110},
+                "local":{"is_downloading_completed":case!="incomplete","path":"/private/emoji"}}),
+            );
+        }
+        let result = e
+            .flush()
+            .into_iter()
+            .find(|r| r["event"] == "emojiThumb")
+            .unwrap();
+        assert_eq!(result["path"], "", "{case}");
+        assert_eq!(result["token"], 7);
+    }
+}
+
+#[test]
 fn emoji_thumbnail_requests_are_bounded_and_use_static_thumbnail() {
     let mut e = active();
     e.command(&json!({"cmd":"emojiThumb","emoji":"123","token":17}));
@@ -15,8 +107,10 @@ fn emoji_thumbnail_requests_are_bounded_and_use_static_thumbnail() {
     assert_eq!(ty(&file), "downloadFile");
     assert_eq!(file["file_id"], 12);
     assert_eq!(file["limit"], 131072);
-    e.update(&json!({"@type":"file","@extra":file["@extra"],"size":100,
-        "local":{"is_downloading_completed":true,"path":"thumb.webp"}}));
+    e.update(
+        &json!({"@type":"file","@extra":file["@extra"],"id":12,"size":100,
+        "local":{"is_downloading_completed":true,"path":"thumb.webp"}}),
+    );
     assert!(e
         .events
         .iter()
@@ -37,8 +131,10 @@ fn emoji_without_thumbnail_requests_bounded_original() {
         let file = e.requests.last().unwrap().clone();
         assert_eq!(file["file_id"], 42);
         assert_eq!(file["limit"], 131072);
-        e.update(&json!({"@type":"file","@extra":file["@extra"],"size":100,
-            "local":{"is_downloading_completed":true,"path":"asset"}}));
+        e.update(
+            &json!({"@type":"file","@extra":file["@extra"],"id":42,"size":100,
+            "local":{"is_downloading_completed":true,"path":"asset"}}),
+        );
         assert!(e
             .events
             .iter()

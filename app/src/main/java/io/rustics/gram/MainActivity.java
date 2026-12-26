@@ -63,10 +63,22 @@ public class MainActivity extends Activity implements Native.Listener {
 
     @Override protected void attachBaseContext(android.content.Context base) {
         String mode=AppSettings.preferences(base).getString("theme","system");
-        if("light".equals(mode) || "dark".equals(mode)){
+        int scale=AppSettings.interfaceScale(base);
+        if("light".equals(mode) || "dark".equals(mode) || scale!=100){
             android.content.res.Configuration config=new android.content.res.Configuration();
-            config.uiMode="dark".equals(mode) ? android.content.res.Configuration.UI_MODE_NIGHT_YES
-                    : android.content.res.Configuration.UI_MODE_NIGHT_NO;
+            config.fontScale=0;
+            if("light".equals(mode) || "dark".equals(mode)){
+                config.uiMode="dark".equals(mode) ? android.content.res.Configuration.UI_MODE_NIGHT_YES
+                        : android.content.res.Configuration.UI_MODE_NIGHT_NO;
+            }
+            if(scale!=100){
+                android.content.res.Configuration system=base.getResources().getConfiguration();
+                float width=system.screenWidthDp;
+                float factor=scale/100f;
+                // Keep controls usable on narrow screens.
+                if(width>0)factor=Math.min(factor,Math.max(1f,width/260f));
+                config.densityDpi=Math.max(1,Math.round(base.getResources().getDisplayMetrics().densityDpi*factor));
+            }
             applyOverrideConfiguration(config);
         }
         super.attachBaseContext(base);
@@ -127,7 +139,7 @@ public class MainActivity extends Activity implements Native.Listener {
         super.onStart();
         started=true;
         Portrait.scrolling(false);
-        StickerThumb.scrolling(false);
+        MotionSettings.scrolling(false);
         connect();
         calls.background(false);
         calls.resumeIncoming();
@@ -147,7 +159,7 @@ public class MainActivity extends Activity implements Native.Listener {
         closeComments();
         closeProfile();
         Portrait.scrolling(true);
-        StickerThumb.scrolling(true);
+        MotionSettings.scrolling(true);
         calls.background(true);
         attachments.pause();
         pauseMedia();
@@ -245,7 +257,7 @@ public class MainActivity extends Activity implements Native.Listener {
         empty=null;
         more=null;
         root.removeAllViews();
-        StickerThumb.scrolling(!started);
+        MotionSettings.scrolling(!started);
         screen=name;
         page=ui.col();
         page.setGravity(Gravity.TOP);
@@ -612,7 +624,7 @@ public class MainActivity extends Activity implements Native.Listener {
             firstChat=chatList.getFirstVisiblePosition();
             firstOffset=chatList.getChildCount()>0?chatList.getChildAt(0).getTop():0;
             hideKeyboard();
-            cmd("open","id",rows.getItemId(i));
+            cmd("open","id",rows.getItemId(i),"openUnread",AppSettings.openUnread(this));
         });
         chatList.setOnItemLongClickListener((l,v,i,id)->{
             if(i<0 || i>=rows.getCount())return false;

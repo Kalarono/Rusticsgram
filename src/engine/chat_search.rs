@@ -173,6 +173,9 @@ impl Engine {
         if self.chat == 0 || id <= 0 {
             return;
         }
+        self.history.seeking_unread = false;
+        self.history.unread_focus = 0;
+        self.history.suppress_seen = false;
         if self.history.rows.contains_key(&id) {
             self.history.page += 1;
             self.history.loading = false;
@@ -185,15 +188,12 @@ impl Engine {
         self.history.loading = true;
         self.chat_search.pending_jump = true;
         self.history.deleted.clear();
-        let mut req = json!({"@type":"getChatHistory","chat_id":self.chat,"from_message_id":id,
-            "offset":-20,"limit":40,"only_local":false,
-            "@extra":["history",self.generation,self.history.page,id,true]});
-        if self.topic_id() != 0 {
-            req["@type"] = json!("getForumTopicHistory");
-            req["forum_topic_id"] = json!(self.topic_id());
-            req.as_object_mut().unwrap().remove("only_local");
-        }
-        self.send(req);
+        self.request_history(
+            id,
+            -20,
+            40,
+            json!(["history", self.generation, self.history.page, id, true]),
+        );
         self.dirty_history = true;
     }
 }

@@ -28,13 +28,14 @@ class Ui {
         ctx = context;
         dark = (ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
+        boolean contrast = AppSettings.highContrast(ctx);
         surface = dark ? 0xFF101A22 : Color.WHITE;
         panel = dark ? 0xFF202F3A : Color.WHITE;
-        ink = dark ? 0xFFF0F6FA : 0xFF152630;
-        muted = dark ? 0xFFA3B6C2 : 0xFF566D79;
-        accent = dark ? 0xFF67DFCA : 0xFF007766;
+        ink = contrast ? (dark ? Color.WHITE : Color.BLACK) : (dark ? 0xFFF0F6FA : 0xFF152630);
+        muted = contrast ? (dark ? 0xFFDCE8F0 : 0xFF344B58) : (dark ? 0xFFA3B6C2 : 0xFF566D79);
+        accent = contrast ? (dark ? 0xFF8CFFEA : 0xFF005C50) : (dark ? 0xFF67DFCA : 0xFF007766);
         tint = dark ? 0xFF1F3E40 : 0xFFE0F4EF;
-        divider = dark ? 0xFF253641 : 0xFFE9EFF0;
+        divider = contrast ? (dark ? 0xFF718998 : 0xFF8799A3) : (dark ? 0xFF253641 : 0xFFE9EFF0);
         bubble = dark ? 0xFF145549 : 0xFFC9F4DF;
         warning = dark ? 0xFFFFB693 : 0xFFA4351A;
     }
@@ -133,7 +134,7 @@ class Ui {
         private final SimpleDateFormat day = new SimpleDateFormat("dd.MM",Locale.getDefault());
         private final SimpleDateFormat dayLabel = new SimpleDateFormat("d MMMM",Locale.getDefault());
         private final Runnable ready;
-        long readOutbox;
+        long readOutbox, unreadStart;
         private long focusedId;
         private final Runnable clearFocus=()->{
             focusedId=0;
@@ -196,7 +197,7 @@ class Ui {
                 portrait=new Portrait(Ui.this,messages);
                 if(messages){
                     count=null;
-                    reactionText=text("",14,accent,false);
+                    reactionText=new ReactionText(Ui.this,14,accent);
                     dateChip=text("",12,dark?ink:0xff35564f,true);
                     dateChip.setBackground(rounded(dark?0xeb263e48:0xe6ffffff,18));
                     pad(dateChip,12,4);
@@ -284,12 +285,16 @@ class Ui {
                 boolean mine=item.optBoolean("out");
                 JSONObject previous=pos>0?getItem(pos-1):null;
                 boolean newDay=millis>0 && (previous==null || !day.format(date).equals(day.format(new Date(previous.optLong("date")*1000))));
-                boolean grouped=!newDay && previous!=null && !previous.optBoolean("ad") &&
+                boolean firstUnread=id>0 && id==unreadStart;
+                boolean grouped=!newDay && !firstUnread && previous!=null && !previous.optBoolean("ad") &&
                     mine==previous.optBoolean("out") && item.optString("sender").equals(previous.optString("sender")) &&
                     item.optLong("date")-previous.optLong("date")<=300;
                 h.outer.setPadding(dp(10),dp(grouped?1:6),dp(10),dp(1));
-                h.dateChip.setVisibility(newDay?View.VISIBLE:View.GONE);
-                if(newDay)h.dateChip.setText(android.text.format.DateUtils.isToday(millis)?"Сегодня":dayLabel.format(date));
+                h.dateChip.setVisibility(newDay || firstUnread?View.VISIBLE:View.GONE);
+                if(newDay || firstUnread){
+                    String dayText=newDay?(android.text.format.DateUtils.isToday(millis)?"Сегодня":dayLabel.format(date)):"";
+                    h.dateChip.setText(firstUnread?(newDay?dayText+" · ":"")+"Непрочитанные":dayText);
+                }
                 h.outer.setGravity((mine?Gravity.END:Gravity.START)|Gravity.CENTER_VERTICAL);
                 java.util.Arrays.fill(h.corners,dp(17));
                 int end=mine?4:6;

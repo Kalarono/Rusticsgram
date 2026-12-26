@@ -23,6 +23,10 @@ final class EmojiThumb {
         protected int sizeOf(String key,Bitmap bitmap){return bitmap.getByteCount();}
     };
     private static final LinkedHashMap<String,Request> requests=new LinkedHashMap<>();
+    private static final LruCache<String,ReactionFrames> frames=new LruCache<String,ReactionFrames>(3*1024*1024){
+        protected int sizeOf(String key,ReactionFrames value){return value.bytes();}
+    };
+    private static final LruCache<String,Long> stillOnly=new LruCache<>(128);
     private static final LruCache<String,Long> missing=new LruCache<>(128);
     private static final long RETRY_MS=30000;
     private static long serial;
@@ -30,9 +34,21 @@ final class EmojiThumb {
     private static Native client;
     private static final class Request {
         final String id; final long token; final int epoch;
+        final boolean reaction,animate;
         boolean started, decoding;
+        volatile boolean cancelled;
         final ArrayList<WeakReference<TextView>> views=new ArrayList<>();
-        Request(String id,long token,int epoch){this.id=id;this.token=token;this.epoch=epoch;}
+        Request(String id,long token,int epoch,boolean reaction,boolean animate){
+            this.id=id;this.token=token;this.epoch=epoch;
+            this.reaction=reaction;this.animate=animate;
+        }
+        boolean playing(){
+            for(WeakReference<TextView> ref:views){
+                TextView view=ref.get();
+                if(view instanceof ReactionText && ((ReactionText)view).holds(id))return true;
+            }
+            return false;
+        }
         boolean visible(){
             boolean any=false;
             for(Iterator<WeakReference<TextView>> it=views.iterator();it.hasNext();){
@@ -43,28 +59,51 @@ final class EmojiThumb {
         }
     }
     static void reset(){
+        for(Request request:requests.values())request.cancelled=true;
+        frames.evictAll();stillOnly.evictAll();
         epoch=-1; client=null; active=0; requests.clear(); cache.evictAll(); missing.evictAll(); serial++;
+        ReactionText.refresh();
     }
+    static void cancelInactive(){
+        for(Request request:requests.values()){
+            if(!request.animate || request.cancelled || request.playing())continue;
+            request.cancelled=true;
+            if(request.started && !request.decoding && client!=null)
+                client.submit(Native.obj("cmd","cancelEmojiMotion","token",request.token));
+        }
+    }
+
     static Bitmap get(TextView view,String id){
         Native n=Native.get(view.getContext());
         if(epoch!=n.epoch() || client!=n){reset();epoch=n.epoch();client=n;}
         Bitmap bitmap=cache.get(id);
-        if(bitmap!=null || !view.isAttachedToWindow() || !view.isShown())return bitmap;
+        if(!view.isAttachedToWindow() || !view.isShown())return bitmap;
+        ReactionText reaction=view instanceof ReactionText?(ReactionText)view:null;
+        Long still=stillOnly.get(id);
+        boolean animate=reaction!=null && (still==null || android.os.SystemClock.uptimeMillis()>=still)
+                && reaction.reserve(id);
+        if(animate){
+            ReactionFrames strip=frames.get(id);
+            if(strip!=null){
+                reaction.scheduleFrame();
+                return strip.current();
+            }
+        }else if(bitmap!=null)return bitmap;
         Long retryAt=missing.get(id);
         if(retryAt!=null){
-            if(android.os.SystemClock.uptimeMillis()<retryAt)return null;
+            if(!animate && android.os.SystemClock.uptimeMillis()<retryAt)return null;
             missing.remove(id);
         }
         Request request=requests.get(id);
         if(request==null){
-            if(requests.size()>=64)return null;
-            request=new Request(id,++serial,epoch);requests.put(id,request);
+            if(requests.size()>=64)return bitmap;
+            request=new Request(id,++serial,epoch,reaction!=null,animate);requests.put(id,request);
         }
         boolean found=false;
         for(WeakReference<TextView> ref:request.views)if(ref.get()==view){found=true;break;}
         if(!found)request.views.add(new WeakReference<>(view));
         pump();
-        return null;
+        return bitmap;
     }
     private static void pump(){
         if(client==null)return;
@@ -73,10 +112,12 @@ final class EmojiThumb {
             Request r=it.next();
             if(r.started)continue;
             if(!r.visible()){it.remove();continue;}
+            if(r.cancelled){it.remove();invalidate(r);continue;}
             r.started=true;active++;
-            client.submit(Native.obj("cmd","emojiThumb","emoji",r.id,"token",r.token));
+            client.submit(Native.obj("cmd","emojiThumb","emoji",r.id,"token",r.token,
+                    "reaction",r.reaction,"animate",r.animate));
             main.postDelayed(()->{
-                if(!r.decoding)finish(r,null);
+                if(!r.decoding)finish(r,null,null);
             },30000);
         }
     }
@@ -85,11 +126,22 @@ final class EmojiThumb {
         String format=event.optString("format");
         Request r=requests.get(id);
         if(r==null || !r.started || r.decoding || r.token!=event.optLong("token") || r.epoch!=epoch)return;
-        if(path.isEmpty()){finish(r,null);return;}
+        if(event.optBoolean("cancelled") || (r.animate && !r.playing()))r.cancelled=true;
+        if(path.isEmpty() || r.cancelled || !r.visible()){finish(r,null,null);return;}
         r.decoding=true;
         decoder.execute(()->{
-            Bitmap result=decode(path,format);
-            main.post(()->finish(r,result));
+            Bitmap result=null;
+            ReactionFrames strip=null;
+            try{
+                if(r.animate)strip=ReactionFrames.load(path,format,()->r.cancelled);
+                if(!r.cancelled){
+                    result=strip!=null?strip.poster():decode(path,format);
+                    if(strip!=null && (result==null || !strip.animated()))strip=null;
+                }
+            }catch(RuntimeException | OutOfMemoryError ignored){}
+            Bitmap poster=result;
+            ReactionFrames motion=strip;
+            main.post(()->finish(r,poster,motion));
         });
     }
     // Call on a background thread: file I/O and media decoding can be expensive.
@@ -101,7 +153,7 @@ final class EmojiThumb {
         try {
             File file=new File(path);
             if(!file.isFile() || file.length()<=0 || file.length()>byteLimit)return null;
-            if("stickerFormatTgs".equals(format))return decodeTgs(file,edge);
+            if("stickerFormatTgs".equals(format))return StickerMotion.poster(StickerMotion.readTgs(path),edge);
             if("stickerFormatWebm".equals(format))return decodeVideo(path,edge);
             BitmapFactory.Options bounds=new BitmapFactory.Options();
             bounds.inJustDecodeBounds=true;
@@ -112,34 +164,6 @@ final class EmojiThumb {
             while(bounds.outWidth/opts.inSampleSize>edge || bounds.outHeight/opts.inSampleSize>edge)opts.inSampleSize*=2;
             return BitmapFactory.decodeFile(path,opts);
         } catch(Exception ignored) { return null; }
-    }
-    private static Bitmap decodeTgs(File file,int edge) throws java.io.IOException {
-        java.io.ByteArrayOutputStream data=new java.io.ByteArrayOutputStream();
-        try(java.io.InputStream in=new java.util.zip.GZIPInputStream(new java.io.FileInputStream(file))){
-            byte[] buf=new byte[4096]; int n;
-            while((n=in.read(buf))!=-1){
-                if(data.size()+n>512*1024)return null;
-                data.write(buf,0,n);
-            }
-        }
-        com.airbnb.lottie.LottieComposition composition=com.airbnb.lottie.LottieCompositionFactory
-                .fromJsonStringSync(new String(data.toByteArray(),java.nio.charset.StandardCharsets.UTF_8),null).getValue();
-        if(composition==null || composition.getBounds().width()<=0 || composition.getBounds().height()<=0 ||
-                composition.getBounds().width()>4096 || composition.getBounds().height()>4096)return null;
-        com.airbnb.lottie.LottieDrawable drawable=new com.airbnb.lottie.LottieDrawable();
-        drawable.setComposition(composition);drawable.setBounds(0,0,edge,edge);
-        Bitmap result=Bitmap.createBitmap(edge,edge,Bitmap.Config.ARGB_8888);
-        android.graphics.Canvas canvas=new android.graphics.Canvas(result);
-        int[] pixels=new int[edge*edge];
-        for(float progress:new float[]{0f,0.2f,0.5f,0.8f}){
-            result.eraseColor(android.graphics.Color.TRANSPARENT);
-            drawable.setProgress(progress);
-            drawable.draw(canvas);
-            result.getPixels(pixels,0,edge,0,0,edge,edge);
-            for(int pixel:pixels)if((pixel >>> 24)!=0)return result;
-        }
-        result.recycle();
-        return null;
     }
     private static Bitmap decodeVideo(String path,int edge){
         if(android.os.Build.VERSION.SDK_INT<27)return null;
@@ -152,11 +176,16 @@ final class EmojiThumb {
             return video.getScaledFrameAtTime(0,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,edge,edge);
         } finally { try {video.release();}catch(Exception ignored){} }
     }
-    private static void finish(Request r,Bitmap bitmap){
+    private static void finish(Request r,Bitmap bitmap,ReactionFrames strip){
         if(requests.get(r.id)!=r || r.epoch!=epoch)return;
         requests.remove(r.id);active--;
-        if(r.visible()){
-            if(bitmap==null){
+        if(r.visible() && !r.cancelled){
+            if(r.animate && strip==null){
+                stillOnly.put(r.id,android.os.SystemClock.uptimeMillis()+RETRY_MS);
+                ReactionText.staticOnly(r.id);
+            }
+            if(strip!=null)frames.put(r.id,strip);
+            if(bitmap==null && !r.animate){
                 long retryAt=android.os.SystemClock.uptimeMillis()+RETRY_MS;
                 missing.put(r.id,retryAt);
                 main.postDelayed(()->{
@@ -167,9 +196,12 @@ final class EmojiThumb {
                         if(v!=null && v.isAttachedToWindow() && v.isShown() && RichText.hasEmoji(v,r.id))v.invalidate();
                     }
                 },RETRY_MS);
-            }else cache.put(r.id,bitmap);
+            }else if(bitmap!=null)cache.put(r.id,bitmap);
         }
-        for(WeakReference<TextView> ref:r.views){TextView v=ref.get();if(v!=null && v.isAttachedToWindow())v.invalidate();}
+        invalidate(r);
         pump();
+    }
+    private static void invalidate(Request r){
+        for(WeakReference<TextView> ref:r.views){TextView v=ref.get();if(v!=null && v.isAttachedToWindow())v.invalidate();}
     }
 }

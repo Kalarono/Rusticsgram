@@ -23,6 +23,7 @@ mod shared_media;
 mod sponsored;
 #[cfg(test)]
 mod tests;
+mod unread;
 mod updates;
 
 #[derive(Default)]
@@ -64,6 +65,7 @@ pub struct Engine {
     chat_search: chat_search::ChatSearch,
     last_attachment: u64,
     attachment_sends: std::collections::HashSet<u64>,
+    emoji_motion: Vec<i64>,
     polls: polls::Polls,
     pin_serial: u64,
     pending_pins: HashMap<(i64, bool), u64>,
@@ -224,8 +226,17 @@ impl Engine {
         self.history.loading = true;
         self.history.page += 1;
         self.history.deleted.clear();
+        self.request_history(
+            from,
+            0,
+            40,
+            json!(["history", self.generation, self.history.page, from]),
+        );
+    }
+
+    fn request_history(&mut self, from: i64, offset: i32, limit: i32, extra: V) {
         let mut req = json!({"@type":"getChatHistory","chat_id":self.chat,"from_message_id":from,
-            "offset":0,"limit":40,"@extra":["history",self.generation,self.history.page,from]});
+            "offset":offset,"limit":limit,"@extra":extra});
         if self.topic_id() != 0 {
             req["@type"] = json!("getForumTopicHistory");
             req["forum_topic_id"] = json!(self.topic_id());
@@ -260,6 +271,10 @@ impl Engine {
         self.dirty_list = true;
     }
     fn open(&mut self, id: i64) {
+        self.open_with_unread(id, false);
+    }
+
+    fn open_with_unread(&mut self, id: i64, open_unread: bool) {
         if !self.chats.contains_key(&id) {
             self.error("Обновите список чатов");
             return;
@@ -275,15 +290,18 @@ impl Engine {
         let supergroup = n(&self.chats[&id]["supergroup"]);
         if supergroup != 0 && self.chats[&id]["channel"] != true {
             self.checking_forum = true;
-            self.send(json!({"@type":"getSupergroup","supergroup_id":supergroup,"@extra":["forumCheck",self.generation]}));
+            self.send(json!({"@type":"getSupergroup","supergroup_id":supergroup,"@extra":["forumCheck",self.generation,open_unread]}));
         } else {
-            self.open_history();
+            self.open_history(open_unread);
         }
     }
 
-    fn open_history(&mut self) {
+    fn open_history(&mut self, open_unread: bool) {
         let id = self.chat;
-        self.history_page(0);
+        self.history.read = n(&self.chats[&id]["readInbox"]);
+        if !open_unread || !self.seek_unread() {
+            self.history_page(0);
+        }
         if self.chats[&id]["channel"] == true {
             self.send(json!({"@type":"getChatSponsoredMessages","chat_id":id,"@extra":["ads",self.generation]}));
         }
@@ -526,8 +544,10 @@ impl Engine {
                     self.send(json!({"@type":if c["active"]==true {"openChat"}else{"closeChat"},"chat_id":self.chat,"@extra":["quiet"]}));
                 }
                 self.foreground = c["active"]==true;
+                if self.foreground { self.resume_unread(); } else { self.pause_unread(); }
                 if self.auth=="Ready" { self.online(); self.start_inbox(); }
                 if !self.foreground {
+                    self.emoji_motion.clear();
                     self.pause_selection();
                     self.clear_panels();
                     self.cancel_media();
@@ -663,19 +683,27 @@ impl Engine {
                     }
                 }
             }
-            "open" => self.open(id),
+            "open" => self.open_with_unread(id,c["openUnread"]==true),
             "inlineButton" => self.click_inline(c),
             "back" => { if !self.back_from_topic() { self.leave(); } }
             "forumPage" if self.chat==n(&c["chat"]) && self.generation==c["generation"].as_u64().unwrap_or_default() =>
                 self.forum_page(c["refresh"]==true),
             "forumOpen" if self.foreground && self.chat==n(&c["chat"]) && self.topic_id()==0
-                && self.generation==c["generation"].as_u64().unwrap_or_default() => self.open_topic(id),
+                && self.generation==c["generation"].as_u64().unwrap_or_default() => self.open_topic_with_unread(id,c["openUnread"]==true),
             "latest" if self.topic_id()!=0 => self.open_topic(self.topic_id()),
             "latest" if self.chat!=0 && self.forum.is_none() => self.open(self.chat),
             "older" if self.history.older && !self.history.loading => {
                 if let Some((&first,_))=self.history.rows.first_key_value() {self.history_page(first);}
             }
-            "seen" if self.foreground && self.chat!=0 && n(&c["chat"])==self.chat => {
+            "unread" if self.unread_scope(c) && !self.history.seeking_unread => {
+                self.seek_unread();
+            }
+            "newer" if self.unread_scope(c) => self.newer_page(),
+            "seen" if self.foreground && self.chat!=0 && n(&c["chat"])==self.chat
+                && (c["generation"].is_null() || c["generation"]==self.generation)
+                && (c["topic"].is_null() || c["topic"]==self.topic_id())
+                && (c["page"].is_null() || c["page"]==self.history.page)
+                && !self.history.seeking_unread && !self.history.suppress_seen => {
                 let ids:Vec<i64>=array(&c["ids"]).iter().map(n).filter(|k|
                     self.history.rows.get(k).is_some_and(|m| m["ephemeral"]!=true && m["out"]!=true)
                     && *k>self.history.read).collect();
@@ -729,9 +757,17 @@ impl Engine {
                 }
                 self.events.push(json!({"event":"stickerThumb","token":c["token"],"path":""}));
             }
+            "cancelEmojiMotion" => self.emoji_motion.retain(|&token|token!=n(&c["token"])),
             "emojiThumb" => {
                 if self.foreground && n(&c["emoji"])!=0 {
-                    self.send(json!({"@type":"getCustomEmojiStickers","custom_emoji_ids":[c["emoji"]],"@extra":["emojiThumbMeta",c["token"],c["emoji"]]}));
+                    let mode=if c["reaction"]!=true {""} else if c["animate"]==true {"motion"} else {"still"};
+                    if mode=="motion" {
+                        // Android has two requests in flight. Bound abandoned metadata lookups too.
+                        if self.emoji_motion.len()>=8 { self.emoji_motion.remove(0); }
+                        self.emoji_motion.push(n(&c["token"]));
+                    }
+                    self.send(json!({"@type":"getCustomEmojiStickers","custom_emoji_ids":[c["emoji"]],
+                        "@extra":["emojiThumbMeta",c["token"],c["emoji"],mode,self.generation]}));
                 } else { self.events.push(json!({"event":"emojiThumb","token":c["token"],"emoji":c["emoji"],"path":""})); }
             }
             "secret" if id>0 => self.send(json!({"@type":"createNewSecretChat","user_id":id,"@extra":["secret",self.generation]})),
