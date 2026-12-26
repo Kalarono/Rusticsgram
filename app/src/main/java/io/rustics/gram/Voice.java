@@ -132,7 +132,7 @@ final class Voice {
         if(!guard.valid()){discard();return;}
         AlertDialog preview=new AlertDialog.Builder(activity)
             .setTitle(Texts.get(R.string.ui_voice_message))
-            .setMessage(target.destination()+" · "+seconds+Texts.get(R.string.ui_with))
+            .setMessage(target.destination()+" · "+seconds+Texts.get(R.string.ui_seconds_suffix))
             .setNegativeButton(Texts.get(R.string.ui_cancel),null)
             .setNeutralButton(Texts.get(R.string.ui_silent),null)
             .setPositiveButton(Texts.get(R.string.ui_later),null).create();

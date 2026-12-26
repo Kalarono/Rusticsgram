@@ -220,7 +220,7 @@
     <string name="ui_couldnt_open_the_media_file">"Couldn\'t open the media file."</string>
     <string name="ui_couldnt_open_the_telegram_session">"Couldn\'t open the Telegram session."</string>
     <string name="ui_couldnt_play_the_track">"Couldn\'t play the track"</string>
-    <string name="ui_couldnt_prepare_attachment_check_the_format_and">"Couldn\'t prepare attachment. Check the format and ensure it\'s under 32 MiB"</string>
+    <string name="ui_couldnt_prepare_attachment_check_the_format_and">"Couldn\'t prepare attachment. Check the format and ensure the file is no larger than 32 MiB."</string>
     <string name="ui_couldnt_prepare_file">"Couldn\'t prepare file "</string>
     <string name="ui_couldnt_prepare_file_for_sending">"Couldn\'t prepare file for sending"</string>
     <string name="ui_couldnt_prepare_the_album_for_sending">"Couldn\'t prepare the album for sending"</string>
@@ -656,6 +656,7 @@
     <string name="ui_search_chats">"Search chats"</string>
     <string name="ui_search_messages">"Search messages"</string>
     <string name="ui_search_telegram_contacts_to_search_all_of">"Search Telegram contacts. To search all of Telegram, enter @username."</string>
+    <string name="ui_seconds_suffix">" s"</string>
     <string name="ui_secret">"Secret"</string>
     <string name="ui_secret_chat">"Secret chat"</string>
     <string name="ui_secret_chat_key">"Secret chat key"</string>
@@ -805,7 +806,6 @@
     <string name="ui_when_the_other_person_is_online">"When the other person is online"</string>
     <string name="ui_while_the_app_is_running">"While the app is running"</string>
     <string name="ui_who_reacted">"Who reacted"</string>
-    <string name="ui_with">" with"</string>
     <string name="ui_yes_get_code">"Yes, get code"</string>
     <string name="ui_you">" (you)"</string>
     <string name="ui_you_can_change_contrast_after_the_call">"You can change contrast after the call ends"</string>

@@ -661,6 +661,7 @@
     <string name="ui_search_chats">"Поиск чата"</string>
     <string name="ui_search_messages">"Поиск сообщений"</string>
     <string name="ui_search_telegram_contacts_to_search_all_of">"Поиск по контактам Telegram. Для поиска по всему Telegram введите @имя."</string>
+    <string name="ui_seconds_suffix">" с"</string>
     <string name="ui_secret">"Секрет"</string>
     <string name="ui_secret_chat">"Секретный чат"</string>
     <string name="ui_secret_chat_key">"Ключ секретного чата"</string>
@@ -810,7 +811,6 @@
     <string name="ui_when_the_other_person_is_online">"Когда собеседник будет в сети"</string>
     <string name="ui_while_the_app_is_running">"Пока приложение запущено"</string>
     <string name="ui_who_reacted">"Кто отреагировал"</string>
-    <string name="ui_with">" с"</string>
     <string name="ui_yes_get_code">"Да, получить код"</string>
     <string name="ui_you">" (вы)"</string>
     <string name="ui_you_can_change_contrast_after_the_call">"Контрастность можно изменить после завершения звонка"</string>

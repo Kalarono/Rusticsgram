@@ -114,6 +114,19 @@ public class LanguageTest {
         assertEquals(110,AppSettings.interfaceScale(controller.get()));
     }
 
+    @Test public void customTimersUseSecondsInEnglish(){
+        ScreenTest.OfflineActivity host=launch("en");
+        host.onEvent(obj("event","auth","stage","Ready"));
+        host.onEvent(obj("event","history","generation",7,"items",new JSONArray(),
+                "chat",obj("id",77,"secret",1,"timer",12,"title","Alice","write",true),
+                "secretState","secretChatStateReady"));
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        ReflectionHelpers.callInstanceMethod(room,"secretMenu");
+        AlertDialog choices=ShadowAlertDialog.getLatestAlertDialog();
+        String timer=String.valueOf(choices.getListView().getItemAtPosition(1));
+        assertTrue(timer,timer.endsWith("12 s"));
+    }
+
     @Test @Config(sdk=23) public void languageOnAndroidSixPreservesChatNamesAndActionRouting(){
         ScreenTest.OfflineActivity host=launch("en");
         assertNotNull(text(host.getWindow().getDecorView(),"Get code"));

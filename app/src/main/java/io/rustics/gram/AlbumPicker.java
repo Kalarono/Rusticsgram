@@ -275,7 +275,7 @@ final class AlbumPicker {
                 String type=upload.duration>0?Texts.get(R.string.ui_video):Texts.get(R.string.ui_photo);
                 image.setContentDescription(type+" "+(i+1));
                 line.addView(image,ui.dp(48),ui.dp(48));
-                String detail=upload.duration>0?upload.duration+Texts.get(R.string.ui_with):Formatter.formatShortFileSize(app,upload.file.length());
+                String detail=upload.duration>0?upload.duration+Texts.get(R.string.ui_seconds_suffix):Formatter.formatShortFileSize(app,upload.file.length());
                 TextView label=ui.text((i+1)+". "+type+"\n"+detail,13,ui.ink,false);
                 ui.pad(label,6,0);
                 ui.flex(line,label);

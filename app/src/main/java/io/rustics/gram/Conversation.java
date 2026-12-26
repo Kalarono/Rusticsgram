@@ -299,7 +299,7 @@ final class Conversation {
     private void secretMenu(){
         int[] seconds={0,10,30,60,3600,86400,604800};
         String[] times={Texts.get(R.string.ui_off),Texts.get(R.string.ui_10_seconds),Texts.get(R.string.ui_30_seconds),Texts.get(R.string.ui_1_minute),Texts.get(R.string.ui_1_hour),Texts.get(R.string.ui_1_day),Texts.get(R.string.ui_1_week)};
-        String now=timer+Texts.get(R.string.ui_with);
+        String now=timer+Texts.get(R.string.ui_seconds_suffix);
         for(int i=0;i<seconds.length;i++)if(seconds[i]==timer)now=times[i];
         new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_secret_chat))
             .setItems(new String[]{Texts.get(R.string.ui_verify_key_fingerprint),Texts.get(R.string.ui_self_destruct)+now,Texts.get(R.string.ui_search_chat),Texts.get(R.string.ui_shared_media)},(d,i)->{

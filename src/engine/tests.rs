@@ -2514,3 +2514,16 @@ fn language_changes_cached_previews_and_keeps_secret_and_custom_names_private() 
     assert_eq!(e.chats[&8]["text"], "Секретный чат");
     assert_eq!(e.chats[&9]["text"], "Фото");
 }
+
+#[test]
+fn language_reports_download_errors_in_the_correct_direction() {
+    let mut e = active();
+    e.command(&json!({"cmd":"language","value":"en"}));
+    e.update(
+        &json!({"@type":"error","code":400,"message":"FILE_NOT_FOUND",
+        "@extra":["download",e.media_token,{},0]}),
+    );
+    let events = e.flush();
+    let error = events.iter().find(|r| r["event"] == "error").unwrap();
+    assert_eq!(error["text"], "Couldn't download file");
+}

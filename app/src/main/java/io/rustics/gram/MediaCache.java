@@ -194,7 +194,7 @@ final class MediaCache {
         long value=data.optLong(field);
         int index=-1;
         for(int i=0;i<values.length;i++)if(value==values[i])index=i;
-        String summary=index>=0?labels[index]:value+(field.equals("age")?Texts.get(R.string.ui_with):Texts.get(R.string.ui_kib));
+        String summary=index>=0?labels[index]:value+(field.equals("age")?Texts.get(R.string.ui_seconds_suffix):Texts.get(R.string.ui_kib));
         final int selected=index;
         AppSettings.addRow(ui,rows,title,summary,ui.ink,()->{
             if(!active() || loading)return;

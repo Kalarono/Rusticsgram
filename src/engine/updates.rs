@@ -332,7 +332,7 @@ impl Engine {
                 "Слишком много попыток. Попробуйте позже",
                 "Too many attempts. Try again later"
             ),
-            _ if tag == "download" => tr!("Не удалось загрузить файл", "Couldn't upload file"),
+            _ if tag == "download" => tr!("Не удалось загрузить файл", "Couldn't download file"),
             _ => s(&u["message"]),
         };
         self.error(&clip(msg, 180));

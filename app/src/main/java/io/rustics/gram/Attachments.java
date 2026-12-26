@@ -301,7 +301,7 @@ final class Attachments {
                 form.addView(image,circle);
             } else form.addView(image,FILL,ui.dp(story?260:180));
         }
-        form.addView(ui.text((upload.duration>0?Texts.get(R.string.ui_video_message)+upload.duration+Texts.get(R.string.ui_with):preview==null?upload.file.getName():Texts.get(R.string.ui_photo))+" · "+size,14,ui.muted,false));
+        form.addView(ui.text((upload.duration>0?Texts.get(R.string.ui_video_message)+upload.duration+Texts.get(R.string.ui_seconds_suffix):preview==null?upload.file.getName():Texts.get(R.string.ui_photo))+" · "+size,14,ui.muted,false));
         if(upload.duration>0)form.addView(ui.text(Texts.get(R.string.ui_cropped_to_a_circle_from_the_center),13,ui.muted,false));
         ui.gap(form,12);
         EditText caption=ui.field(Texts.get(R.string.ui_caption),InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,story?200:1024);
