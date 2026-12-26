@@ -236,6 +236,23 @@ impl Engine {
         let extra = &u["@extra"];
         let tag = s(&extra[0]);
         let key = n(&extra[1]);
+        if tag == "pinChat" {
+            if self.auth == "Ready"
+                && self.foreground
+                && self.chat == 0
+                && self.query.is_empty()
+                && extra[1] == self.list_generation
+                && extra[2] == self.generation
+                && ty(u) == "error"
+            {
+                self.error("Не удалось изменить закрепление чата");
+            }
+            return;
+        }
+        if matches!(tag, "pinCheck" | "pinResult") {
+            self.pin_response(u);
+            return;
+        }
         if tag.starts_with("globalSearch") || tag.starts_with("globalOpen") {
             self.global_response(u);
             return;
@@ -1030,6 +1047,12 @@ impl Engine {
                 }
                 if kind == "updateMessageSendFailed" {
                     self.error("Не удалось отправить сообщение");
+                }
+            }
+            "updateMessageIsPinned" if id == self.chat => {
+                if let Some(row) = self.history.rows.get_mut(&n(&u["message_id"])) {
+                    row["pinned"] = json!(u["is_pinned"] == true);
+                    self.dirty_history = true;
                 }
             }
             "updateMessageInteractionInfo" if id == self.chat => {

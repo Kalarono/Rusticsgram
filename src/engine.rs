@@ -1,12 +1,14 @@
 use crate::model::*;
 use serde_json::{json, Value as V};
 use std::collections::HashMap;
+mod chat_pins;
 mod chat_search;
 mod comments;
 mod forum;
 mod global_search;
 mod inline;
 mod markdown;
+mod message_pins;
 mod profile;
 mod recipients;
 mod reply_keyboard;
@@ -55,6 +57,7 @@ pub struct Engine {
     comments: Option<comments::Thread>,
     history: History,
     chat_search: chat_search::ChatSearch,
+    pin_serial: u64,
     recipients: recipients::Recipients,
     recipient_forward_serial: u64,
     shared_media: shared_media::SharedMedia,
@@ -127,6 +130,7 @@ impl Engine {
         );
     }
     fn clear_transient_views(&mut self) {
+        self.pin_serial += 1;
         self.global_reset();
         self.clear_chat_search();
         self.clear_shared_media();
@@ -601,6 +605,8 @@ impl Engine {
                 self.dirty_list=true;
                 self.send(json!({"@type":"searchPublicChat","username":name,"@extra":["public",self.query]}));
             }
+            "pinChat" => self.pin_chat(c),
+            "pinMessage" => self.pin_message(c),
             "archiveChat" if self.foreground && self.auth=="Ready" && id!=0 => {
                 if let Some(chat)=self.chats.get(&id) {
                     let archived=array(&chat["positions"]).iter().any(|position|

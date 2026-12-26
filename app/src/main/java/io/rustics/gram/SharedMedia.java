@@ -11,8 +11,9 @@ import java.util.concurrent.atomic.AtomicLong;
 /** One page of message references; media files are not downloaded. */
 final class SharedMedia {
     private static final AtomicLong TOKENS=new AtomicLong();
-    private static final String[] KEYS={"media","files","links","audio","voice"};
-    private static final String[] LABELS={"Медиа","Файлы","Ссылки","Аудио","Голосовые"};
+    private static final String[] KEYS={"media","files","links","audio","voice","pinned"};
+    private static final String[] LABELS={"Медиа","Файлы","Ссылки","Аудио","Голосовые","Закреплённые сообщения"};
+    private static final int PINNED=KEYS.length-1;
     private final MainActivity host;
     private final Conversation room;
     private final long generation;
@@ -30,15 +31,18 @@ final class SharedMedia {
     SharedMedia(MainActivity host, Conversation room, long generation, LinearLayout page) {
         this.host=host; this.room=room; this.generation=generation; this.page=page;
     }
-    void open() {
+    void open(){open(false);}
+    void open(boolean pinned) {
         box=host.ui.col();
-        HorizontalScrollView categories=new HorizontalScrollView(host);
-        LinearLayout row=host.ui.row();
-        for(int i=0;i<KEYS.length;i++) {
-            final int selected=i;
-            row.addView(host.ui.button(LABELS[i],false,()->select(selected)));
+        if(!pinned){
+            HorizontalScrollView categories=new HorizontalScrollView(host);
+            LinearLayout row=host.ui.row();
+            for(int i=0;i<PINNED;i++) {
+                final int selected=i;
+                row.addView(host.ui.button(LABELS[i],false,()->select(selected)));
+            }
+            categories.addView(row); box.addView(categories);
         }
-        categories.addView(row); box.addView(categories);
         status=host.ui.text("",14,host.ui.muted,false); box.addView(status);
         items=new ListView(host);
         adapter=new ArrayAdapter<>(host,android.R.layout.simple_list_item_1,new ArrayList<>());
@@ -54,7 +58,7 @@ final class SharedMedia {
         retry=host.ui.button("Повторить",false,this::retry); retry.setEnabled(false); host.ui.flex(controls,retry);
         host.ui.flex(controls,host.ui.button("Закрыть",false,this::close)); box.addView(controls);
         page.addView(box,1);
-        select(0);
+        select(pinned?PINNED:0);
     }
     private void select(int selected) {
         if(box==null || !host.showsConversation(room))return;

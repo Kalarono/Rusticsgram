@@ -127,6 +127,7 @@ class Ui {
         long chatId;
         private final boolean messages;
         private JSONArray data = new JSONArray();
+        private long chatListFolder=Long.MIN_VALUE;
         private final SimpleDateFormat hour = new SimpleDateFormat("HH:mm",Locale.getDefault());
         private final SimpleDateFormat day = new SimpleDateFormat("dd.MM",Locale.getDefault());
         private final SimpleDateFormat dayLabel = new SimpleDateFormat("d MMMM",Locale.getDefault());
@@ -162,6 +163,9 @@ class Ui {
         @Override public int getViewTypeCount(){return messages?2:1;}
         @Override public int getItemViewType(int pos){return getItem(pos).optBoolean("ad")?1:0;}
         void set(JSONArray rows) { data=rows; notifyDataSetChanged(); }
+        void setChatListContext(long folder,String query) {
+            chatListFolder=query.isEmpty()?folder:Long.MIN_VALUE;
+        }
         @Override public int getCount() {return data.length();}
         @Override public JSONObject getItem(int i) {return data.optJSONObject(i);}
         @Override public long getItemId(int i) {return getItem(i).optLong("id");}
@@ -335,7 +339,7 @@ class Ui {
                 pad(h.time,graphic?6:0,graphic?2:0);
                 h.time.setTextColor(item.optBoolean("failed")?warning:graphic?ink:mine?(dark?0xffabdfd3:0xff326e60):muted);
                 String check=mine && !item.optBoolean("pending")?(readOutbox>=item.optLong("id")?"  ✓✓":"  ✓"):"";
-                h.time.setText(state+hour.format(date)+check);
+                h.time.setText((item.optBoolean("pinned")?"📌 ":"")+state+hour.format(date)+check);
                 boolean canDiscuss=openComments!=null && !item.isNull("comments");
                 h.commentLink.setVisibility(canDiscuss?View.VISIBLE:View.GONE);
                 if(canDiscuss){
@@ -361,6 +365,7 @@ class Ui {
                 h.portrait.bind(item);
                 boolean secret=item.optInt("secret")!=0;
                 h.title.setTextColor(secret?accent:ink);
+                if(Boolean.TRUE.equals(ChatPins.state(item,chatListFolder)))label="📌  "+label;
                 h.title.setText(item.optBoolean("bot")?label+" · Бот":label);
                 h.preview.setText(body.isEmpty()?"Нет сообщений":body);
                 h.time.setText(millis==0?"":android.text.format.DateUtils.isToday(millis)?hour.format(date):day.format(date));

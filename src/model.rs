@@ -344,6 +344,7 @@ pub fn message(m: &V, sender: &str) -> V {
     let mut row = json!({
         "id": n(&m["id"]), "date": n(&m["date"]), "out": m["is_outgoing"] == true,
         "sender": clip(sender,80), "edited": n(&m["edit_date"]) > 0,
+        "pinned": m["is_pinned"] == true,
         "pending": !m["sending_state"].is_null(),
         "failed": ty(&m["sending_state"]) == "messageSendingStateFailed",
         "timed": timed_text,

@@ -17,6 +17,7 @@ fn filter(category: &str) -> Option<&'static str> {
         "links" => Some("searchMessagesFilterUrl"),
         "audio" => Some("searchMessagesFilterAudio"),
         "voice" => Some("searchMessagesFilterVoiceNote"),
+        "pinned" => Some("searchMessagesFilterPinned"),
         _ => None,
     }
 }
@@ -87,6 +88,14 @@ impl Engine {
         }
         match s(&c["cmd"]) {
             "sharedMedia" if filter(s(&c["category"])).is_some() => {
+                if c["category"] == "pinned"
+                    && !self
+                        .chats
+                        .get(&self.chat)
+                        .is_some_and(|chat| n(&chat["secret"]) == 0)
+                {
+                    return;
+                }
                 self.clear_shared_media();
                 self.shared_media.token = n(&c["token"]);
                 self.shared_media.category = s(&c["category"]).to_owned();
@@ -157,6 +166,7 @@ impl Engine {
             let id = n(&m["id"]);
             if id > 0
                 && n(&m["chat_id"]) == self.chat
+                && (self.shared_media.category != "pinned" || m["is_pinned"] == true)
                 && self.matches_topic(&m["topic_id"])
                 && !items.iter().any(|v: &V| n(&v["id"]) == id)
             {
@@ -197,6 +207,35 @@ mod tests {
     fn result(e: &mut Engine, req: &V, messages: V, next: i64) {
         e.update(&json!({"@type":"foundChatMessages","@extra":req["@extra"],"messages":messages,"next_from_message_id":next}));
     }
+    #[test]
+    fn pinned_messages_use_the_current_chat_and_only_link_to_pinned_results() {
+        let mut e = engine();
+        command(&mut e, "sharedMedia", 1, "pinned", 0);
+        assert!(e.requests.is_empty(), "secret chats have no pinned list");
+        e.chats.insert(77, json!({"id":77,"secret":0}));
+        command(&mut e, "sharedMedia", 2, "pinned", 0);
+        let req = e.requests.pop().unwrap();
+        assert_eq!(req["filter"]["@type"], "searchMessagesFilterPinned");
+        assert_eq!(req["chat_id"], 77);
+        result(
+            &mut e,
+            &req,
+            json!([
+                {"id":5,"chat_id":77,"is_pinned":true,"content":{"@type":"messageText","text":{"text":"First"}}},
+                {"id":6,"chat_id":77,"is_pinned":false},
+                {"id":7,"chat_id":88,"is_pinned":true}
+            ]),
+            0,
+        );
+        let rows = &e.events.last().unwrap()["items"];
+        assert_eq!(array(rows).len(), 1);
+        assert_eq!(rows[0]["text"], "First");
+        command(&mut e, "sharedMediaJump", 2, "pinned", 6);
+        assert!(e.requests.is_empty());
+        command(&mut e, "sharedMediaJump", 2, "pinned", 5);
+        assert_eq!(e.requests.last().unwrap()["from_message_id"], 5);
+    }
+
     #[test]
     fn filters_and_secret_chat_use_empty_chat_search() {
         let mut e = engine();
