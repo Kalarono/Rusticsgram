@@ -3047,3 +3047,24 @@ fn language_reports_download_errors_in_the_correct_direction() {
     let error = events.iter().find(|r| r["event"] == "error").unwrap();
     assert_eq!(error["text"], "Couldn't download file");
 }
+
+#[test]
+fn sticker_quote_acceptance_survives_backgrounding_before_tdlib_answers() {
+    let (mut e, generation) = search_result_for_composition();
+    e.command(
+        &json!({"cmd":"sticker","chat":77,"generation":generation,"latest":true,"file":56,
+        "width":200,"height":200,"emoji":"🙂","reply":42,"replyToken":11}),
+    );
+    let mut m = msg(77, 62);
+    m["@extra"] = e.requests.last().unwrap()["@extra"].clone();
+    m["sending_state"] = json!({"@type":"messageSendingStatePending"});
+    e.command(&json!({"cmd":"foreground","active":false}));
+    e.flush();
+    e.update(&m);
+    let events = e.flush();
+    let receipt = events.iter().find(|r| r["event"] == "stickerSent").unwrap();
+    assert_eq!(receipt["replyToken"], 11);
+    assert_eq!(receipt["reply"], 42);
+    assert_eq!(receipt["chat"], 77);
+    assert!(events.iter().all(|r| r["event"] != "history"));
+}
