@@ -46,18 +46,27 @@ final class EmojiThumb {
         final String id; final long token; final int epoch;
         final boolean reaction,animate;
         boolean started, decoding, repaint, staticAsset;
-        volatile boolean cancelled;
+        volatile boolean cancelled,posterOnly;
         final ArrayList<WeakReference<TextView>> views=new ArrayList<>();
         Request(String id,long token,int epoch,boolean reaction,boolean animate){
             this.id=id;this.token=token;this.epoch=epoch;
             this.reaction=reaction;this.animate=animate;
         }
-        boolean playing(){
+        boolean motion(){return animate && !posterOnly;}
+        boolean needed(){
+            if(!animate)return true;
+            boolean inline=false;
             for(WeakReference<TextView> ref:views){
                 TextView view=ref.get();
                 if(view instanceof ReactionText && ((ReactionText)view).holds(id))return true;
+                if(view!=null && !(view instanceof ReactionText) && view.isAttachedToWindow()
+                        && view.isShown() && RichText.hasEmoji(view,id)
+                        && view.getLocalVisibleRect(new android.graphics.Rect()))inline=true;
             }
-            return false;
+            // Text and reactions share a request by id. Once only text needs it,
+            // keep the download but stop decoding animated frames.
+            if(inline)posterOnly=true;
+            return inline;
         }
         boolean visible(){
             boolean any=false;
@@ -76,7 +85,7 @@ final class EmojiThumb {
     }
     static void cancelInactive(){
         for(Request request:requests.values()){
-            if(!request.animate || request.cancelled || request.playing())continue;
+            if(request.cancelled || request.needed())continue;
             request.cancelled=true;
             if(request.started && !request.decoding && client!=null)
                 client.submit(Native.obj("cmd","cancelEmojiMotion","token",request.token));
@@ -122,13 +131,14 @@ final class EmojiThumb {
             Request r=it.next();
             if(r.started)continue;
             if(!r.visible()){it.remove();continue;}
-            if(r.cancelled){it.remove();invalidate(r);continue;}
+            if(r.cancelled || !r.needed()){it.remove();invalidate(r);continue;}
             r.started=true;active++;
+            boolean motion=r.motion();
             client.submit(Native.obj("cmd","emojiThumb","emoji",r.id,"token",r.token,
-                    "reaction",r.reaction,"animate",r.animate));
+                    "reaction",r.reaction && !r.posterOnly,"animate",motion));
             main.postDelayed(()->{
                 if(r.decoding || requests.get(r.id)!=r)return;
-                if(r.animate && !r.cancelled)client.submit(Native.obj("cmd","cancelEmojiMotion","token",r.token));
+                if(motion && !r.cancelled)client.submit(Native.obj("cmd","cancelEmojiMotion","token",r.token));
                 finish(r,null,null);
             },30000);
         }
@@ -138,7 +148,7 @@ final class EmojiThumb {
         String format=event.optString("format");
         Request r=requests.get(id);
         if(r==null || !r.started || r.decoding || r.token!=event.optLong("token") || r.epoch!=epoch)return;
-        if(event.optBoolean("cancelled") || (r.animate && !r.playing()))r.cancelled=true;
+        if(event.optBoolean("cancelled") || !r.needed())r.cancelled=true;
         if(path.isEmpty() || r.cancelled || !r.visible()){finish(r,null,null);return;}
         r.repaint=event.optBoolean("repaint");
         r.staticAsset="image".equals(format) || "stickerFormatWebp".equals(format);
@@ -148,12 +158,14 @@ final class EmojiThumb {
             ReactionFrames strip=null;
             try{
                 boolean webm="stickerFormatWebm".equals(format);
-                if(r.animate || webm)strip=ReactionFrames.load(path,format,r.animate,()->r.cancelled);
+                if(r.motion())strip=ReactionFrames.load(path,format,true,()->r.cancelled || r.posterOnly);
+                if(webm && strip==null && !r.motion() && !r.cancelled)
+                    strip=ReactionFrames.load(path,format,false,()->r.cancelled);
                 if(!r.cancelled){
                     // The plain video poster lacks the separate WebM alpha channel.
                     // On failure let the next static request try Telegram's thumbnail.
                     result=strip!=null?strip.poster():webm?null:decode(path,format);
-                    if(strip!=null && (result==null || !strip.animated()))strip=null;
+                    if(strip!=null && (!r.motion() || result==null || !strip.animated()))strip=null;
                 }
             }catch(RuntimeException | OutOfMemoryError ignored){}
             Bitmap poster=result;
@@ -197,7 +209,7 @@ final class EmojiThumb {
         if(requests.get(r.id)!=r || r.epoch!=epoch)return;
         requests.remove(r.id);active--;
         if(r.visible() && !r.cancelled){
-            if(r.animate && strip==null){
+            if(r.motion() && strip==null){
                 if(r.staticAsset && bitmap!=null)stillOnly.put(r.id,Long.MAX_VALUE);
                 else {
                     long retryAt=android.os.SystemClock.uptimeMillis()+RETRY_MS;
@@ -210,7 +222,7 @@ final class EmojiThumb {
                 }
                 ReactionText.staticOnly(r.id);
             }
-            if(strip!=null)frames.put(r.id,new Image(bitmap,strip,r.repaint));
+            if(strip!=null && r.motion())frames.put(r.id,new Image(bitmap,strip,r.repaint));
             if(bitmap==null && !r.animate){
                 long retryAt=android.os.SystemClock.uptimeMillis()+RETRY_MS;
                 missing.put(r.id,retryAt);

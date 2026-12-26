@@ -8,7 +8,10 @@ import android.graphics.Paint;
 import android.media.MediaMetadataRetriever;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.text.SpannableString;
+import android.text.Spanned;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.ListView;
 import android.widget.TextView;
 import org.json.JSONArray;
@@ -215,6 +218,42 @@ public class ReactionAnimationTest {
         deliver(StickerAnimationTest.animatedSticker(files),"stickerFormatTgs");
         assertAnimated();
         assertTrue(view.getText().toString().contains("14"));
+    }
+
+    private TextView joinFromMessageText(){
+        TextView plain=new TextView(host);
+        SpannableString text=new SpannableString("✨");
+        text.setSpan(new RichText.EmojiImage(plain,ID),0,text.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        plain.setText(text);
+        ((ViewGroup)view.getParent()).addView(plain);
+        plain.layout(0,80,320,144);
+        assertNull(image(plain,ID));
+        return plain;
+    }
+
+    @Test public void stoppingMotionKeepsASharedDownloadForVisibleMessageText() throws Exception {
+        assertNull(image(view,ID));
+        Object pending=request();
+        TextView plain=joinFromMessageText();
+        saver(true);
+        assertSame(pending,request());
+        assertFalse((boolean)ReflectionHelpers.getField(pending,"cancelled"));
+        deliver(StickerAnimationTest.animatedSticker(files),"stickerFormatTgs");
+        Bitmap poster=image(plain,ID);
+        assertNotNull(poster);
+        assertSame(poster,image(view,ID));
+        assertNull(request());
+        saver(false);
+        assertSame(poster,image(view,ID));
+        assertTrue("motion was not decoded in battery saver",(boolean)ReflectionHelpers.getField(request(),"animate"));
+    }
+
+    @Test public void reusedMessageTextDoesNotKeepAnAbandonedMotionDownload(){
+        assertNull(image(view,ID));
+        TextView plain=joinFromMessageText();
+        plain.setText("другое сообщение");
+        view.setVisibility(View.GONE);
+        assertTrue((boolean)ReflectionHelpers.getField(request(),"cancelled"));
     }
 
     @Test public void videoEmojiUsesDifferentFramesAndKeepsAVisiblePoster() throws Exception {
