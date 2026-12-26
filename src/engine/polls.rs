@@ -21,7 +21,7 @@ impl Polls {
 // A formatted spoiler is never copied into the row or into its revision.
 fn visible_text(text: &V) -> String {
     if has_spoiler(text) {
-        "Спойлер".into()
+        tr!("Спойлер", "Spoiler").into()
     } else {
         clip(s(&text["text"]), 1024)
     }
@@ -35,13 +35,16 @@ pub(crate) fn apply(row: &mut V, c: &V) {
         return;
     }
     if row["ephemeral"] == true || row["timed"] == true || c["is_secret"] == true {
-        row["text"] = json!("Исчезающее сообщение · просмотр недоступен");
+        row["text"] = json!(tr!(
+            "Исчезающее сообщение · просмотр недоступен",
+            "Disappearing message · preview unavailable"
+        ));
         row["textStart"] = V::Null;
         row["entities"] = json!([]);
         return;
     }
     if c["has_spoiler"] == true {
-        row["text"] = json!("Опрос · Спойлер");
+        row["text"] = json!(tr!("Опрос · Спойлер", "Poll · Spoiler"));
         row["textStart"] = V::Null;
         row["entities"] = json!([]);
         return;
@@ -93,19 +96,26 @@ pub(crate) fn apply(row: &mut V, c: &V) {
     }
     let restriction = &p["vote_restriction_reason"];
     let reason = match ty(restriction) {
-        "pollVoteRestrictionReasonClosed" => "Опрос закрыт",
-        "pollVoteRestrictionReasonYetUnsent" => "Опрос ещё не отправлен",
-        "pollVoteRestrictionReasonScheduled" => "Запланированный опрос",
-        "pollVoteRestrictionReasonCountryRestricted" => "Недоступно в вашей стране",
-        "pollVoteRestrictionReasonMembershipRequired" => "Нужно дольше состоять в чате",
-        _ => "Голосование недоступно",
+        "pollVoteRestrictionReasonClosed" => tr!("Опрос закрыт", "Poll closed"),
+        "pollVoteRestrictionReasonYetUnsent" => {
+            tr!("Опрос ещё не отправлен", "Poll hasn't been sent yet")
+        }
+        "pollVoteRestrictionReasonScheduled" => tr!("Запланированный опрос", "Scheduled poll"),
+        "pollVoteRestrictionReasonCountryRestricted" => {
+            tr!("Недоступно в вашей стране", "Unavailable in your country")
+        }
+        "pollVoteRestrictionReasonMembershipRequired" => tr!(
+            "Нужно дольше состоять в чате",
+            "You need to be a member of the chat longer"
+        ),
+        _ => tr!("Голосование недоступно", "Voting unavailable"),
     };
     let hidden =
         has_spoiler(&p["question"]) || array(&p["options"]).iter().any(|o| has_spoiler(&o["text"]));
     let restricted = !restriction.is_null() || !order_ok || n(&p["id"]) == 0 || hidden;
     let mut card = json!({"id":p["id"],"question":question,"options":options,"order":order,
         "closed":p["is_closed"] == true,"restricted":restricted,
-        "reason":if hidden {"Варианты скрыты спойлером"} else if restricted {reason} else {""},
+        "reason":if hidden {tr!("Варианты скрыты спойлером", "Options hidden by spoiler")} else if restricted {reason} else {""},
         "multiple":p["allows_multiple_answers"] == true,"revote":p["allows_revoting"] == true,
         "quiz":quiz,"anonymous":p["is_anonymous"] == true,"results":results});
     if results {
@@ -125,10 +135,10 @@ pub(crate) fn apply(row: &mut V, c: &V) {
         .hash(&mut revision);
     card["key"] = json!(revision.finish().to_string());
     let kind = match (quiz, card["anonymous"] == true) {
-        (true, true) => "Анонимная викторина",
-        (true, false) => "Публичная викторина",
-        (false, true) => "Анонимный опрос",
-        (false, false) => "Публичный опрос",
+        (true, true) => tr!("Анонимная викторина", "Anonymous quiz"),
+        (true, false) => tr!("Публичная викторина", "Public quiz"),
+        (false, true) => tr!("Анонимный опрос", "Anonymous poll"),
+        (false, false) => tr!("Публичный опрос", "Public poll"),
     };
     let mut label = format!("{kind} · {question}");
     for &i in &order {
@@ -144,9 +154,13 @@ pub(crate) fn apply(row: &mut V, c: &V) {
         }
     }
     if card["closed"] == true {
-        label.push_str("\nОпрос закрыт");
+        label.push_str(tr!("\nОпрос закрыт", "\nPoll closed"));
     } else if results {
-        label.push_str(&format!("\nГолосов: {}", n(&card["total"])));
+        label.push_str(&tr_format!(
+            "\nГолосов: {}",
+            "\nVotes: {}",
+            n(&card["total"])
+        ));
     }
     row["poll"] = card;
     row["text"] = json!(label);
@@ -345,7 +359,7 @@ impl Engine {
                 .is_some_and(|r| s(&r["poll"]["key"]) == key);
             self.polls.votes.remove(&(chat, id));
             if active && same && ty(u) == "error" {
-                self.error("Не удалось проголосовать");
+                self.error(tr!("Не удалось проголосовать", "Couldn't vote"));
             }
         }
     }

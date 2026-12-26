@@ -121,6 +121,7 @@ final class Vault {
         File dir = new File(app.getNoBackupFilesDir(), "account-" + slot);
         return new JSONObject(credentials.toString()).put("cmd", "start").put("key", read(name))
                 .put("dir", dir.getAbsolutePath()).put("lang", Locale.getDefault().getLanguage())
+                .put("uiLanguage", Texts.code())
                 .put("model", Build.MODEL).put("system", "Android " + Build.VERSION.RELEASE);
     }
 }

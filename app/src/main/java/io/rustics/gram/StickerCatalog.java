@@ -61,15 +61,15 @@ final class StickerCatalog {
         if(!current())return;
         section=name;query=text;offset=start;
         selected=null;
-        show(new AlertDialog.Builder(host).setTitle("Каталог наборов").setMessage("Загрузка…")
-            .setNegativeButton("Закрыть",null));
+        show(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_sticker_pack_catalog)).setMessage(Texts.get(R.string.ui_loading))
+            .setNegativeButton(Texts.get(R.string.ui_close),null));
         request(name,text,start,"",false,false);
     }
 
     private void preview(String id){
         if(!current())return;
-        show(new AlertDialog.Builder(host).setTitle("Просмотр набора").setMessage("Загрузка…")
-            .setNegativeButton("Закрыть",null));
+        show(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_view_set)).setMessage(Texts.get(R.string.ui_loading))
+            .setNegativeButton(Texts.get(R.string.ui_close),null));
         request("preview","",0,id,false,false);
     }
 
@@ -97,10 +97,10 @@ final class StickerCatalog {
             return;
         }
         if(!event.optBoolean("ok")){
-            show(new AlertDialog.Builder(host).setTitle("Каталог наборов")
-                .setMessage(event.optBoolean("offline")?"Нет подключения":"Не удалось загрузить наборы")
-                .setPositiveButton("Обновить",(d,i)->list(section,query,offset))
-                .setNegativeButton("Закрыть",null));
+            show(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_sticker_pack_catalog))
+                .setMessage(event.optBoolean("offline")?Texts.get(R.string.ui_no_connection):Texts.get(R.string.ui_couldnt_load_sets))
+                .setPositiveButton(Texts.get(R.string.ui_refresh),(d,i)->list(section,query,offset))
+                .setNegativeButton(Texts.get(R.string.ui_close),null));
             return;
         }
         if(action.equals("preview")){
@@ -125,15 +125,15 @@ final class StickerCatalog {
         boolean more=section.equals("trending") && offset+sets.length()<total && sets.length()>0;
         String[] labels=new String[sets.length()+(more?1:0)];
         for(int i=0;i<sets.length();i++)labels[i]=sets.optJSONObject(i).optString("title");
-        if(more)labels[sets.length()]="Далее";
-        String title=section.equals("installed")?"Установленные наборы":
-            section.equals("trending")?"Новые наборы":"Результаты поиска";
+        if(more)labels[sets.length()]=Texts.get(R.string.ui_next);
+        String title=section.equals("installed")?Texts.get(R.string.ui_installed_packs):
+            section.equals("trending")?Texts.get(R.string.ui_new_sets):Texts.get(R.string.ui_search_results);
         AlertDialog.Builder b=new AlertDialog.Builder(host).setTitle(title)
-            .setPositiveButton("Поиск",(d,i)->search())
-            .setNeutralButton(section.equals("trending")?"Установленные":"Новые",(d,i)->{
+            .setPositiveButton(Texts.get(R.string.ui_search_2),(d,i)->search())
+            .setNeutralButton(section.equals("trending")?Texts.get(R.string.ui_installed):Texts.get(R.string.ui_new),(d,i)->{
                 if(current())list(section.equals("trending")?"installed":"trending","",0);
-            }).setNegativeButton("Закрыть",null);
-        if(labels.length==0)b.setMessage("Наборы не найдены");
+            }).setNegativeButton(Texts.get(R.string.ui_close),null);
+        if(labels.length==0)b.setMessage(Texts.get(R.string.ui_no_packs_found));
         else b.setItems(labels,(d,i)->{
             if(!current())return;
             if(i==sets.length())list("trending","",offset+sets.length());
@@ -146,14 +146,14 @@ final class StickerCatalog {
         if(!current())return;
         android.widget.EditText input=new android.widget.EditText(host);
         input.setSingleLine(true);
-        input.setHint("Название набора");
+        input.setHint(Texts.get(R.string.ui_set_name));
         input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(64)});
         input.setText(query);
-        show(new AlertDialog.Builder(host).setTitle("Поиск наборов").setView(input)
-            .setPositiveButton("Найти",(d,i)->{
+        show(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_search_packs)).setView(input)
+            .setPositiveButton(Texts.get(R.string.ui_find),(d,i)->{
                 String text=input.getText().toString().trim();
                 if(current() && !text.isEmpty())list("search",text,0);
-            }).setNegativeButton("Назад",(d,i)->showList()));
+            }).setNegativeButton(Texts.get(R.string.ui_back),(d,i)->showList()));
     }
 
     private void showPreview(){
@@ -168,10 +168,10 @@ final class StickerCatalog {
         boolean installed=selected.optBoolean("installed");
         String id=selected.optString("id");
         AlertDialog.Builder b=new AlertDialog.Builder(host).setTitle(selected.optString("title"))
-            .setPositiveButton(installed?"Удалить набор":"Установить набор",(d,i)->confirm(id,!installed))
-            .setNeutralButton("Назад",(d,i)->list(section,query,offset))
-            .setNegativeButton("Закрыть",null);
-        if(labels.length==0)b.setMessage("В наборе нет элементов");
+            .setPositiveButton(installed?Texts.get(R.string.ui_remove_set):Texts.get(R.string.ui_install_pack),(d,i)->confirm(id,!installed))
+            .setNeutralButton(Texts.get(R.string.ui_back),(d,i)->list(section,query,offset))
+            .setNegativeButton(Texts.get(R.string.ui_close),null);
+        if(labels.length==0)b.setMessage(Texts.get(R.string.ui_the_set_is_empty));
         else b.setItems(labels,(d,i)->{
             if(!current())return;
             showItem(items.optJSONObject(i));
@@ -196,10 +196,10 @@ final class StickerCatalog {
         fallback.setGravity(Gravity.CENTER);
         body.addView(fallback,new LinearLayout.LayoutParams(-1,height));
         boolean custom=kind.equals("emoji");
-        show(new AlertDialog.Builder(host).setTitle("Просмотр").setView(body)
-            .setPositiveButton(custom?"Вставить":"Отправить",(d,i)->{
+        show(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_preview)).setView(body)
+            .setPositiveButton(custom?Texts.get(R.string.ui_paste):Texts.get(R.string.ui_send),(d,i)->{
                 if(current() && room.canSelectCatalogItem(custom))room.selectCatalogItem(item,custom);
-            }).setNegativeButton("Назад",(d,i)->showPreview()));
+            }).setNegativeButton(Texts.get(R.string.ui_back),(d,i)->showPreview()));
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(room.canSelectCatalogItem(custom));
         action="asset";token=++nextToken;
         host.cmd("stickerCatalog","action","asset","kind",kind,"chat",room.id,
@@ -208,14 +208,14 @@ final class StickerCatalog {
 
     private void confirm(String id,boolean install){
         if(!current() || selected==null || !id.equals(selected.optString("id")))return;
-        show(new AlertDialog.Builder(host).setTitle(install?"Установить набор?":"Удалить набор?")
+        show(new AlertDialog.Builder(host).setTitle(install?Texts.get(R.string.ui_install_pack_2):Texts.get(R.string.ui_remove_set_2))
             .setMessage(selected.optString("title"))
-            .setPositiveButton(install?"Установить":"Удалить",(d,i)->{
+            .setPositiveButton(install?Texts.get(R.string.ui_install):Texts.get(R.string.ui_delete),(d,i)->{
                 if(!current() || selected==null || !id.equals(selected.optString("id")))return;
-                show(new AlertDialog.Builder(host).setTitle("Изменение набора").setMessage("Подождите…")
-                    .setNegativeButton("Закрыть",null));
+                show(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_editing_set)).setMessage(Texts.get(R.string.ui_please_wait))
+                    .setNegativeButton(Texts.get(R.string.ui_close),null));
                 request("change","",0,id,install,true);
-            }).setNegativeButton("Отмена",(d,i)->showPreview()));
+            }).setNegativeButton(Texts.get(R.string.ui_cancel),(d,i)->showPreview()));
     }
 
     void close(){

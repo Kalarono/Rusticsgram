@@ -34,7 +34,14 @@ impl Engine {
                 .iter()
                 .any(|id| self.history.rows[id]["spoiler"] == true)
         {
-            self.selection_result(batch.token, "Не все сообщения можно скопировать", None);
+            self.selection_result(
+                batch.token,
+                tr!(
+                    "Не все сообщения можно скопировать",
+                    "Not all messages can be copied"
+                ),
+                None,
+            );
             return;
         }
         // Keep both the JNI event and the Android clipboard transaction bounded.
@@ -51,7 +58,10 @@ impl Engine {
             if text.len() + part.len() + usize::from(!text.is_empty()) > 192 * 1024 {
                 self.selection_result(
                     batch.token,
-                    "Слишком много текста. Выберите меньше сообщений",
+                    tr!(
+                        "Слишком много текста. Выберите меньше сообщений",
+                        "Too much text. Select fewer messages"
+                    ),
                     None,
                 );
                 return;
@@ -62,7 +72,14 @@ impl Engine {
             text.push_str(part);
         }
         if text.is_empty() {
-            self.selection_result(batch.token, "В выбранных сообщениях нет текста", None);
+            self.selection_result(
+                batch.token,
+                tr!(
+                    "В выбранных сообщениях нет текста",
+                    "Selected messages contain no text"
+                ),
+                None,
+            );
         } else {
             self.selection_result(batch.token, "", Some(text));
         }
@@ -84,7 +101,13 @@ impl Engine {
         // A background app may receive a result, but must never start a new mutation.
         if let Some(batch) = self.selection.take_if(|batch| !batch.submitted) {
             if matches!(batch.action, Action::Forward(_) | Action::Delete(_)) {
-                self.selection_receipt(batch.token, "Действие отменено до отправки запроса");
+                self.selection_receipt(
+                    batch.token,
+                    tr!(
+                        "Действие отменено до отправки запроса",
+                        "Action canceled before the request was sent"
+                    ),
+                );
             }
         }
     }
@@ -125,7 +148,10 @@ impl Engine {
                 self.last_selection_token = token;
                 self.selection_result(
                     token,
-                    "Дождитесь ответа Telegram на предыдущее действие",
+                    tr!(
+                        "Дождитесь ответа Telegram на предыдущее действие",
+                        "Wait for Telegram to respond to the previous action"
+                    ),
                     None,
                 );
             }
@@ -171,7 +197,14 @@ impl Engine {
         self.last_selection_token = token;
         self.selection = None;
         if !self.selectable(&ids) || ids.windows(2).any(|p| p[0] == p[1]) {
-            self.selection_result(token, "Выбранные сообщения изменились", None);
+            self.selection_result(
+                token,
+                tr!(
+                    "Выбранные сообщения изменились",
+                    "Selected messages changed"
+                ),
+                None,
+            );
             return;
         }
         self.selection_serial += 1;
@@ -224,7 +257,14 @@ impl Engine {
             {
                 self.forward_selection(batch, target);
             } else {
-                self.selection_result(batch.token, "Пересылка в этот чат недоступна", None);
+                self.selection_result(
+                    batch.token,
+                    tr!(
+                        "Пересылка в этот чат недоступна",
+                        "Forwarding to this chat is unavailable"
+                    ),
+                    None,
+                );
             }
             return;
         }
@@ -237,20 +277,41 @@ impl Engine {
         }
         if ty(u) != "messageProperties" {
             self.selection = None;
-            self.selection_result(token, "Не удалось проверить права на сообщения", None);
+            self.selection_result(
+                token,
+                tr!(
+                    "Не удалось проверить права на сообщения",
+                    "Couldn't check message permissions"
+                ),
+                None,
+            );
             return;
         }
         let protected = protected_message(u);
         if batch.action == Action::Copy && (u["can_be_copied"] != true || protected) {
             self.selection = None;
-            self.selection_result(token, "Не все сообщения можно скопировать", None);
+            self.selection_result(
+                token,
+                tr!(
+                    "Не все сообщения можно скопировать",
+                    "Not all messages can be copied"
+                ),
+                None,
+            );
             return;
         }
         if matches!(batch.action, Action::Forward(_))
             && (u["can_be_forwarded"] != true || protected)
         {
             self.selection = None;
-            self.selection_result(token, "Не все сообщения можно переслать", None);
+            self.selection_result(
+                token,
+                tr!(
+                    "Не все сообщения можно переслать",
+                    "Not all messages can be forwarded"
+                ),
+                None,
+            );
             return;
         }
         batch.local &= u["can_be_deleted_only_for_self"] == true;
@@ -264,7 +325,14 @@ impl Engine {
     fn selection_checked(&mut self, mut batch: Selection) {
         let token = batch.token;
         if !self.selectable(&batch.ids) {
-            self.selection_result(token, "Выбранные сообщения изменились", None);
+            self.selection_result(
+                token,
+                tr!(
+                    "Выбранные сообщения изменились",
+                    "Selected messages changed"
+                ),
+                None,
+            );
             return;
         }
         match batch.action {
@@ -272,11 +340,19 @@ impl Engine {
             Action::Forward(target) => {
                 let destination = self.forward_destination(target);
                 if !self.export_allowed() || destination.is_none() {
-                    self.selection_result(token, "Пересылка недоступна", None);
+                    self.selection_result(
+                        token,
+                        tr!("Пересылка недоступна", "Forwarding unavailable"),
+                        None,
+                    );
                 } else if !destination.is_some_and(recipients::is_group_or_channel) {
                     self.forward_selection(batch, target);
                 } else if self.me == 0 {
-                    self.selection_result(token, "Пересылка недоступна", None);
+                    self.selection_result(
+                        token,
+                        tr!("Пересылка недоступна", "Forwarding unavailable"),
+                        None,
+                    );
                 } else {
                     self.send(json!({"@type":"getChatMember","chat_id":target,
                         "member_id":{"@type":"messageSenderUser","user_id":self.me},
@@ -293,7 +369,10 @@ impl Engine {
                 if (revoke && !batch.all) || (!revoke && !batch.local) {
                     self.selection_result(
                         token,
-                        "Не все сообщения можно удалить этим способом",
+                        tr!(
+                            "Не все сообщения можно удалить этим способом",
+                            "Not all messages can be deleted this way"
+                        ),
                         None,
                     );
                     return;
@@ -323,7 +402,7 @@ impl Engine {
             let error = if ty(u) == "ok" {
                 ""
             } else {
-                "Удаление не подтверждено"
+                tr!("Удаление не подтверждено", "Deletion wasn't confirmed")
             };
             self.selection_receipt(batch.token, error);
             return;

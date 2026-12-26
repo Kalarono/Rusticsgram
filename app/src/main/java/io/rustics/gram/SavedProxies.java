@@ -49,7 +49,7 @@ final class SavedProxies {
         offset=0;
         token=SERIAL.incrementAndGet();
         operation=server==null?"list":"save";
-        busy(server==null?"Загрузка списка…":"Сохранение прокси…");
+        busy(server==null?Texts.get(R.string.ui_loading_list):Texts.get(R.string.ui_saving_proxy));
         if(server==null)host.cmd("savedProxies","action","list","token",token);
         else host.cmd("savedProxies","action","save","token",token,"host",server,"port",port,"secret",secret);
     }
@@ -103,8 +103,8 @@ final class SavedProxies {
 
     private void busy(String text){
         waiting=true;
-        heading("Сохранённые прокси",text);
-        button("Закрыть",this::close);
+        heading(Texts.get(R.string.ui_saved_proxies),text);
+        button(Texts.get(R.string.ui_close),this::close);
     }
 
     private static String label(JSONObject row){
@@ -122,12 +122,12 @@ final class SavedProxies {
         if(rows==null)rows=new JSONArray();
         String reason=event.optString("reason"),status="";
         if(!reason.isEmpty())status=ConnectionDiagnostics.reason(reason);
-        else if("save".equals(operation))status="Прокси сохранён. Способ подключения не изменился.";
+        else if("save".equals(operation))status=Texts.get(R.string.ui_proxy_saved_connection_method_unchanged);
         else if("ping".equals(operation) && !event.isNull("ms")){
             for(int i=0;i<rows.length();i++){
                 JSONObject row=rows.optJSONObject(i);
                 if(row!=null && row.optLong("id")==event.optLong("id")){
-                    status=label(row)+"\nЗадержка до Telegram · "+event.optLong("ms")+" мс";
+                    status=label(row)+Texts.get(R.string.ui_latency_to_telegram)+event.optLong("ms")+Texts.get(R.string.ui_ms);
                     break;
                 }
             }
@@ -137,41 +137,41 @@ final class SavedProxies {
 
     private void list(String status){
         if(offset>=rows.length())offset=Math.max(0,((rows.length()-1)/PAGE)*PAGE);
-        if(status.isEmpty() && rows.length()==0)status="В этом аккаунте ещё нет сохранённых прокси.";
-        heading("Сохранённые прокси",status);
+        if(status.isEmpty() && rows.length()==0)status=Texts.get(R.string.ui_this_account_has_no_saved_proxies_yet);
+        heading(Texts.get(R.string.ui_saved_proxies),status);
         for(int i=offset;i<Math.min(rows.length(),offset+PAGE);i++){
             JSONObject row=rows.optJSONObject(i);
-            if(row!=null)button((row.optBoolean("active")?"Включён · ":"")+label(row),()->choose(row));
+            if(row!=null)button((row.optBoolean("active")?Texts.get(R.string.ui_enabled):"")+label(row),()->choose(row));
         }
-        if(offset>0)button("Предыдущие",()->{offset-=PAGE;list("");});
-        if(offset+PAGE<rows.length())button("Следующие",()->{offset+=PAGE;list("");});
-        button("Обновить",()->show(null,null,null));
-        button("Добавить прокси",host::proxy);
-        button("Закрыть",this::close);
+        if(offset>0)button(Texts.get(R.string.ui_previous_2),()->{offset-=PAGE;list("");});
+        if(offset+PAGE<rows.length())button(Texts.get(R.string.ui_next_3),()->{offset+=PAGE;list("");});
+        button(Texts.get(R.string.ui_refresh),()->show(null,null,null));
+        button(Texts.get(R.string.ui_add_proxy),host::proxy);
+        button(Texts.get(R.string.ui_close),this::close);
     }
 
     private void choose(JSONObject row){
         boolean active=row.optBoolean("active"),web="Web".equals(row.optString("kind"));
-        heading(label(row),web?ConnectionDiagnostics.reason("unsupported"):active?"Включён":"Не используется");
-        if(!web)button("Проверить",()->act(row,"ping"));
-        if(active || !web)button(active?"Отключить":"Включить",()->act(row,active?"disable":"enable"));
-        button("Удалить",()->{
+        heading(label(row),web?ConnectionDiagnostics.reason("unsupported"):active?Texts.get(R.string.ui_enabled_2):Texts.get(R.string.ui_not_in_use));
+        if(!web)button(Texts.get(R.string.ui_check),()->act(row,"ping"));
+        if(active || !web)button(active?Texts.get(R.string.ui_disconnect):Texts.get(R.string.ui_enable),()->act(row,active?"disable":"enable"));
+        button(Texts.get(R.string.ui_delete),()->{
             long current=view;
-            confirmation=new AlertDialog.Builder(host).setTitle("Удалить прокси?")
-                .setMessage(label(row)+(active?"\nTelegram перейдёт на прямое подключение.":""))
-                .setNegativeButton("Отмена",null)
-                .setPositiveButton("Удалить",(d,w)->{
+            confirmation=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_remove_proxy))
+                .setMessage(label(row)+(active?Texts.get(R.string.ui_telegram_will_switch_to_a_direct_connection):""))
+                .setNegativeButton(Texts.get(R.string.ui_cancel),null)
+                .setPositiveButton(Texts.get(R.string.ui_delete),(d,w)->{
                     if(valid(current) && confirmation==d)act(row,"remove");
                 }).create();
             secure(confirmation);
             confirmation.show();
         });
-        button("К списку",()->list(""));
+        button(Texts.get(R.string.ui_back_to_list),()->list(""));
     }
 
     private void act(JSONObject row,String verb){
         operation=verb;
-        busy(verb.equals("ping")?"Проверка прокси…":"Обновление настроек…");
+        busy(verb.equals("ping")?Texts.get(R.string.ui_checking_proxy):Texts.get(R.string.ui_updating_settings));
         host.cmd("savedProxies","action",verb,"id",row.optLong("id"),"token",token,
                 "revision",revision,"confirmed",verb.equals("remove"));
     }

@@ -2983,3 +2983,67 @@ fn stale_secret_creation_does_not_replace_the_conversation_or_its_media() {
     assert!(!e.chats.contains_key(&91));
     assert!(e.requests.iter().all(|r| ty(r) != "getChatHistory"));
 }
+
+#[test]
+fn language_changes_local_labels_without_translating_telegram_content() {
+    let mut e = Engine::new(&json!({"uiLanguage":"en","lang":"ru"}));
+    let message = |content: V| json!({"@type":"message","id":9,"chat_id":77,"content":content});
+    assert_eq!(preview(&message(json!({"@type":"messagePhoto"}))), "Photo");
+    assert_eq!(
+        preview(&message(
+            json!({"@type":"messageText","text":{"text":"Фото"}})
+        )),
+        "Фото"
+    );
+    assert_eq!(
+        preview(&message(
+            json!({"@type":"messageDocument","document":{"file_name":"Фото"}})
+        )),
+        "File · Фото"
+    );
+    e.command(&json!({"cmd":"language","value":"ru"}));
+    assert_eq!(preview(&message(json!({"@type":"messagePhoto"}))), "Фото");
+    e.command(&json!({"cmd":"language","value":"en"}));
+    assert_eq!(
+        preview(&message(
+            json!({"@type":"messageVoiceNote","voice_note":{"duration":8}})
+        )),
+        "Voice message · 8 s"
+    );
+    e.command(&json!({"cmd":"language","value":"unknown"}));
+    assert_eq!(preview(&message(json!({"@type":"messagePhoto"}))), "Фото");
+}
+
+#[test]
+fn language_changes_cached_previews_and_keeps_secret_and_custom_names_private() {
+    let mut e = Engine::new(&json!({"uiLanguage":"ru"}));
+    let photo = json!({"content":{"@type":"messagePhoto","caption":{"text":"Фото"}}});
+    e.remember_chat(&json!({"id":7,"title":"Фото","last_message":photo}));
+    e.remember_chat(&json!({"id":8,"title":"Настройки","type":{"@type":"chatTypeSecret","secret_chat_id":1},"last_message":photo}));
+    e.remember_chat(
+        &json!({"id":9,"last_message":{"content":{"@type":"messageText","text":{"text":"Фото"}}}}),
+    );
+    e.command(&json!({"cmd":"language","value":"en"}));
+    assert_eq!(e.chats[&7]["text"], "Photo Фото");
+    assert_eq!(e.chats[&7]["title"], "Фото");
+    assert_eq!(e.chats[&8]["text"], "Secret chat");
+    assert_eq!(e.chats[&9]["text"], "Фото");
+    e.update(&json!({"@type":"updateChatLastMessage","chat_id":7,"last_message":{"content":{"@type":"messageText","text":{"text":"Photo"}}}}));
+    e.command(&json!({"cmd":"language","value":"ru"}));
+    assert_eq!(e.chats[&7]["text"], "Photo");
+    assert_eq!(e.chats[&8]["text"], "Секретный чат");
+    assert_eq!(e.chats[&9]["text"], "Фото");
+}
+
+#[test]
+fn language_reports_download_errors_in_the_correct_direction() {
+    let mut e = active();
+    e.command(&json!({"cmd":"language","value":"en"}));
+    e.update(
+        &json!({"@type":"error","code":400,"message":"FILE_NOT_FOUND",
+        "@extra":["download",e.media_token,{},0]}),
+    );
+    let events = e.flush();
+    let error = events.iter().find(|r| r["event"] == "error").unwrap();
+    assert_eq!(error["text"], "Couldn't download file");
+}

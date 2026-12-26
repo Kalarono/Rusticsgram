@@ -82,7 +82,7 @@ final class SecretMedia extends Dialog {
         LinearLayout content=ui.col();
         content.setBackgroundColor(Color.BLACK);
         content.setSaveFromParentEnabled(false);
-        label=ui.text("Загрузка вложения…",16,Color.WHITE,false);
+        label=ui.text(Texts.get(R.string.ui_uploading_attachment),16,Color.WHITE,false);
         label.setGravity(Gravity.CENTER);
         label.setMinHeight(ui.dp(48));
         ui.pad(label,12,8);
@@ -91,7 +91,7 @@ final class SecretMedia extends Dialog {
         preview.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         preview.setSaveFromParentEnabled(false);
         content.addView(preview,new LinearLayout.LayoutParams(FILL,0,1));
-        hold=ui.button("Удерживайте для просмотра",true,()->{});
+        hold=ui.button(Texts.get(R.string.ui_hold_to_view),true,()->{});
         hold.setTag("secret-hold");
         hold.setEnabled(false);
         hold.setFilterTouchesWhenObscured(true);
@@ -113,7 +113,7 @@ final class SecretMedia extends Dialog {
             return true;
         });
         content.addView(hold,FILL,WRAP);
-        content.addView(ui.button("Закрыть",false,this::dismiss),FILL,WRAP);
+        content.addView(ui.button(Texts.get(R.string.ui_close),false,this::dismiss),FILL,WRAP);
         setContentView(content);
     }
 
@@ -138,8 +138,8 @@ final class SecretMedia extends Dialog {
         if(!current() || !ready || !isShowing() || held)return;
         held=true;
         pressedAt=SystemClock.elapsedRealtime();
-        label.setText("Проверка таймера…");
-        hold.setText("Отпустите, чтобы закрыть");
+        label.setText(Texts.get(R.string.ui_checking_timer));
+        hold.setText(Texts.get(R.string.ui_release_to_close));
         send("hold");
         host.main.postDelayed(timeout,15000);
     }
@@ -170,7 +170,7 @@ final class SecretMedia extends Dialog {
                 if(ready)return;
                 ready=true;
                 host.main.removeCallbacks(timeout);
-                label.setText("Остаток времени проверяется при открытии. Отпустите, чтобы закрыть.");
+                label.setText(Texts.get(R.string.ui_time_remaining_is_checked_when_opened_release));
                 hold.setEnabled(true);
                 break;
             case "show":
@@ -227,7 +227,7 @@ final class SecretMedia extends Dialog {
         if(!active())return;
         long remaining=deadline-SystemClock.elapsedRealtime();
         if(remaining<=0){dismiss();return;}
-        label.setText("Осталось "+((remaining-1)/1000+1)+" с");
+        label.setText(Texts.get(R.string.ui_remaining)+((remaining-1)/1000+1)+Texts.get(R.string.ui_seconds_suffix));
         host.main.postDelayed(tick,Math.min(remaining,250L));
     }
 
@@ -267,7 +267,7 @@ final class SecretMedia extends Dialog {
                 preview.addView(video,new FrameLayout.LayoutParams(FILL,FILL,Gravity.CENTER));
                 break;
             case "audio":case "voice":
-                TextView text=host.ui.text("Воспроизведение аудио",18,Color.WHITE,false);
+                TextView text=host.ui.text(Texts.get(R.string.ui_audio_playback),18,Color.WHITE,false);
                 text.setGravity(Gravity.CENTER);
                 preview.addView(text,FILL,FILL);
                 play(file,null);
@@ -316,7 +316,7 @@ final class SecretMedia extends Dialog {
     private void fail(){
         boolean notify=current();
         dismiss();
-        if(notify)host.notice("Вложение недоступно или истёк таймер");
+        if(notify)host.notice(Texts.get(R.string.ui_attachment_unavailable_or_timer_expired));
     }
 
     @SuppressWarnings("deprecation")

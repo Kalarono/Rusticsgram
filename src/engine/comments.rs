@@ -104,7 +104,7 @@ impl Engine {
                         .get(&post)
                         .is_some_and(|row| row["pending"] != true && row["ephemeral"] != true)
                 {
-                    self.events.push(json!({"event":"commentError","token":token,"text":"Публикация недоступна"}));
+                    self.events.push(json!({"event":"commentError","token":token,"text":tr!("Публикация недоступна", "Posting unavailable")}));
                     return;
                 }
                 self.comments = Some(Thread::new(token, post));
@@ -197,12 +197,12 @@ impl Engine {
                 .chats
                 .get(&n(&sender["chat_id"]))
                 .map(|chat| s(&chat["title"]))
-                .unwrap_or("Канал"),
+                .unwrap_or(tr!("Канал", "Channel")),
             _ => self
                 .users
                 .get(&n(&sender["user_id"]))
                 .map(String::as_str)
-                .unwrap_or("Участник"),
+                .unwrap_or(tr!("Участник", "Member")),
         };
         let mut row = message(m, name);
         row["comments"] = V::Null;
@@ -246,9 +246,15 @@ impl Engine {
             }
             "commentCheck" | "commentThread" => {
                 let text = if ty(u) == "error" {
-                    "Не удалось открыть обсуждение"
+                    tr!(
+                        "Не удалось открыть обсуждение",
+                        "Couldn't open the discussion"
+                    )
                 } else {
-                    "Комментарии к этой публикации недоступны"
+                    tr!(
+                        "Комментарии к этой публикации недоступны",
+                        "Comments on this post are unavailable"
+                    )
                 };
                 self.events
                     .push(json!({"event":"commentError","token":token,"text":text}));

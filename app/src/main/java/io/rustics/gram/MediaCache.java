@@ -12,7 +12,6 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.HashMap;
-import java.util.Locale;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import static io.rustics.gram.Ui.FILL;
@@ -20,10 +19,10 @@ import static io.rustics.gram.Ui.WRAP;
 
 final class MediaCache {
     private static long next;
-    private static final String[][] TYPES={
-        {"photo","Фото и живые фото"},{"video","Видео"},{"gif","GIF"},{"audio","Музыка"},
-        {"voice","Голосовые сообщения"},{"round","Видеосообщения"},{"document","Документы"},
-        {"sticker","Стикеры"},{"preview","Миниатюры и аватары"},{"story","Истории"},{"other","Прочее"}
+    private final String[][] cacheTypes={
+        {"photo",Texts.get(R.string.ui_photos_and_live_photos)},{"video",Texts.get(R.string.ui_video)},{"gif","GIF"},{"audio",Texts.get(R.string.ui_music)},
+        {"voice",Texts.get(R.string.ui_voice_messages)},{"round",Texts.get(R.string.ui_video_messages)},{"document",Texts.get(R.string.ui_documents)},
+        {"sticker",Texts.get(R.string.ui_stickers)},{"preview",Texts.get(R.string.ui_thumbnails_and_avatars)},{"story",Texts.get(R.string.ui_stories)},{"other",Texts.get(R.string.ui_other)}
     };
     private final MainActivity host;
     private final Ui ui;
@@ -51,8 +50,8 @@ final class MediaCache {
         rows=ui.col();
         ui.pad(rows,16,8);
         scroll.addView(rows,FILL,WRAP);
-        dialog=new AlertDialog.Builder(host).setTitle("Данные и память").setView(scroll)
-                .setPositiveButton("Готово",null).show();
+        dialog=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_data_and_storage)).setView(scroll)
+                .setPositiveButton(Texts.get(R.string.ui_done),null).show();
         dialog.setOnDismissListener(d->{if(d==dialog)close();});
         read();
     }
@@ -79,7 +78,7 @@ final class MediaCache {
         if(!active())return;
         token=++next;
         snapshot=0;
-        busy("Считаем объём кэша…");
+        busy(Texts.get(R.string.ui_calculating_cache_size));
         host.cmd("cacheOpen","token",token);
     }
 
@@ -98,7 +97,7 @@ final class MediaCache {
             loading=false;
             rows.removeAllViews();
             text(event.optString("text"),16,ui.warning,false);
-            rows.addView(ui.button("Повторить",false,this::read),FILL,WRAP);
+            rows.addView(ui.button(Texts.get(R.string.ui_retry),false,this::read),FILL,WRAP);
             networks();
             return;
         }
@@ -107,15 +106,15 @@ final class MediaCache {
         snapshot=event.optLong("snapshot");
         data=event;
         rows.removeAllViews();
-        text("Кэш медиа · аккаунт "+slot,14,ui.accent,true);
+        text(Texts.get(R.string.ui_media_cache_account)+slot,14,ui.accent,true);
         text(bytes(data.optLong("total")),26,ui.ink,true);
         JSONObject items=event.optJSONObject("items");
-        if(items!=null)for(String[] type:TYPES){
+        if(items!=null)for(String[] type:cacheTypes){
             JSONObject usage=items.optJSONObject(type[0]);
             if(usage==null)continue;
             String title=type[1]+"\n"+bytes(usage.optLong("bytes"))+" · "+files(usage.optLong("count"));
             if(type[0].equals("other")){
-                text(title+"\nНе входит в ручную очистку",14,ui.muted,false);
+                text(title+Texts.get(R.string.ui_not_included_in_manual_clearing),14,ui.muted,false);
                 continue;
             }
             CheckBox box=new CheckBox(host);
@@ -134,7 +133,7 @@ final class MediaCache {
             rows.addView(box,FILL,WRAP);
         }
         if(!choices.isEmpty()){
-            clear=ui.button("Очистить выбранное",false,()->selection(true));
+            clear=ui.button(Texts.get(R.string.ui_clear_selected),false,()->selection(true));
             rows.addView(clear,FILL,WRAP);
             selection(false);
         }
@@ -153,7 +152,7 @@ final class MediaCache {
         long size=0;
         JSONArray types=new JSONArray();
         StringBuilder names=new StringBuilder();
-        for(String[] type:TYPES){
+        for(String[] type:cacheTypes){
             CheckBox box=choices.get(type[0]);
             if(box==null || !box.isChecked())continue;
             size+=data.optJSONObject("items").optJSONObject(type[0]).optLong("bytes");
@@ -164,18 +163,18 @@ final class MediaCache {
         String total=bytes(size);
         clear.setEnabled(any);
         clear.setTextColor(any?ui.warning:ui.muted);
-        clear.setText(any?"Очистить · "+total:"Очистить выбранное");
+        clear.setText(any?Texts.get(R.string.ui_clear)+total:Texts.get(R.string.ui_clear_selected));
         if(confirm && any)confirm(types,total,names);
     }
 
     private void confirm(JSONArray types,String total,CharSequence names){
-        String message="Аккаунт "+slot+" · "+total+"\n"+names+
-                "\n\nУдалятся локальные копии из кэша Telegram. Сообщения и отдельно сохранённые файлы останутся. Для повторной загрузки нужен доступ к сообщению.";
+        String message=Texts.get(R.string.ui_account)+slot+" · "+total+"\n"+names+
+                Texts.get(R.string.ui_local_copies_in_the_telegram_cache_will);
         long current=token,version=snapshot;
-        child=new AlertDialog.Builder(host).setTitle("Очистить кэш?").setMessage(message)
-                .setNegativeButton("Отмена",null).setPositiveButton("Очистить",(d,w)->{
+        child=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_clear_cache)).setMessage(message)
+                .setNegativeButton(Texts.get(R.string.ui_cancel),null).setPositiveButton(Texts.get(R.string.ui_clear_2),(d,w)->{
                     if(!active() || d!=child || current!=token || version!=snapshot || loading)return;
-                    busy("Очищаем кэш…");
+                    busy(Texts.get(R.string.ui_clearing_cache));
                     host.cmd("cacheClear","token",token,"snapshot",snapshot,"types",types,"confirmed",true);
                 }).show();
         ui.fitActions(child);
@@ -183,61 +182,59 @@ final class MediaCache {
     }
 
     private void limits(){
-        text("Автоматическая очистка",14,ui.accent,true);
-        limit("Лимит кэша","size",new long[]{0,262144,524288,1048576,2097152},
-                new String[]{"По умолчанию · 100 МиБ","256 МиБ","512 МиБ","1 ГиБ","2 ГиБ"});
-        limit("Срок хранения","age",new long[]{0,86400,259200,604800,2592000},
-                new String[]{"По умолчанию · 23 часа","1 день","3 дня","7 дней","30 дней"});
-        text("TDLib периодически удаляет старые файлы. Срок отсчитывается от последнего доступа. Размер кэша может временно превышать лимит.",14,ui.muted,false);
+        text(Texts.get(R.string.ui_automatic_cleanup),14,ui.accent,true);
+        limit(Texts.get(R.string.ui_cache_limit),"size",new long[]{0,262144,524288,1048576,2097152},
+                new String[]{Texts.get(R.string.ui_default_100_mib),Texts.get(R.string.ui_256_mib),Texts.get(R.string.ui_512_mib),Texts.get(R.string.ui_1_gib),Texts.get(R.string.ui_2_gib)});
+        limit(Texts.get(R.string.ui_keep_for),"age",new long[]{0,86400,259200,604800,2592000},
+                new String[]{Texts.get(R.string.ui_default_23_hours),Texts.get(R.string.ui_1_day),Texts.get(R.string.ui_3_days),Texts.get(R.string.ui_7_days),Texts.get(R.string.ui_30_days)});
+        text(Texts.get(R.string.ui_tdlib_periodically_deletes_old_files_age_is),14,ui.muted,false);
     }
 
     private void limit(String title,String field,long[] values,String[] labels){
         long value=data.optLong(field);
         int index=-1;
         for(int i=0;i<values.length;i++)if(value==values[i])index=i;
-        String summary=index>=0?labels[index]:value+(field.equals("age")?" с":" КиБ");
+        String summary=index>=0?labels[index]:value+(field.equals("age")?Texts.get(R.string.ui_seconds_suffix):Texts.get(R.string.ui_kib));
         final int selected=index;
         AppSettings.addRow(ui,rows,title,summary,ui.ink,()->{
             if(!active() || loading)return;
-            child=new AlertDialog.Builder(host).setTitle(title).setNegativeButton("Отмена",null)
+            child=new AlertDialog.Builder(host).setTitle(title).setNegativeButton(Texts.get(R.string.ui_cancel),null)
                     .setSingleChoiceItems(labels,selected,(d,i)->{
                         d.dismiss();
                         if(!active() || d!=child || loading || selected==i)return;
-                        busy("Сохраняем лимит…");
+                        busy(Texts.get(R.string.ui_saving_limit));
                         host.cmd("cacheLimit","token",token,"snapshot",snapshot,"field",field,"value",values[i]);
                     }).show();
         });
     }
 
     private void networks(){
-        text("Автозагрузка вложений",14,ui.accent,true);
+        text(Texts.get(R.string.ui_auto_download_attachments),14,ui.accent,true);
         profiles=ui.col();
         rows.addView(profiles,FILL,WRAP);
         refreshProfiles();
-        text("Только для входящих сообщений на экране. В роуминге, через VPN и в сетях Wi-Fi с лимитом трафика автозагрузка отключена. Миниатюры и открытие по нажатию работают отдельно.",14,ui.muted,false);
+        text(Texts.get(R.string.ui_only_for_incoming_messages_on_screen_auto),14,ui.muted,false);
     }
 
     void refreshProfiles(){
         if(!active() || profiles==null)return;
         profiles.removeAllViews();
         for(boolean wifi:new boolean[]{true,false}){
-            AppSettings.addRow(ui,profiles,wifi?"Wi-Fi":"Мобильная сеть",downloads.summary(wifi),ui.ink,
+            AppSettings.addRow(ui,profiles,wifi?"Wi-Fi":Texts.get(R.string.ui_mobile_data),downloads.summary(wifi),ui.ink,
                     ()->downloads.edit(wifi,this::refreshProfiles));
         }
     }
 
     private static String files(long count){
-        long last=count%10, pair=count%100;
-        if(pair>=11 && pair<=14)return count+" файлов";
-        return count+(last==1?" файл":last>=2 && last<=4?" файла":" файлов");
+        return Texts.quantity(R.plurals.cache_files,count);
     }
 
     static String bytes(long value){
-        if(value<1024)return value+" Б";
+        if(value<1024)return value+Texts.get(R.string.ui_b);
         long unit=1024;
-        String suffix=" КиБ";
-        if(value>=1024*1024){unit=1024*1024;suffix=" МиБ";}
-        if(value>=1024L*1024*1024){unit=1024L*1024*1024;suffix=" ГиБ";}
-        return (value%unit==0?Long.toString(value/unit):String.format(Locale.getDefault(),"%.1f",(double)value/unit))+suffix;
+        String suffix=Texts.get(R.string.ui_kib);
+        if(value>=1024*1024){unit=1024*1024;suffix=Texts.get(R.string.ui_mib);}
+        if(value>=1024L*1024*1024){unit=1024L*1024*1024;suffix=Texts.get(R.string.ui_gib);}
+        return (value%unit==0?Long.toString(value/unit):String.format(Texts.locale(),"%.1f",(double)value/unit))+suffix;
     }
 }

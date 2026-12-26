@@ -178,7 +178,10 @@ impl Engine {
                     .last()
                     .filter(|r| state.requests_more && Some(r.id) == c["id"].as_u64())
                 else {
-                    return self.community_error("Страница заявок устарела. Обновите список.");
+                    return self.community_error(tr!(
+                        "Страница заявок устарела. Обновите список.",
+                        "The request page is outdated. Refresh the list."
+                    ));
                 };
                 let offset = last.raw.clone();
                 self.community_send(
@@ -197,7 +200,10 @@ impl Engine {
                     .last()
                     .filter(|l| state.more && l.id == c["id"].as_u64().unwrap_or(0) && l.date > 0)
                 else {
-                    return self.community_error("Страница приглашений устарела. Обновите список.");
+                    return self.community_error(tr!(
+                        "Страница приглашений устарела. Обновите список.",
+                        "Invite page is outdated. Refresh the list."
+                    ));
                 };
                 self.community_send(
                     json!({"@type":"getChatInviteLinks","chat_id":self.chat,
@@ -214,7 +220,10 @@ impl Engine {
                     .iter()
                     .find(|l| Some(l.id) == c["id"].as_u64())
                 else {
-                    return self.community_error("Приглашение устарело. Обновите список.");
+                    return self.community_error(tr!(
+                        "Приглашение устарело. Обновите список.",
+                        "Invite expired. Refresh the list."
+                    ));
                 };
                 self.community_send(
                     json!({"@type":"getChatInviteLink","chat_id":self.chat,
@@ -226,11 +235,14 @@ impl Engine {
                 if self.community.invites.page == 0
                     || c["page"].as_u64() != Some(self.community.invites.page)
                 {
-                    return self.community_error("Страница приглашений устарела. Обновите список.");
+                    return self.community_error(tr!(
+                        "Страница приглашений устарела. Обновите список.",
+                        "Invite page is outdated. Refresh the list."
+                    ));
                 }
                 let Some((name, expires, limit, approval)) = invite_form(c, None) else {
                     return self.community_error(
-                        "Проверьте название, срок и лимит. Для заявок лимит должен быть выключен.",
+                        tr!("Проверьте название, срок и лимит. Для заявок лимит должен быть выключен.", "Check the name, expiration and limit. Disable the limit for join requests."),
                     );
                 };
                 self.community_send(json!({"@type":"createChatInviteLink","chat_id":self.chat,
@@ -245,13 +257,16 @@ impl Engine {
                     .iter()
                     .find(|l| Some(l.id) == c["id"].as_u64() && l.data["editable"] == true)
                 else {
-                    return self.community_error("Эту ссылку нельзя изменить. Обновите список.");
+                    return self.community_error(tr!(
+                        "Эту ссылку нельзя изменить. Обновите список.",
+                        "This link can't be edited. Refresh the list."
+                    ));
                 };
                 let Some((name, expires, limit, approval)) =
                     invite_form(c, Some(n(&link.data["expires"])))
                 else {
                     return self.community_error(
-                        "Проверьте название, срок и лимит. Для заявок лимит должен быть выключен.",
+                        tr!("Проверьте название, срок и лимит. Для заявок лимит должен быть выключен.", "Check the name, expiration and limit. Disable the limit for join requests."),
                     );
                 };
                 self.community_send(
@@ -273,9 +288,10 @@ impl Engine {
                     let ticket = c["ticket"].as_u64().map(|t| (id, t));
                     let stored = self.community.invites.confirm.take();
                     if ticket.is_none() || stored != ticket {
-                        return self.community_error(
+                        return self.community_error(tr!(
                             "Подтверждение устарело. Откройте приглашение снова.",
-                        );
+                            "Confirmation expired. Open the invite again."
+                        ));
                     }
                 }
                 let Some(link) = self
@@ -285,7 +301,10 @@ impl Engine {
                     .iter()
                     .find(|l| l.id == id && l.data["revocable"] == true)
                 else {
-                    return self.community_error("Эту ссылку нельзя отозвать. Обновите список.");
+                    return self.community_error(tr!(
+                        "Эту ссылку нельзя отозвать. Обновите список.",
+                        "This link can't be revoked. Refresh the list."
+                    ));
                 };
                 self.community_send(
                     json!({"@type":"getChatInviteLink","chat_id":self.chat,
@@ -296,7 +315,10 @@ impl Engine {
             "inviteApprove" | "inviteDecline" => {
                 let id = c["id"].as_u64().unwrap_or(0);
                 if !self.community.invites.requests.iter().any(|r| r.id == id) {
-                    return self.community_error("Заявка устарела. Обновите список.");
+                    return self.community_error(tr!(
+                        "Заявка устарела. Обновите список.",
+                        "Request expired. Refresh the list."
+                    ));
                 }
                 let approve = s(&c["action"]) == "inviteApprove";
                 let ticket = self.community_serial;
@@ -313,8 +335,10 @@ impl Engine {
                     || stored != Some((id, ticket.unwrap_or(0), approve.unwrap_or(false)))
                     || !self.community.invites.requests.iter().any(|r| r.id == id)
                 {
-                    return self
-                        .community_error("Подтверждение заявки устарело. Откройте её снова.");
+                    return self.community_error(tr!(
+                        "Подтверждение заявки устарело. Откройте её снова.",
+                        "Request confirmation expired. Open it again."
+                    ));
                 }
                 let offset = self
                     .community
@@ -342,7 +366,10 @@ impl Engine {
         match pending {
             Pending::Links { append } => {
                 if ty(u) != "chatInviteLinks" {
-                    return self.community_error("Не удалось получить приглашения.");
+                    return self.community_error(tr!(
+                        "Не удалось получить приглашения.",
+                        "Couldn't get invites."
+                    ));
                 }
                 if !append {
                     self.community.invites.links.clear();
@@ -393,7 +420,10 @@ impl Engine {
             }
             Pending::Copy { id } => {
                 let Some(link) = verified(&self.community.invites, id, u, self.me) else {
-                    return self.community_error("Приглашение устарело. Обновите список.");
+                    return self.community_error(tr!(
+                        "Приглашение устарело. Обновите список.",
+                        "Invite expired. Refresh the list."
+                    ));
                 };
                 self.community_event(json!({"kind":"inviteCopy","id":id,"url":link.url}));
             }
@@ -404,9 +434,10 @@ impl Engine {
                     || u["is_revoked"] != false
                     || !invite_url(s(&u["invite_link"]))
                 {
-                    return self.community_error(
+                    return self.community_error(tr!(
                         "Не удалось подтвердить создание. Обновите список приглашений.",
-                    );
+                        "Couldn't confirm creation. Refresh the invite list."
+                    ));
                 }
                 self.community.invites = Default::default();
                 self.community_event(json!({"kind":"inviteCreated"}));
@@ -421,7 +452,10 @@ impl Engine {
                 let Some(link) = verified(&self.community.invites, id, u, self.me)
                     .filter(|l| l.data["editable"] == true && unchanged(l, u))
                 else {
-                    return self.community_error("Приглашение изменилось. Обновите список.");
+                    return self.community_error(tr!(
+                        "Приглашение изменилось. Обновите список.",
+                        "Invite changed. Refresh the list."
+                    ));
                 };
                 let url = link.url.clone();
                 self.community.invites = Default::default();
@@ -438,8 +472,10 @@ impl Engine {
                     || n(&u["creator_user_id"]) != self.me
                     || u["is_revoked"] != false
                 {
-                    return self
-                        .community_error("Не удалось подтвердить изменение. Обновите список.");
+                    return self.community_error(tr!(
+                        "Не удалось подтвердить изменение. Обновите список.",
+                        "Couldn't confirm the change. Refresh the list."
+                    ));
                 }
                 self.community_event(json!({"kind":"inviteEdited"}));
             }
@@ -447,7 +483,10 @@ impl Engine {
                 let Some(link) = verified(&self.community.invites, id, u, self.me)
                     .filter(|l| l.data["revocable"] == true && unchanged(l, u))
                 else {
-                    return self.community_error("Приглашение изменилось. Обновите список.");
+                    return self.community_error(tr!(
+                        "Приглашение изменилось. Обновите список.",
+                        "Invite changed. Refresh the list."
+                    ));
                 };
                 if !confirmed {
                     let ticket = self.community_serial;
@@ -471,13 +510,19 @@ impl Engine {
                             && l["is_revoked"] == true
                     })
                 {
-                    return self.community_error("Не удалось подтвердить отзыв. Обновите список.");
+                    return self.community_error(tr!(
+                        "Не удалось подтвердить отзыв. Обновите список.",
+                        "Couldn't confirm revocation. Refresh the list."
+                    ));
                 }
                 self.community_event(json!({"kind":"inviteRevoked"}));
             }
             Pending::Requests { append, offset } => {
                 if ty(u) != "chatJoinRequests" {
-                    return self.community_error("Не удалось получить заявки.");
+                    return self.community_error(tr!(
+                        "Не удалось получить заявки.",
+                        "Couldn't get requests."
+                    ));
                 }
                 if !append {
                     self.community.invites.requests.clear();
@@ -521,7 +566,7 @@ impl Engine {
                         .users
                         .get(&user)
                         .cloned()
-                        .unwrap_or_else(|| format!("Пользователь #{user}"));
+                        .unwrap_or_else(|| tr_format!("Пользователь #{user}", "User #{user}"));
                     items.push(
                         json!({"id":join.id,"user":user,"name":name,"date":request["date"],
                         "bio":request["bio"]}),
@@ -532,7 +577,10 @@ impl Engine {
             }
             Pending::JoinCheck { id, approve } => {
                 let Some(join) = self.community.invites.requests.iter().find(|r| r.id == id) else {
-                    return self.community_error("Заявка устарела. Обновите список.");
+                    return self.community_error(tr!(
+                        "Заявка устарела. Обновите список.",
+                        "Request expired. Refresh the list."
+                    ));
                 };
                 let user = n(&join.raw["user_id"]);
                 let date = n(&join.raw["date"]);
@@ -543,7 +591,10 @@ impl Engine {
                             && n(&r["date"]) == date
                     })
                 {
-                    return self.community_error("Заявка изменилась. Обновите список.");
+                    return self.community_error(tr!(
+                        "Заявка изменилась. Обновите список.",
+                        "Request changed. Refresh the list."
+                    ));
                 }
                 self.community.invites = Default::default();
                 self.community_send(
@@ -554,7 +605,10 @@ impl Engine {
             }
             Pending::JoinDone => {
                 if ty(u) != "ok" {
-                    return self.community_error("Не удалось обработать заявку.");
+                    return self.community_error(tr!(
+                        "Не удалось обработать заявку.",
+                        "Couldn't process the request."
+                    ));
                 }
                 self.community_event(json!({"kind":"inviteRequestDone"}));
             }

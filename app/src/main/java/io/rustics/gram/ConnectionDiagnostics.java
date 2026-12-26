@@ -49,22 +49,22 @@ final class ConnectionDiagnostics {
         content.setBackgroundColor(ui.surface);
         ui.pad(content, 20, 16);
         scroll.addView(content, Ui.FILL, Ui.WRAP);
-        content.addView(ui.text("Диагностика подключения", 20, ui.ink, true), Ui.FILL, Ui.WRAP);
+        content.addView(ui.text(Texts.get(R.string.ui_connection_diagnostics), 20, ui.ink, true), Ui.FILL, Ui.WRAP);
         ui.gap(content, 12);
-        message = ui.text("Проверка подключения…", 16, ui.ink, false);
+        message = ui.text(Texts.get(R.string.ui_checking_connection), 16, ui.ink, false);
         message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         content.addView(message, Ui.FILL, Ui.WRAP);
         ui.gap(content, 12);
-        content.addView(action("Настроить прокси", () -> {
+        content.addView(action(Texts.get(R.string.ui_configure_proxy), () -> {
             if (window != windowSerial) return;
             boolean valid = currentScope();
             close();
             if (valid) host.proxy();
         }), Ui.FILL, Ui.WRAP);
-        content.addView(action("Проверить снова", () -> {
+        content.addView(action(Texts.get(R.string.ui_check_again), () -> {
             if (window == windowSerial) refresh();
         }), Ui.FILL, Ui.WRAP);
-        content.addView(action("Закрыть", () -> {
+        content.addView(action(Texts.get(R.string.ui_close), () -> {
             if (window == windowSerial) close();
         }), Ui.FILL, Ui.WRAP);
         AlertDialog current = new AlertDialog.Builder(host).setView(scroll).create();
@@ -85,16 +85,16 @@ final class ConnectionDiagnostics {
         form.setBackgroundColor(ui.surface);
         ui.pad(form, 20, 16);
         scroll.addView(form, Ui.FILL, Ui.WRAP);
-        form.addView(ui.text("Прокси MTProto", 20, ui.ink, true), Ui.FILL, Ui.WRAP);
-        form.addView(action("Сохранённые прокси", () -> {
+        form.addView(ui.text(Texts.get(R.string.ui_mtproto_proxy_2), 20, ui.ink, true), Ui.FILL, Ui.WRAP);
+        form.addView(action(Texts.get(R.string.ui_saved_proxies), () -> {
             if (window != windowSerial || !currentScope()) return;
             close();
             saved.show(null,null,null);
         }), Ui.FILL, Ui.WRAP);
         ui.gap(form, 12);
-        EditText server = ui.field("Сервер", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, 255);
-        EditText port = ui.field("Порт", InputType.TYPE_CLASS_NUMBER, 5);
-        EditText secret = ui.field("Секрет", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, 512);
+        EditText server = ui.field(Texts.get(R.string.ui_server), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, 255);
+        EditText port = ui.field(Texts.get(R.string.ui_port), InputType.TYPE_CLASS_NUMBER, 5);
+        EditText secret = ui.field(Texts.get(R.string.ui_secret), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, 512);
         MainActivity.Watch edited = new MainActivity.Watch() {
             @Override public void afterTextChanged(Editable ignored) {
                 if (window != windowSerial || token == 0) return;
@@ -111,36 +111,36 @@ final class ConnectionDiagnostics {
         message = ui.text("", 15, ui.muted, false);
         message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         form.addView(message, Ui.FILL, Ui.WRAP);
-        form.addView(action("Проверить без включения", () -> {
+        form.addView(action(Texts.get(R.string.ui_check_without_enabling), () -> {
             if (window != windowSerial || !currentScope()) return;
             token = SERIAL.incrementAndGet();
-            message.setText("Проверка прокси…");
+            message.setText(Texts.get(R.string.ui_checking_proxy));
             host.cmd("connectionDiagnostics", "candidate", true, "token", token,
                     "host", server.getText().toString(), "port", port.getText().toString(),
                     "secret", secret.getText().toString());
         }), Ui.FILL, Ui.WRAP);
-        form.addView(action("Сохранить без включения", () -> {
+        form.addView(action(Texts.get(R.string.ui_save_without_enabling), () -> {
             if (window != windowSerial || !currentScope()) return;
             String address=server.getText().toString(), number=port.getText().toString(), key=secret.getText().toString();
             if(address.trim().isEmpty() || number.isEmpty() || key.trim().isEmpty()){
-                message.setText("Укажите адрес, порт и секрет прокси");
+                message.setText(Texts.get(R.string.ui_enter_the_proxy_address_port_and_secret));
                 return;
             }
             close();
             saved.show(address,number,key);
         }), Ui.FILL, Ui.WRAP);
-        form.addView(action("Включить", () -> {
+        form.addView(action(Texts.get(R.string.ui_enable), () -> {
             if (window != windowSerial || !currentScope()) return;
             host.cmd("proxy", "host", server.getText().toString(), "port", port.getText().toString(),
                     "secret", secret.getText().toString());
             close();
         }), Ui.FILL, Ui.WRAP);
-        form.addView(action("Отключить", () -> {
+        form.addView(action(Texts.get(R.string.ui_disconnect), () -> {
             if (window != windowSerial || !currentScope()) return;
             host.cmd("noProxy");
             close();
         }), Ui.FILL, Ui.WRAP);
-        form.addView(action("Отмена", () -> {
+        form.addView(action(Texts.get(R.string.ui_cancel), () -> {
             if (window == windowSerial) close();
         }), Ui.FILL, Ui.WRAP);
         AlertDialog current = new AlertDialog.Builder(host).setView(scroll).create();
@@ -170,7 +170,7 @@ final class ConnectionDiagnostics {
         if (dialog == null) return;
         if (!currentScope()) { close(); return; }
         token = SERIAL.incrementAndGet();
-        message.setText("Проверка подключения…");
+        message.setText(Texts.get(R.string.ui_checking_connection));
         host.cmd("connectionDiagnostics", "token", token);
     }
 
@@ -196,16 +196,16 @@ final class ConnectionDiagnostics {
         if (!currentScope()) { close(); return; }
         String state;
         switch (event.optString("state")) {
-            case "connectionStateWaitingForNetwork": state = "Ожидание сети. Проверьте подключение устройства."; break;
-            case "connectionStateConnectingToProxy": state = "Устанавливается соединение с прокси."; break;
-            case "connectionStateConnecting": state = "Устанавливается соединение с Telegram."; break;
-            case "connectionStateUpdating": state = "Соединение установлено, данные обновляются."; break;
-            case "connectionStateReady": state = "Соединение с Telegram работает."; break;
-            default: state = "Состояние соединения пока неизвестно.";
+            case "connectionStateWaitingForNetwork": state = Texts.get(R.string.ui_waiting_for_network_check_your_devices_connection); break;
+            case "connectionStateConnectingToProxy": state = Texts.get(R.string.ui_connecting_to_proxy); break;
+            case "connectionStateConnecting": state = Texts.get(R.string.ui_connecting_to_telegram); break;
+            case "connectionStateUpdating": state = Texts.get(R.string.ui_connected_updating_data); break;
+            case "connectionStateReady": state = Texts.get(R.string.ui_connection_to_telegram_is_working); break;
+            default: state = Texts.get(R.string.ui_connection_status_is_still_unknown);
         }
-        String route = "Прокси пока не определён.";
+        String route = Texts.get(R.string.ui_proxy_hasnt_been_identified_yet);
         if (!event.isNull("proxy")) {
-            if (!event.optBoolean("proxy")) route = "Прямое соединение, без прокси.";
+            if (!event.optBoolean("proxy")) route = Texts.get(R.string.ui_direct_connection_no_proxy);
             else {
                 String type;
                 switch (event.optString("proxyType")) {
@@ -213,31 +213,31 @@ final class ConnectionDiagnostics {
                     case "socks5": type = "SOCKS5"; break;
                     case "http": type = "HTTP"; break;
                     case "web": type = "Web"; break;
-                    default: type = "другого типа";
+                    default: type = Texts.get(R.string.ui_of_another_type);
                 }
-                route = "Включён прокси " + type + ".";
+                route = Texts.get(R.string.ui_using_proxy) + type + ".";
             }
         }
         String result;
         switch (event.optString("phase")) {
-            case "testing": result = "Измеряется задержка…"; break;
-            case "done": result = "Задержка до сервера Telegram · " + event.optLong("latencyMs") + " мс"; break;
+            case "testing": result = Texts.get(R.string.ui_measuring_latency); break;
+            case "done": result = Texts.get(R.string.ui_latency_to_telegram_server) + event.optLong("latencyMs") + Texts.get(R.string.ui_ms); break;
             case "error": result = reason(event.optString("reason")); break;
-            default: result = "Проверяется конфигурация…";
+            default: result = Texts.get(R.string.ui_checking_configuration);
         }
-        message.setText(editing ? result : "Состояние TDLib\n" + state + "\n\n" + route + "\n" + result);
+        message.setText(editing ? result : Texts.get(R.string.ui_tdlib_state) + state + "\n\n" + route + "\n" + result);
     }
 
     static String reason(String reason) {
         switch (reason) {
-            case "timeout": return "Сервер не ответил вовремя. Проверьте сеть и прокси.";
-            case "rateLimit": return "Слишком много попыток. Попробуйте позже.";
-            case "denied": return "Сервер отклонил запрос.";
-            case "proxy": return "Проверьте параметры прокси.";
-            case "network": return "Не удалось связаться с сервером. Проверьте сеть и прокси.";
-            case "invalid": return "Telegram отклонил параметры запроса.";
-            case "unsupported": return "Проверка веб-прокси недоступна в этой сборке.";
-            default: return "Проверка подключения недоступна.";
+            case "timeout": return Texts.get(R.string.ui_the_server_didnt_respond_in_time_check);
+            case "rateLimit": return Texts.get(R.string.ui_too_many_attempts_try_again_later);
+            case "denied": return Texts.get(R.string.ui_the_server_rejected_the_request);
+            case "proxy": return Texts.get(R.string.ui_check_the_proxy_settings);
+            case "network": return Texts.get(R.string.ui_couldnt_reach_the_server_check_your_network);
+            case "invalid": return Texts.get(R.string.ui_telegram_rejected_the_request_parameters);
+            case "unsupported": return Texts.get(R.string.ui_web_proxy_checking_is_unavailable_in_this);
+            default: return Texts.get(R.string.ui_connection_check_unavailable);
         }
     }
 }

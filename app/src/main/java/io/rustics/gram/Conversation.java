@@ -82,7 +82,7 @@ final class Conversation {
         scheduled=new ScheduledMessages(host,this);
         LinearLayout bar=ui.row();
         ui.pad(bar,4,4);
-        bar.addView(ui.icon(R.drawable.ic_back,"Назад",host::back));
+        bar.addView(ui.icon(R.drawable.ic_back,Texts.get(R.string.ui_back),host::back));
         portrait=new Portrait(ui,false);
         portrait.setTextSize(15);
         portrait.bind(chat);
@@ -99,20 +99,20 @@ final class Conversation {
         ui.flex(bar,heading);
         heading.setMinimumHeight(ui.dp(48));
         heading.setFocusable(true);
-        heading.setContentDescription("Открыть профиль · "+chat.optString("title"));
+        heading.setContentDescription(Texts.get(R.string.ui_open_profile)+chat.optString("title"));
         heading.setOnClickListener(v->host.profile(chat));
         portrait.setOnClickListener(v->host.profile(chat));
-        if(secret)bar.addView(ui.icon(R.drawable.ic_more,"Настройки секретного чата",this::secretMenu));
+        if(secret)bar.addView(ui.icon(R.drawable.ic_more,Texts.get(R.string.ui_secret_chat_settings),this::secretMenu));
         if(user>0 && Calls.available()){
-            callButton=ui.icon(R.drawable.ic_call,"Голосовой звонок",()->
-                new AlertDialog.Builder(host).setTitle("Позвонить?")
-                    .setMessage(title.getText()).setNegativeButton("Отмена",null)
-                    .setPositiveButton("Позвонить",(dialog,i)->{
+            callButton=ui.icon(R.drawable.ic_call,Texts.get(R.string.ui_voice_call),()->
+                new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_call_2))
+                    .setMessage(title.getText()).setNegativeButton(Texts.get(R.string.ui_cancel),null)
+                    .setPositiveButton(Texts.get(R.string.ui_call_3),(dialog,i)->{
                         if(callButton.getVisibility()==View.VISIBLE)host.microphone(user);
                     }).show());
             bar.addView(callButton);
         }
-        if(!secret)bar.addView(ui.icon(R.drawable.ic_more,"Действия с чатом",this::chatMenu));
+        if(!secret)bar.addView(ui.icon(R.drawable.ic_more,Texts.get(R.string.ui_chat_actions),this::chatMenu));
         page.addView(bar,FILL,WRAP);
         list=new ReplySwipeList(ui,new ReplySwipeList.ReplyAction(){
             @Override public boolean available(long mid){return swipeReplyTarget(mid)!=null;}
@@ -128,10 +128,10 @@ final class Conversation {
         if(AppSettings.preferences(host).getBoolean("chat.pattern",true))list.setBackground(ChatPaper.make(ui));
         list.setClipToPadding(false);
         list.setPadding(0,ui.dp(3),0,ui.dp(7));
-        older=ui.button("Предыдущие сообщения",false,()->host.cmd("older"));
+        older=ui.button(Texts.get(R.string.ui_previous_messages),false,()->host.cmd("older"));
         older.setVisibility(View.GONE);
         list.addHeaderView(older,null,false);
-        newer=ui.button("Читать дальше",false,()->navigate("newer"));
+        newer=ui.button(Texts.get(R.string.ui_read_more),false,()->navigate("newer"));
         newer.setVisibility(View.GONE);
         rows=ui.new Rows(true,this::scheduleRead);
         rows.chatId=id;
@@ -182,10 +182,10 @@ final class Conversation {
         });
         ui.flex(page,list);
         LinearLayout navigation=ui.row();
-        unread=ui.button("К непрочитанным",false,()->navigate("unread"));
+        unread=ui.button(Texts.get(R.string.ui_jump_to_unread),false,()->navigate("unread"));
         ui.pad(unread,4,8);
         unread.setVisibility(View.GONE);
-        latest=ui.button("К новым сообщениям",false,()->{
+        latest=ui.button(Texts.get(R.string.ui_go_to_new_messages),false,()->{
             if(host.showsConversation(this))host.cmd("latest");
         });
         latest.setMinWidth(ui.dp(48));
@@ -201,7 +201,7 @@ final class Conversation {
         reply.setMaxLines(2);
         reply.setEllipsize(TextUtils.TruncateAt.END);
         ui.pad(reply,16,12);
-        reply.setContentDescription("Отменить ответ");
+        reply.setContentDescription(Texts.get(R.string.ui_cancel_reply));
         reply.setVisibility(View.GONE);
         reply.setOnClickListener(v->clearReply());
         footer.addView(reply,FILL,WRAP);
@@ -210,11 +210,11 @@ final class Conversation {
         compose.setBackgroundColor(ui.dark?0xff0e1c25:0xffe3efe9);
         LinearLayout pill=ui.row();
         pill.setBackground(ui.rounded(ui.panel,24));
-        pill.addView(ui.icon(R.drawable.ic_attach,"Прикрепить фото или файл",()->{
-            if(editId!=0){host.notice("Сначала завершите редактирование");return;}
+        pill.addView(ui.icon(R.drawable.ic_attach,Texts.get(R.string.ui_attach_photo_or_file),()->{
+            if(editId!=0){host.notice(Texts.get(R.string.ui_finish_editing_first));return;}
             host.attachments.offer(this);
         }));
-        draft=ui.field("Сообщение",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|
+        draft=ui.field(Texts.get(R.string.ui_message),InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE|
                 InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,4096);
         draft.setSingleLine(false);
         draft.setMaxLines(5);
@@ -222,14 +222,14 @@ final class Conversation {
         draft.setBackground(null);
         ui.pad(draft,1,9);
         ui.flex(pill,draft);
-        pill.addView(ui.icon(R.drawable.ic_emoji,"Выбрать эмодзи",this::emojiPicker));
-        formatButton=ui.icon(R.drawable.ic_aa,"Формат текста",this::format);
+        pill.addView(ui.icon(R.drawable.ic_emoji,Texts.get(R.string.ui_choose_emoji),this::emojiPicker));
+        formatButton=ui.icon(R.drawable.ic_aa,Texts.get(R.string.ui_text_formatting),this::format);
         pill.addView(formatButton);
-        botToggle=ui.icon(R.drawable.ic_bot_keyboard,"Кнопки бота",this::toggleBotKeyboard);
+        botToggle=ui.icon(R.drawable.ic_bot_keyboard,Texts.get(R.string.ui_bot_buttons),this::toggleBotKeyboard);
         botToggle.setVisibility(View.GONE);
         pill.addView(botToggle);
         ui.flex(compose,pill);
-        action=ui.icon(R.drawable.ic_mic,"Записать голосовое",()->send(false,null));
+        action=ui.icon(R.drawable.ic_mic,Texts.get(R.string.ui_record_voice_message),()->send(false,null));
         action.setOnLongClickListener(v->sendOptions());
         action.setLongClickable(false);
         action.setColorFilter(Color.WHITE);
@@ -241,20 +241,20 @@ final class Conversation {
             @Override public void afterTextChanged(Editable s){
                 boolean has=s.length()>0;
                 action.setImageResource(has?R.drawable.ic_send2:R.drawable.ic_mic);
-                action.setContentDescription(has?"Отправить":"Записать голосовое");
+                action.setContentDescription(has?Texts.get(R.string.ui_send):Texts.get(R.string.ui_record_voice_message));
                 action.setLongClickable(has && !secret && editId==0);
                 typing(has);
             }
         });
         footer.addView(compose,FILL,WRAP);
-        mediaOnlyButton=ui.button("Отправить вложение",false,()->host.attachments.offer(this));
+        mediaOnlyButton=ui.button(Texts.get(R.string.ui_send_attachment_2),false,()->host.attachments.offer(this));
         mediaOnlyButton.setVisibility(View.GONE);
         footer.addView(mediaOnlyButton,FILL,WRAP);
         botKeyboard=new BotReplyKeyboard(ui,this::pressBotKey);
         footer.addView(botKeyboard,FILL,WRAP);
         draft.setCustomSelectionActionModeCallback(new ActionMode.Callback(){
             public boolean onCreateActionMode(ActionMode m,Menu menu){
-                menu.add(0,7101,0,"Формат");return true;
+                menu.add(0,7101,0,Texts.get(R.string.ui_format));return true;
             }
             public boolean onPrepareActionMode(ActionMode m,Menu menu){return false;}
             public boolean onActionItemClicked(ActionMode m,MenuItem item){
@@ -265,20 +265,49 @@ final class Conversation {
         });
     }
 
+    private enum Action {
+        SCHEDULED(R.string.ui_scheduled_messages),
+        START_SECRET(R.string.ui_start_secret_chat),
+        SEARCH(R.string.ui_search_chat),
+        SHARED_MEDIA(R.string.ui_shared_media),
+        PINNED_MESSAGES(R.string.ui_pinned_messages),
+        COMMENTS(R.string.ui_comments),
+        REACTORS(R.string.ui_who_reacted),
+        REACT(R.string.ui_reaction),
+        REPLY(R.string.ui_reply_2),
+        EDIT(R.string.ui_edit),
+        COPY(R.string.ui_copy_2),
+        CUSTOM_EMOJI(R.string.ui_open_custom_emoji),
+        FORWARD(R.string.ui_forward),
+        UNPIN(R.string.ui_unpin),
+        PIN(R.string.ui_pin),
+        SELECT(R.string.ui_select),
+        DELETE(R.string.ui_delete);
+
+        final int label;
+        Action(int label){this.label=label;}
+    }
+
+    private static String[] titles(Action[] actions){
+        String[] result=new String[actions.length];
+        for(int i=0;i<actions.length;i++)result[i]=Texts.get(actions[i].label);
+        return result;
+    }
+
     private void chatMenu(){
-        String[] actions=user>0?new String[]{"Отложенные сообщения","Начать секретный чат","Поиск в переписке","Общие материалы","Закреплённые сообщения"}
-            :new String[]{"Отложенные сообщения","Поиск в переписке","Общие материалы","Закреплённые сообщения"};
-        new AlertDialog.Builder(host).setItems(actions,(dialog,index)->{
+        Action[] actions=user>0?new Action[]{Action.SCHEDULED,Action.START_SECRET,Action.SEARCH,Action.SHARED_MEDIA,Action.PINNED_MESSAGES}
+            :new Action[]{Action.SCHEDULED,Action.SEARCH,Action.SHARED_MEDIA,Action.PINNED_MESSAGES};
+        new AlertDialog.Builder(host).setItems(titles(actions),(dialog,index)->{
             if(!host.showsConversation(this))return;
             switch(actions[index]){
-                case "Отложенные сообщения":scheduled.open(generation);break;
-                case "Поиск в переписке":openChatSearch();break;
-                case "Общие материалы":openSharedMedia(false);break;
-                case "Закреплённые сообщения":openSharedMedia(true);break;
-                case "Начать секретный чат":
-                    new AlertDialog.Builder(host).setTitle("Начать секретный чат?")
-                        .setMessage("Переписка будет доступна только на устройствах участников, с которых начат чат.")
-                        .setNegativeButton("Отмена",null).setPositiveButton("Начать",(d,i)->host.cmd("secret","id",user)).show();
+                case SCHEDULED:scheduled.open(generation);break;
+                case SEARCH:openChatSearch();break;
+                case SHARED_MEDIA:openSharedMedia(false);break;
+                case PINNED_MESSAGES:openSharedMedia(true);break;
+                case START_SECRET:
+                    new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_start_secret_chat_2))
+                        .setMessage(Texts.get(R.string.ui_this_chat_will_only_be_available_on))
+                        .setNegativeButton(Texts.get(R.string.ui_cancel),null).setPositiveButton(Texts.get(R.string.ui_start),(d,i)->host.cmd("secret","id",user)).show();
                     break;
             }
         }).show();
@@ -286,21 +315,21 @@ final class Conversation {
 
     private void secretMenu(){
         int[] seconds={0,10,30,60,3600,86400,604800};
-        String[] times={"Выключено","10 секунд","30 секунд","1 минута","1 час","1 день","1 неделя"};
-        String now=timer+" с";
+        String[] times={Texts.get(R.string.ui_off),Texts.get(R.string.ui_10_seconds),Texts.get(R.string.ui_30_seconds),Texts.get(R.string.ui_1_minute),Texts.get(R.string.ui_1_hour),Texts.get(R.string.ui_1_day),Texts.get(R.string.ui_1_week)};
+        String now=timer+Texts.get(R.string.ui_seconds_suffix);
         for(int i=0;i<seconds.length;i++)if(seconds[i]==timer)now=times[i];
-        new AlertDialog.Builder(host).setTitle("Секретный чат")
-            .setItems(new String[]{"Сверить отпечаток ключа","Самоуничтожение · "+now,"Поиск в переписке","Общие материалы"},(d,i)->{
+        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_secret_chat))
+            .setItems(new String[]{Texts.get(R.string.ui_verify_key_fingerprint),Texts.get(R.string.ui_self_destruct)+now,Texts.get(R.string.ui_search_chat),Texts.get(R.string.ui_shared_media)},(d,i)->{
                 if(i==0){fingerprint();return;}
                 if(i==2){openChatSearch();return;}
                 if(i==3){openSharedMedia(false);return;}
-                new AlertDialog.Builder(host).setTitle("Самоуничтожение сообщений")
+                new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_self_destruct_timer))
                     .setItems(times,(d2,j)->{
                         if(seconds[j]==timer)return;
-                        new AlertDialog.Builder(host).setTitle("Изменить таймер?")
-                            .setMessage("Для новых сообщений обоих участников после прочтения — "+times[j]+".")
-                            .setNegativeButton("Отмена",null)
-                            .setPositiveButton("Изменить",(dd,w)->host.cmd("timer","chat",id,"seconds",seconds[j])).show();
+                        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_change_timer))
+                            .setMessage(Texts.get(R.string.ui_for_new_messages_from_either_participant_after)+times[j]+".")
+                            .setNegativeButton(Texts.get(R.string.ui_cancel),null)
+                            .setPositiveButton(Texts.get(R.string.ui_edit),(dd,w)->host.cmd("timer","chat",id,"seconds",seconds[j])).show();
                     }).show();
             }).show();
     }
@@ -319,16 +348,16 @@ final class Conversation {
         sharedMedia=new SharedMedia(host,this,generation,page); sharedMedia.open(pinned);
     }
     private void fingerprint(){
-        if(keyHash.isEmpty()){host.notice("Ключ пока недоступен");return;}
+        if(keyHash.isEmpty()){host.notice(Texts.get(R.string.ui_key_is_not_available_yet));return;}
         byte[] bytes=android.util.Base64.decode(keyHash,android.util.Base64.DEFAULT);
-        StringBuilder text=new StringBuilder("Сравните этот отпечаток с отпечатком у собеседника при личной встрече.\n\n");
+        StringBuilder text=new StringBuilder(Texts.get(R.string.ui_compare_this_fingerprint_with_the_one_on));
         for(int i=0;i<bytes.length;i++){
             text.append(String.format(java.util.Locale.ROOT,"%02X",bytes[i]&255));
             if((i+1)%8==0)text.append('\n');
             else if((i+1)%2==0)text.append(' ');
         }
-        AlertDialog dialog=new AlertDialog.Builder(host).setTitle("Ключ секретного чата")
-                .setMessage(text.toString()).setPositiveButton("Закрыть",null).create();
+        AlertDialog dialog=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_secret_chat_key))
+                .setMessage(text.toString()).setPositiveButton(Texts.get(R.string.ui_close),null).create();
         if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dialog.show();
     }
@@ -342,48 +371,48 @@ final class Conversation {
     private void actions(JSONObject item){
         long request=++actionToken, gen=generation;
         int epoch=host.client.epoch();
-        java.util.ArrayList<String> labels=new java.util.ArrayList<>();
-        if(channel && !item.optBoolean("pending"))labels.add("Комментарии");
-        if(!secret && item.optBoolean("canViewReactors"))labels.add("Кто отреагировал");
-        if(!secret && !item.optBoolean("pending"))labels.add("Реакция");
-        if(!composeHidden() && pending==null)labels.add("Ответить");
+        java.util.ArrayList<Action> labels=new java.util.ArrayList<>();
+        if(channel && !item.optBoolean("pending"))labels.add(Action.COMMENTS);
+        if(!secret && item.optBoolean("canViewReactors"))labels.add(Action.REACTORS);
+        if(!secret && !item.optBoolean("pending"))labels.add(Action.REACT);
+        if(!composeHidden() && pending==null)labels.add(Action.REPLY);
         if(!composeHidden() && pending==null && item.optBoolean("editable") && !item.optBoolean("spoiler") && !secret)
-            labels.add("Изменить");
-        if(!secret && !protectedContent && !item.optBoolean("spoiler"))labels.add("Копировать");
-        if(!item.optBoolean("spoiler") && customEmojiIds(item).length()>0)labels.add("Открыть кастомный emoji");
-        if(!secret && !protectedContent && !item.optBoolean("pending") && !item.optBoolean("timed") && !item.optBoolean("ephemeral"))labels.add("Переслать");
+            labels.add(Action.EDIT);
+        if(!secret && !protectedContent && !item.optBoolean("spoiler"))labels.add(Action.COPY);
+        if(!item.optBoolean("spoiler") && customEmojiIds(item).length()>0)labels.add(Action.CUSTOM_EMOJI);
+        if(!secret && !protectedContent && !item.optBoolean("pending") && !item.optBoolean("timed") && !item.optBoolean("ephemeral"))labels.add(Action.FORWARD);
         if(!secret && !item.optBoolean("pending"))
-            labels.add(item.optBoolean("pinned")?"Открепить":"Закрепить");
-        if(MessageSelection.selectable(item))labels.add("Выбрать");
-        labels.add("Удалить");
-        showDialog(new AlertDialog.Builder(host).setItems(labels.toArray(new String[0]),(d,i)->{
+            labels.add(item.optBoolean("pinned")?Action.UNPIN:Action.PIN);
+        if(MessageSelection.selectable(item))labels.add(Action.SELECT);
+        labels.add(Action.DELETE);
+        showDialog(new AlertDialog.Builder(host).setItems(titles(labels.toArray(new Action[0])),(d,i)->{
             if(!host.showsConversation(this) || request!=actionToken || gen!=generation || epoch!=host.client.epoch())return;
             switch(labels.get(i)){
-                case "Выбрать":
+                case SELECT:
                     closeSearchPanels();
                     selection.toggle(rows.getItem(rows.index(item.optLong("id"))));
                     break;
-                case "Закрепить":case "Открепить":confirmPin(item,request,gen,epoch);break;
-                case "Комментарии":host.comments(id,item.optLong("id"));break;
-                case "Реакция":chooseReaction(item.optLong("id"));break;
-                case "Кто отреагировал":reactionPeople(item.optLong("id"),"");break;
-                case "Ответить":quote(item);break;
-                case "Копировать":host.cmd("copy","id",item.optLong("id"),"chat",id);break;
-                case "Открыть кастомный emoji":
+                case PIN:case UNPIN:confirmPin(item,request,gen,epoch);break;
+                case COMMENTS:host.comments(id,item.optLong("id"));break;
+                case REACT:chooseReaction(item.optLong("id"));break;
+                case REACTORS:reactionPeople(item.optLong("id"),"");break;
+                case REPLY:quote(item);break;
+                case COPY:host.cmd("copy","id",item.optLong("id"),"chat",id);break;
+                case CUSTOM_EMOJI:
                     JSONArray ids=customEmojiIds(item);
                     String[] entries=new String[ids.length()];
                     for(int j=0;j<ids.length();j++)entries[j]="Emoji "+(j+1);
-                    new AlertDialog.Builder(host).setTitle("Открыть emoji").setItems(entries,(dialog,j)->
+                    new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_open_emoji)).setItems(entries,(dialog,j)->
                         host.cmd("openCustomEmoji","chat",id,"id",item.optLong("id"),"emoji",ids.optString(j))).show();
                     break;
-                case "Переслать":host.cmd("forwardList","id",item.optLong("id"),"chat",id);break;
-                case "Удалить":host.cmd("deleteChoices","chat",id,"id",item.optLong("id"),"token",++deleteToken);break;
-                case "Изменить":
+                case FORWARD:host.cmd("forwardList","id",item.optLong("id"),"chat",id);break;
+                case DELETE:host.cmd("deleteChoices","chat",id,"id",item.optLong("id"),"token",++deleteToken);break;
+                case EDIT:
                     clearReply();
                     editId=item.optLong("id");
                     beforeEdit=new SpannableString(draft.getText());
                     draft.setText(item.optString("text"));restoreCustomEmoji(item);draft.setSelection(draft.length());
-                    reply.setText("×  Изменение текста · формат задаётся заново");
+                    reply.setText(Texts.get(R.string.ui_edit_text_formatting_will_be_reset));
                     reply.setVisibility(View.VISIBLE);draft.requestFocus();break;
             }
         }));
@@ -391,14 +420,14 @@ final class Conversation {
     private void confirmPin(JSONObject item,long request,long gen,int epoch){
         boolean pin=!item.optBoolean("pinned");
         long message=item.optLong("id");
-        String action=pin?"Закрепить":"Открепить";
-        AlertDialog.Builder prompt=new AlertDialog.Builder(host).setTitle(action+" сообщение?")
-            .setNegativeButton("Отмена",null);
+        String action=pin?Texts.get(R.string.ui_pin):Texts.get(R.string.ui_unpin);
+        AlertDialog.Builder prompt=new AlertDialog.Builder(host).setTitle(action+Texts.get(R.string.ui_message_2))
+            .setNegativeButton(Texts.get(R.string.ui_cancel),null);
         CheckBox both=new CheckBox(host);
         if(pin && user>0){
-            both.setText("Также закрепить у собеседника");
+            both.setText(Texts.get(R.string.ui_also_pin_for_the_other_person));
             prompt.setView(both);
-        }else if(pin)prompt.setMessage("Сообщение будет закреплено без уведомления.");
+        }else if(pin)prompt.setMessage(Texts.get(R.string.ui_the_message_will_be_pinned_without_notifying));
         prompt.setPositiveButton(action,(dialog,which)->{
             if(!host.showsConversation(this) || gen!=generation || request!=actionToken || epoch!=host.client.epoch())return;
             JSONObject row=rows.getItem(rows.index(message));
@@ -433,19 +462,19 @@ final class Conversation {
         long message=e.optLong("message"), gen=e.optLong("generation"), request=e.optLong("token");
         if(request!=deleteToken || gen!=generation || rows.index(message)<0)return;
         java.util.ArrayList<String> labels=new java.util.ArrayList<>();
-        if(e.optBoolean("local"))labels.add("У меня");
-        if(e.optBoolean("all"))labels.add("У всех");
-        if(labels.isEmpty()){host.notice("Удаление недоступно");return;}
-        showDialog(new AlertDialog.Builder(host).setTitle("Удалить сообщение").setItems(labels.toArray(new String[0]),(d,i)->{
+        if(e.optBoolean("local"))labels.add(Texts.get(R.string.ui_for_me));
+        if(e.optBoolean("all"))labels.add(Texts.get(R.string.ui_for_everyone));
+        if(labels.isEmpty()){host.notice(Texts.get(R.string.ui_deletion_unavailable));return;}
+        showDialog(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_delete_message)).setItems(labels.toArray(new String[0]),(d,i)->{
             if(request!=deleteToken || gen!=generation || rows.index(message)<0)return;
-            boolean revoke=labels.get(i).equals("У всех");
-            showDialog(new AlertDialog.Builder(host).setTitle("Удалить сообщение "+(revoke?"у всех":"у меня")+"?")
-                .setNegativeButton("Отмена",null).setPositiveButton("Удалить",(dialog,which)->{
+            boolean revoke=e.optBoolean("all") && (!e.optBoolean("local") || i==1);
+            showDialog(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_delete_message_2)+(revoke?Texts.get(R.string.ui_for_everyone_2):Texts.get(R.string.ui_for_me_2))+"?")
+                .setNegativeButton(Texts.get(R.string.ui_cancel),null).setPositiveButton(Texts.get(R.string.ui_delete),(dialog,which)->{
                     if(request!=deleteToken || gen!=generation || rows.index(message)<0)return;
                     deleteToken++;
                     host.cmd("deleteMessage","chat",id,"id",message,"generation",gen,"revoke",revoke);
                 }));
-        }).setNegativeButton("Отмена",null));
+        }).setNegativeButton(Texts.get(R.string.ui_cancel),null));
     }
     private void chooseReaction(long message){
         host.cmd("reactionChoices","chat",id,"id",message,"token",++reactionToken);
@@ -460,7 +489,7 @@ final class Conversation {
         if(event.optLong("token")!=reactionToken || event.optLong("generation")!=generation || rows.index(message)<0)return;
         JSONArray people=event.optJSONArray("items");
         if(people==null || people.length()==0){
-            host.notice("Нет доступных реакций");
+            host.notice(Texts.get(R.string.ui_no_reactions_available));
             return;
         }
         ArrayList<JSONObject> types=new ArrayList<>(people.length());
@@ -471,20 +500,20 @@ final class Conversation {
             names[i]="  "+item.optString("name");
         }
         String next=event.optString("next");
-        AlertDialog.Builder list=new AlertDialog.Builder(host).setTitle("Кто отреагировал")
-                .setAdapter(Reactions.rows(host,types,names),null).setNegativeButton("Закрыть",null);
-        if(!next.isEmpty())list.setPositiveButton("Ещё",(dialog,choice)->reactionPeople(message,next));
+        AlertDialog.Builder list=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_who_reacted))
+                .setAdapter(Reactions.rows(host,types,names),null).setNegativeButton(Texts.get(R.string.ui_close),null);
+        if(!next.isEmpty())list.setPositiveButton(Texts.get(R.string.ui_more),(dialog,choice)->reactionPeople(message,next));
         Reactions.showList(list);
     }
 
     private void forwardChoices(JSONObject e){
         int epoch=host.client.epoch();
-        Recipients.show(host,"Переслать в чат",true,new java.util.LinkedHashSet<>(),new java.util.LinkedHashSet<>(),null,target->{
+        Recipients.show(host,Texts.get(R.string.ui_forward_to_chat),true,new java.util.LinkedHashSet<>(),new java.util.LinkedHashSet<>(),null,target->{
             if(epoch!=host.client.epoch())return;
-            new AlertDialog.Builder(host).setTitle("Переслать сообщение?")
-                .setMessage("Получатель: "+target.optString("title"))
-                .setNegativeButton("Отмена",null)
-                .setPositiveButton("Переслать",(d,w)->{
+            new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_forward_message))
+                .setMessage(Texts.get(R.string.ui_recipient)+target.optString("title"))
+                .setNegativeButton(Texts.get(R.string.ui_cancel),null)
+                .setPositiveButton(Texts.get(R.string.ui_forward),(d,w)->{
                     if(epoch==host.client.epoch())host.cmd("forward","chat",id,"id",e.optLong("message"),
                         "generation",e.optLong("generation"),"target",target.optLong("id"));
                 }).show();
@@ -493,21 +522,21 @@ final class Conversation {
     private void format(){
         int a=Math.max(0,Math.min(draft.getSelectionStart(),draft.getSelectionEnd()));
         int b=Math.max(a,Math.max(draft.getSelectionStart(),draft.getSelectionEnd()));
-        String[] names={"Жирный","Курсив","Подчёркнутый","Зачёркнутый","Спойлер","Код","Блок кода","Ссылка","Цитата"};
+        String[] names={Texts.get(R.string.ui_bold),Texts.get(R.string.ui_italic),Texts.get(R.string.ui_underlined),Texts.get(R.string.ui_strikethrough),Texts.get(R.string.ui_spoiler),Texts.get(R.string.ui_code),Texts.get(R.string.ui_code_block),Texts.get(R.string.ui_link),Texts.get(R.string.ui_quote)};
         String[] left={"**","__","++","~~","||","`","```\n","[","> "};
         String[] right={"**","__","++","~~","||","`","\n```","](https://)",""};
         if(!host.markdown()){
-            new AlertDialog.Builder(host).setTitle("Включить Markdown?").setMessage("Разметка будет применяться к сообщениям и подписям.")
-                .setPositiveButton("Включить",(d,i)->{host.client.prefs.edit().putBoolean("markdown",true).apply();format();})
-                .setNegativeButton("Отмена",null).show();return;
+            new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_enable_markdown)).setMessage(Texts.get(R.string.ui_formatting_will_apply_to_messages_and_captions))
+                .setPositiveButton(Texts.get(R.string.ui_enable),(d,i)->{host.client.prefs.edit().putBoolean("markdown",true).apply();format();})
+                .setNegativeButton(Texts.get(R.string.ui_cancel),null).show();return;
         }
-        new AlertDialog.Builder(host).setTitle("Формат текста")
+        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_text_formatting))
             .setItems(secret?java.util.Arrays.copyOf(names,8):names,(dialog,i)->{
                 Editable text=draft.getText();
                 if(text.length()<b)return;
                 String prefix=left[i],suffix=right[i];
                 if(i==8 && a>0 && text.charAt(a-1)!='\n')prefix="\n"+prefix;
-                if(text.length()+prefix.length()+suffix.length()>4096){host.notice("Слишком длинное сообщение");return;}
+                if(text.length()+prefix.length()+suffix.length()>4096){host.notice(Texts.get(R.string.ui_message_too_long));return;}
                 text.replace(a,b,prefix+text.subSequence(a,b).toString()+suffix);
                 int start=a+prefix.length(),end=b+prefix.length();
                 draft.requestFocus();
@@ -519,7 +548,7 @@ final class Conversation {
         clearReply();
         replyId=item.optLong("id");
         replyToken=++nextReplyToken;
-        reply.setText("×  Ответ  ·  "+(item.optBoolean("spoiler")?"Скрытый текст":item.optString("text")));
+        reply.setText(Texts.get(R.string.ui_reply_3)+(item.optBoolean("spoiler")?Texts.get(R.string.ui_spoiler_2):item.optString("text")));
         reply.setVisibility(View.VISIBLE);
         draft.requestFocus();
     }
@@ -637,11 +666,11 @@ final class Conversation {
         boolean visible=available && showBotKeyboard && !host.imeVisible();
         botKeyboard.setVisibility(visible?View.VISIBLE:View.GONE);
         botToggle.setVisibility(available?View.VISIBLE:View.GONE);
-        botToggle.setContentDescription(visible?"Переключиться на клавиатуру Android":"Показать кнопки бота");
+        botToggle.setContentDescription(visible?Texts.get(R.string.ui_switch_to_android_keyboard):Texts.get(R.string.ui_show_bot_buttons));
         int width=host.getResources().getDisplayMetrics().widthPixels;
         formatButton.setVisibility(available && width<ui.dp(400)?View.GONE:View.VISIBLE);
         String placeholder=visible?botKeyboard.placeholder():"";
-        draft.setHint(placeholder.isEmpty()?(width<ui.dp(310)?"Текст":"Сообщение"):placeholder);
+        draft.setHint(placeholder.isEmpty()?(width<ui.dp(310)?Texts.get(R.string.ui_text):Texts.get(R.string.ui_message)):placeholder);
     }
     private void typing(boolean active){
         host.main.removeCallbacks(stopTyping);
@@ -684,7 +713,7 @@ final class Conversation {
         draft.setSelection(a+value.length());draft.requestFocus();
     }
     private void emojiPicker(){
-        String[] choices={"😀","😂","🥰","😍","😊","😉","😭","😎","🤔","😮","😢","😡","👍","👎","👏","🙏","❤️","🔥","🎉","✨","Наборы кастомных emoji"};
+        String[] choices={"😀","😂","🥰","😍","😊","😉","😭","😎","🤔","😮","😢","😡","👍","👎","👏","🙏","❤️","🔥","🎉","✨",Texts.get(R.string.ui_custom_emoji_sets)};
         new AlertDialog.Builder(host).setTitle("Emoji").setItems(choices,(d,i)->{
             if(i==choices.length-1)openStickerCatalog(true);else insertEmoji(choices[i],null);
         }).show();
@@ -707,17 +736,17 @@ final class Conversation {
                     visual.setSpan(new RichText.EmojiImage(row,customId),0,visual.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 }
                 row.setText(visual);
-                row.setContentDescription("Эмодзи "+fallback+" · "+(position+1));
+                row.setContentDescription(Texts.get(R.string.ui_emoji)+fallback+" · "+(position+1));
                 return row;
             }
         };
         long openedGeneration=generation;
-        new AlertDialog.Builder(host).setTitle("Выберите эмодзи").setAdapter(adapter,(dialog,index)->{
+        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_select_emoji)).setAdapter(adapter,(dialog,index)->{
             if(generation!=openedGeneration || !host.canAttach(this))return;
             JSONObject item=items.optJSONObject(index);
             String customId=item.optString("customId","");
             if(validCustomId(customId))insertEmoji(emojiFallback(item),customId);
-            else host.notice("Эмодзи недоступен");
+            else host.notice(Texts.get(R.string.ui_emoji_unavailable));
         }).show();
     }
 
@@ -744,7 +773,7 @@ final class Conversation {
     }
 
     private void send(boolean silent,Long sendAt){
-        if(draft.length()==0){if(editId==0)host.microphone(0);else host.notice("Введите текст");return;}
+        if(draft.length()==0){if(editId==0)host.microphone(0);else host.notice(Texts.get(R.string.ui_enter_text));return;}
         String text=draft.getText().toString();
         if(text.trim().isEmpty() || pending!=null)return;
         pending=text;
@@ -789,10 +818,10 @@ final class Conversation {
         unread.setVisibility(count>0?View.VISIBLE:View.GONE);
         unread.setEnabled(!loading);
         if(count>0){
-            unread.setText("Непрочитанные · "+(count>999?"999+":count));
-            unread.setContentDescription("К первому непрочитанному сообщению. Осталось "+count);
+            unread.setText(Texts.get(R.string.ui_unread)+(count>999?"999+":count));
+            unread.setContentDescription(Texts.get(R.string.ui_jump_to_first_unread_message_remaining)+count);
         }
-        latest.setText(count>0?"В конец":"К новым сообщениям");
+        latest.setText(count>0?Texts.get(R.string.ui_go_to_end):Texts.get(R.string.ui_go_to_new_messages));
         latest.setVisibility(detached?View.VISIBLE:View.GONE);
     }
 
@@ -832,9 +861,9 @@ final class Conversation {
             boolean ready="secretChatStateReady".equals(state);
             secretReady=ready && chat.optInt("secret")!=0;
             writable&=ready;
-            subtitle=ready?"Секретный чат":"secretChatStateClosed".equals(state)?"Чат закрыт":"Ожидание подтверждения";
-        }else subtitle=chat.optBoolean("channel")?"Канал":chat.optBoolean("bot")?"Бот":user!=0?"Личная переписка":"Группа";
-        if(e.optBoolean("loading") && rows.getCount()==0)subtitle="Загрузка…";
+            subtitle=ready?Texts.get(R.string.ui_secret_chat):"secretChatStateClosed".equals(state)?Texts.get(R.string.ui_chat_closed):Texts.get(R.string.ui_waiting_for_confirmation);
+        }else subtitle=chat.optBoolean("channel")?Texts.get(R.string.ui_channel_2):chat.optBoolean("bot")?Texts.get(R.string.ui_bot):user!=0?Texts.get(R.string.ui_direct_messages):Texts.get(R.string.ui_group_2);
+        if(e.optBoolean("loading") && rows.getCount()==0)subtitle=Texts.get(R.string.ui_loading);
         status.setText(subtitle);
         compose.setVisibility(writable?View.VISIBLE:View.GONE);
         mediaOnly=writable || secret || channel?null:chat.optJSONObject("mediaOnly");
@@ -900,8 +929,8 @@ final class Conversation {
                 if(e.optLong("generation")!=generation)return;
                 if(e.optBoolean("ok") && !e.isNull("reply") && replyId==e.optLong("reply")
                         && replyId!=0 && editId==0)clearReply();
-                host.notice(e.optBoolean("ok")?"Запланировано на "+SchedulePicker.label(host,e.optLong("sendAt"))
-                    :"Не удалось запланировать отправку вложения");
+                host.notice(e.optBoolean("ok")?Texts.get(R.string.ui_scheduled_for)+SchedulePicker.label(host,e.optLong("sendAt"))
+                    :Texts.get(R.string.ui_couldnt_schedule_the_attachment));
                 break;
             case "deleteChoices":deleteChoices(e);break;
             case "reactionPeople":showReactionPeople(e);break;
@@ -919,16 +948,16 @@ final class Conversation {
                 if(e.has("copy") && !cardsExportAllowed())break;
                 if(e.optLong("generation")==generation && host.showsConversation(this))InlineButtons.answer(host,list,e);
                 break;
-            case "forwardResult":host.notice(e.optBoolean("ok")?"Сообщение отправлено на пересылку":"Не удалось переслать сообщение");break;
+            case "forwardResult":host.notice(e.optBoolean("ok")?Texts.get(R.string.ui_message_queued_for_forwarding):Texts.get(R.string.ui_couldnt_forward_the_message));break;
             case "copied":
                 if(!cardsExportAllowed() || !host.showsConversation(this))break;
                 host.getSystemService(android.content.ClipboardManager.class).setPrimaryClip(
                     android.content.ClipData.newPlainText("Rusticsgram",e.optString("text")));
-                if(android.os.Build.VERSION.SDK_INT<33)host.notice("Скопировано");
+                if(android.os.Build.VERSION.SDK_INT<33)host.notice(Texts.get(R.string.ui_copied));
                 break;
             case "typing":
                 host.main.removeCallbacks(endTyping);
-                status.setText(e.optBoolean("active")?"Печатает…":subtitle);
+                status.setText(e.optBoolean("active")?Texts.get(R.string.ui_typing):subtitle);
                 host.main.postDelayed(endTyping,5500);break;
             case "stickerSent":
                 // A send from search can be acknowledged before the new timeline is rendered.
@@ -942,20 +971,20 @@ final class Conversation {
                 if(e.optBoolean("ok")){
                     if(draft.getText().toString().equals(pending))draft.setText("");
                     clearReply();
-                    if(sendAt!=0)host.notice("Запланировано на "+SchedulePicker.label(host,sendAt));
+                    if(sendAt!=0)host.notice(Texts.get(R.string.ui_scheduled_for)+SchedulePicker.label(host,sendAt));
                     else if(!detached)list.setSelection(rows.getCount());
-                }else if(sendAt!=0)host.notice("Не удалось запланировать сообщение");
+                }else if(sendAt!=0)host.notice(Texts.get(R.string.ui_couldnt_schedule_message));
                 draft.setEnabled(true);reply.setEnabled(true);
                 pending=null;
                 action.setEnabled(true);break;
             case "emojiSets":
                 if(e.optLong("generation")!=generation)return;
                 JSONArray emojiSets=e.optJSONArray("items");
-                if(emojiSets==null || emojiSets.length()==0){host.notice("Нет установленных наборов emoji");return;}
+                if(emojiSets==null || emojiSets.length()==0){host.notice(Texts.get(R.string.ui_no_sticker_packs_installed));return;}
                 String[] emojiSetLabels=new String[emojiSets.length()];
                 for(int i=0;i<emojiSets.length();i++)emojiSetLabels[i]=emojiSets.optJSONObject(i).optString("title");
                 long emojiGeneration=generation;
-                new AlertDialog.Builder(host).setTitle("Наборы emoji").setItems(emojiSetLabels,(d,i)->{
+                new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_emoji_sets)).setItems(emojiSetLabels,(d,i)->{
                     if(generation!=emojiGeneration || !host.canAttach(this))return;
                     host.cmd("emojiSet","chat",id,"set",emojiSets.optJSONObject(i).optString("id"));
                 }).show();
@@ -963,17 +992,17 @@ final class Conversation {
             case "emojiSet":
                 if(e.optLong("generation")!=generation)return;
                 JSONArray emojiItems=e.optJSONArray("items");
-                if(emojiItems==null || emojiItems.length()==0){host.notice("В наборе нет emoji");return;}
+                if(emojiItems==null || emojiItems.length()==0){host.notice(Texts.get(R.string.ui_no_emoji_in_this_pack));return;}
                 showCustomEmoji(emojiItems);
                 break;
             case "stickerSets":
                 if(e.optLong("generation")!=generation)return;
                 JSONArray sets=e.optJSONArray("items");
-                if(sets==null || sets.length()==0){host.notice("Нет установленных наборов стикеров");return;}
+                if(sets==null || sets.length()==0){host.notice(Texts.get(R.string.ui_no_installed_sticker_sets));return;}
                 String[] setLabels=new String[sets.length()];
                 for(int i=0;i<sets.length();i++)setLabels[i]=sets.optJSONObject(i).optString("title");
                 long setGeneration=generation;
-                new AlertDialog.Builder(host).setTitle("Наборы стикеров").setItems(setLabels,(d,i)->{
+                new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_sticker_packs)).setItems(setLabels,(d,i)->{
                     if(generation!=setGeneration || !host.canAttach(this))return;
                     host.cmd("stickerSet","chat",id,"set",sets.optJSONObject(i).optString("id"));
                 }).show();
@@ -981,14 +1010,14 @@ final class Conversation {
             case "stickers":
                 if(e.optLong("generation")!=generation)return;
                 JSONArray items=e.optJSONArray("items");
-                if(items.length()==0){host.notice("Нет недавних стикеров");return;}
+                if(items.length()==0){host.notice(Texts.get(R.string.ui_no_recent_stickers));return;}
                 String[] labels=new String[items.length()];
                 for(int i=0;i<items.length();i++){
                     JSONObject s=items.optJSONObject(i);
-                    labels[i]=s.optString("emoji")+"   "+(s.optBoolean("animated")?"Анимированный стикер":"Стикер")+"  "+(i+1);
+                    labels[i]=s.optString("emoji")+"   "+(s.optBoolean("animated")?Texts.get(R.string.ui_animated_sticker):Texts.get(R.string.ui_sticker))+"  "+(i+1);
                 }
                 long stickerGeneration=generation;
-                new AlertDialog.Builder(host).setTitle("Отправить стикер").setItems(labels,(d,i)->{
+                new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_send_sticker)).setItems(labels,(d,i)->{
                     if(generation==stickerGeneration)sendSticker(items.optJSONObject(i));
                 }).show();
         }

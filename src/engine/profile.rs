@@ -61,13 +61,15 @@ impl Engine {
                     128
                 ));
                 let status = if ty(&u["type"]) == "userTypeBot" {
-                    "бот"
+                    tr!("бот", "bot")
                 } else {
                     match ty(&u["status"]) {
-                        "userStatusOnline" => "в сети",
-                        "userStatusRecently" => "был(а) недавно",
-                        "userStatusLastWeek" => "был(а) на этой неделе",
-                        "userStatusLastMonth" => "был(а) в этом месяце",
+                        "userStatusOnline" => tr!("в сети", "online"),
+                        "userStatusRecently" => tr!("был(а) недавно", "last seen recently"),
+                        "userStatusLastWeek" => tr!("был(а) на этой неделе", "last seen this week"),
+                        "userStatusLastMonth" => {
+                            tr!("был(а) в этом месяце", "last seen this month")
+                        }
                         _ => "",
                     }
                 };
@@ -78,7 +80,11 @@ impl Engine {
                     .get(&self.chat)
                     .is_some_and(|chat| community::may_manage(chat, u)));
                 if n(&u["member_count"]) > 0 {
-                    out["status"] = json!(format!("Участников: {}", n(&u["member_count"])));
+                    out["status"] = json!(tr_format!(
+                        "Участников: {}",
+                        "Members: {}",
+                        n(&u["member_count"])
+                    ));
                 }
             }
         } else if tag == "profileFull" {
@@ -91,7 +97,11 @@ impl Engine {
                 4096
             ));
             if n(&u["member_count"]) > 0 {
-                out["status"] = json!(format!("Участников: {}", n(&u["member_count"])));
+                out["status"] = json!(tr_format!(
+                    "Участников: {}",
+                    "Members: {}",
+                    n(&u["member_count"])
+                ));
             }
         } else {
             return;

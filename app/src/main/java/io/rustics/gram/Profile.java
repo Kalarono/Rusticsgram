@@ -42,7 +42,7 @@ final class Profile {
         body.addView(manage,Ui.FILL,Ui.WRAP);
         ScrollView scroll=new ScrollView(host);
         scroll.addView(body);
-        dialog=new AlertDialog.Builder(host).setTitle("Профиль").setView(scroll).setPositiveButton("Закрыть",null).create();
+        dialog=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_profile)).setView(scroll).setPositiveButton(Texts.get(R.string.ui_close),null).create();
         if((host.getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_SECURE)!=0
                 && dialog.getWindow()!=null)
             dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
@@ -68,7 +68,7 @@ final class Profile {
         if(event.has("description"))description.setText(event.optString("description"));
         if(event.has("manage")){
             boolean available=chat!=0 && event.optBoolean("manage");
-            manage.setText(available?"Управление":"");
+            manage.setText(available?Texts.get(R.string.ui_manage):"");
             manage.setVisibility(available?View.VISIBLE:View.GONE);
         }
     }

@@ -98,24 +98,24 @@ final class InlineButtons extends LinearLayout {
         if(event.has("copy")){
             host.getSystemService(ClipboardManager.class).setPrimaryClip(
                     ClipData.newPlainText("Rusticsgram",event.optString("copy")));
-            if(android.os.Build.VERSION.SDK_INT<33)host.notice("Скопировано");
+            if(android.os.Build.VERSION.SDK_INT<33)host.notice(Texts.get(R.string.ui_copied));
             return;
         }
         String text=event.optString("text"), url=event.optString("url");
         if(RichText.safeUrl(url)){
-            new AlertDialog.Builder(host).setTitle("Открыть ссылку?")
+            new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_open_link))
                     .setMessage(text.isEmpty()?url:text+"\n\n"+url)
-                    .setNegativeButton("Отмена",null)
-                    .setPositiveButton("Открыть",(dialog,which)->{
+                    .setNegativeButton(Texts.get(R.string.ui_cancel),null)
+                    .setPositiveButton(Texts.get(R.string.ui_open),(dialog,which)->{
                         if(owner.isShown() && owner.isAttachedToWindow())RichText.openWebUrl(host,url);
                     }).show();
         }else if(!text.isEmpty() && event.optBoolean("alert")){
-            new AlertDialog.Builder(host).setTitle("Ответ бота").setMessage(text)
+            new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_bot_response)).setMessage(text)
                     .setPositiveButton(android.R.string.ok,null).show();
         }else if(!text.isEmpty()){
             Toast.makeText(host,text,Toast.LENGTH_SHORT).show();
         }else if(!url.isEmpty()){
-            host.notice("Ссылка не поддерживается");
+            host.notice(Texts.get(R.string.ui_link_not_supported));
         }
     }
 }

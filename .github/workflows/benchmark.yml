@@ -86,3 +86,4 @@ jobs:
             -Pabis="$abi" :app:assembleLiteBenchmark :app:assembleCallsBenchmark
           bash tools/check_profiles.sh "$abi" "$PAGE"
           bash tools/check_story_video.sh
+          python3 tools/check_language.py

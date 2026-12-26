@@ -80,6 +80,7 @@ pub struct Engine {
     network_paused: bool,
     idle_requested: bool,
     chats: HashMap<i64, V>,
+    alternate_previews: HashMap<i64, String>,
     users: HashMap<i64, String>,
     bots: HashMap<i64, bool>,
     secret: HashMap<i64, (String, String)>,
@@ -156,6 +157,7 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(c: &V) -> Self {
+        crate::language::set(s(&c["uiLanguage"]));
         let dir = s(&c["dir"]);
         let params = json!({"@type":"setTdlibParameters", "database_directory":format!("{dir}/db"),
             "files_directory":format!("{dir}/files"), "database_encryption_key":c["key"],
@@ -391,7 +393,7 @@ impl Engine {
 
     fn open_with_unread(&mut self, id: i64, open_unread: bool) {
         if !self.chats.contains_key(&id) {
-            self.error("Обновите список чатов");
+            self.error(tr!("Обновите список чатов", "Refresh the chat list"));
             return;
         }
         self.leave();
@@ -460,7 +462,10 @@ impl Engine {
     fn download(&mut self, mut info: V, mut source: V) {
         let file = n(&info["file"]);
         if file == 0 {
-            self.error("Этот формат пока не поддерживается");
+            self.error(tr!(
+                "Этот формат пока не поддерживается",
+                "This format isn't supported yet"
+            ));
             return;
         }
         let max = match s(&info["kind"]) {
@@ -473,7 +478,10 @@ impl Engine {
         } * 1024
             * 1024;
         if n(&info["size"]) > max {
-            self.error("Размер файла превышает лимит экономного режима");
+            self.error(tr!(
+                "Размер файла превышает лимит экономного режима",
+                "File size exceeds the data saver limit"
+            ));
             return;
         }
         let limit = sticker_download_limit(&info, file, max);
@@ -556,7 +564,10 @@ impl Engine {
                 && n(&c["chat"]) == id
                 && n(&c["topic"]) == self.topic_id()
             {
-                self.error("Стикер недоступен. Проверьте подключение и права чата");
+                self.error(tr!(
+                    "Стикер недоступен. Проверьте подключение и права чата",
+                    "Sticker unavailable. Check your connection and chat permissions"
+                ));
             }
             return;
         }
@@ -583,7 +594,7 @@ impl Engine {
             "videoNote" => {
                 if !(1..=60).contains(&n(&c["duration"])) || !(1..=640).contains(&n(&c["length"])) {
                     self.reject_send(c);
-                    self.error("Некорректный видеокружок");
+                    self.error(tr!("Некорректный видеокружок", "Invalid video message"));
                     return;
                 }
                 json!({"@type":"inputMessageVideoNote","video_note":{"@type":"inputVideoNote",
@@ -610,12 +621,12 @@ impl Engine {
                 let text = s(&c["text"]);
                 if text.trim().is_empty() {
                     self.reject_send(c);
-                    self.error("Введите текст сообщения");
+                    self.error(tr!("Введите текст сообщения", "Enter message text"));
                     return;
                 }
                 if text.encode_utf16().count() > 4096 {
                     self.reject_send(c);
-                    self.error("Слишком длинное сообщение");
+                    self.error(tr!("Слишком длинное сообщение", "Message too long"));
                     return;
                 }
                 let entities = array(&c["customEmoji"]);
@@ -644,7 +655,7 @@ impl Engine {
                                     .contains(&units[start as usize + length as usize]))
                         {
                             self.reject_send(c);
-                            self.error("Некорректный диапазон emoji");
+                            self.error(tr!("Некорректный диапазон emoji", "Invalid emoji range"));
                             return;
                         }
                         valid.push(json!({"@type":"textEntity","offset":start,"length":length,
@@ -655,7 +666,7 @@ impl Engine {
                         n(&pair[0]["offset"]) + n(&pair[0]["length"]) > n(&pair[1]["offset"])
                     }) {
                         self.reject_send(c);
-                        self.error("Некорректный диапазон emoji");
+                        self.error(tr!("Некорректный диапазон emoji", "Invalid emoji range"));
                         return;
                     }
                     markdown::with_custom_emoji(text, c["markdown"] != false, quotes, valid)
@@ -720,6 +731,18 @@ impl Engine {
             return;
         }
         match cmd {
+            "language" => {
+                if crate::language::set(value) {
+                    for (id, alternate) in &mut self.alternate_previews {
+                        if let Some(row) = self.chats.get_mut(id) {
+                            let text = &mut row["text"];
+                            let previous = s(text).to_owned();
+                            *text = json!(std::mem::replace(alternate, previous));
+                        }
+                    }
+                    self.dirty_list = true;
+                }
+            }
             "autoDownload" => self.set_auto_download(c),
             "community" if self.foreground && self.auth == "Ready" => self.community_command(c),
             "recipientsSearch" if self.foreground => self.recipients_search(c),
@@ -770,7 +793,7 @@ impl Engine {
             "connectionDiagnosticsClose" => self.diagnostics_close(n(&c["token"])),
             "proxy" => {
                 let Some(proxy)=diagnostics::mtproto(c) else {
-                    self.error("Укажите адрес, порт и секрет прокси"); return;
+                    self.error(tr!("Укажите адрес, порт и секрет прокси", "Enter the proxy address, port, and secret")); return;
                 };
                 self.close_proxies();
                 self.diagnostics_invalidate();
@@ -810,7 +833,7 @@ impl Engine {
             "call" => {
                 let r=&c["request"];
                 if ty(r)=="createCall" && self.user_bot(n(&r["user_id"])) != Some(false) {
-                    self.error("Звонок пока недоступен");
+                    self.error(tr!("Звонок пока недоступен", "Call unavailable for now"));
                 } else if matches!(ty(r),"createCall"|"acceptCall"|"discardCall"|"sendCallSignalingData") {
                     self.send(r.clone());
                 }
@@ -832,7 +855,7 @@ impl Engine {
                 let folder=&c["folder"];
                 let name=s(&folder["name"]["text"]["text"]);
                 if ty(folder)!="chatFolder" || name.trim().is_empty() || name.chars().count()>12 || name.contains(['\n','\r']) {
-                    self.error("Название папки должно содержать до 12 символов в одну строку");
+                    self.error(tr!("Название папки должно содержать до 12 символов в одну строку", "Folder name must be a single line of up to 12 characters"));
                 } else if id>0 {
                     self.send(json!({"@type":"editChatFolder","chat_folder_id":id,"folder":folder,"@extra":["folderSave"]}));
                 } else {
@@ -869,7 +892,7 @@ impl Engine {
             "public" if self.chat==0 => {
                 let name = value.trim().trim_start_matches('@');
                 if !(1..=32).contains(&name.len()) || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b==b'_') {
-                    self.error("Проверьте имя пользователя"); return;
+                    self.error(tr!("Проверьте имя пользователя", "Check the username")); return;
                 }
                 self.public_search=true;
                 self.query=value.trim().into();
@@ -931,7 +954,7 @@ impl Engine {
             "votePoll"|"sendPoll" => self.poll_command(c),
             "text"|"edit"|"voice"|"videoNote"|"sticker"|"photo"|"file" => self.compose(c),
             "checkStory" if self.foreground && self.chat==0 => {
-                if self.me<=0 { self.error("Профиль ещё загружается. Попробуйте через несколько секунд"); return; }
+                if self.me<=0 { self.error(tr!("Профиль ещё загружается. Попробуйте через несколько секунд", "Profile is still loading. Try again in a few seconds")); return; }
                 self.send(json!({"@type":"createPrivateChat","user_id":self.me,"force":false,
                     "@extra":["storySelf",self.generation,c["token"]]}));
             }
@@ -946,11 +969,11 @@ impl Engine {
                 }
                 if self.chat!=0 || self.me<=0 || self.me!=n(&c["owner"]) {
                     self.events.push(json!({"event":"cleanup","path":c["file"]}));
-                    self.error("Аккаунт изменился. История не опубликована");
+                    self.error(tr!("Аккаунт изменился. История не опубликована", "Account changed. Story wasn't published"));
                     return;
                 }
                 if path.trim().is_empty() {
-                    self.error("Файл истории недоступен");
+                    self.error(tr!("Файл истории недоступен", "Story file unavailable"));
                     return;
                 }
                 let kind = c.get("storyKind").map_or("photo", |v| v.as_str().unwrap_or_default());
@@ -963,7 +986,7 @@ impl Engine {
                             "duration":c["duration"],"cover_frame_timestamp":0.0,"is_animation":c["animation"]}),
                     _ => {
                         self.events.push(json!({"event":"cleanup","path":c["file"]}));
-                        self.error("Некорректное видео истории");
+                        self.error(tr!("Некорректное видео истории", "Invalid story video"));
                         return;
                     }
                 };
@@ -1052,14 +1075,14 @@ impl Engine {
                 self.send(json!({"@type":"getMessageProperties","chat_id":self.chat,"message_id":id,"@extra":["deleteConfirm",self.generation,id,self.chat,c["revoke"]]}));
             }
             "forwardList" if self.foreground && self.chat!=0 && self.chat==n(&c["chat"]) && self.history.rows.contains_key(&id) => {
-                if !self.export_allowed() { self.error("Пересылка из этого чата недоступна"); return; }
+                if !self.export_allowed() { self.error(tr!("Пересылка из этого чата недоступна", "Forwarding from this chat is unavailable")); return; }
                 self.events.push(json!({"event":"forwardChoices","chat":self.chat,"message":id,"generation":self.generation}));
             }
             "forward" if self.foreground && self.chat!=0 && self.chat==n(&c["chat"]) && self.generation as i64==n(&c["generation"]) && self.history.rows.contains_key(&id) => {
                 let target=n(&c["target"]);
                 let row=&self.history.rows[&id];
                 if !self.export_allowed() || row["timed"]==true || row["ephemeral"]==true || row["pending"]==true {
-                    self.error("Пересылка недоступна"); return;
+                    self.error(tr!("Пересылка недоступна", "Forwarding unavailable")); return;
                 }
                 self.recipient_forward(target,id);
             }
@@ -1072,7 +1095,7 @@ impl Engine {
                     if row["ephemeral"] == true || row["timed"] == true {return;}
                     if row["media"]["kind"]=="document" {
                         if !self.can_export_document(id, &row["media"]["file"]) {
-                            self.error("Сохранение этого файла недоступно");
+                            self.error(tr!("Сохранение этого файла недоступно", "Saving this file is unavailable"));
                             return;
                         }
                         self.send(json!({"@type":"getMessageProperties","chat_id":self.chat,"message_id":id,
@@ -1095,7 +1118,7 @@ impl Engine {
                     return;
                 }
                 if !self.can_export_document(id, &c["file"]) {
-                    self.error("Сохранение этого файла недоступно");
+                    self.error(tr!("Сохранение этого файла недоступно", "Saving this file is unavailable"));
                     return;
                 }
                 self.send(json!({"@type":"getMessageProperties","chat_id":self.chat,"message_id":id,

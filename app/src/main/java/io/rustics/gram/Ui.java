@@ -17,7 +17,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.*;
-import java.util.Locale;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.ArrayList;
@@ -150,9 +149,9 @@ class Ui {
         // only expanded offsets in the current window (-1 is the reply quote).
         private final LongSparseArray<HashSet<Integer>> expanded=new LongSparseArray<>();
         private long chatListFolder=Long.MIN_VALUE;
-        private final SimpleDateFormat hour = new SimpleDateFormat("HH:mm",Locale.getDefault());
-        private final SimpleDateFormat day = new SimpleDateFormat("dd.MM",Locale.getDefault());
-        private final SimpleDateFormat dayLabel = new SimpleDateFormat("d MMMM",Locale.getDefault());
+        private final SimpleDateFormat hour = new SimpleDateFormat("HH:mm",Texts.locale());
+        private final SimpleDateFormat day = new SimpleDateFormat("dd.MM",Texts.locale());
+        private final SimpleDateFormat dayLabel = new SimpleDateFormat("d MMMM",Texts.locale());
         private final Runnable ready;
         long readOutbox, unreadStart;
         private long focusedId;
@@ -230,6 +229,7 @@ class Ui {
             final GradientDrawable messageBg;
             final GradientDrawable emojiTimeBg;
             final int messageSize;
+            final boolean largeChatText=!messages && ctx.getResources().getConfiguration().fontScale>=1.3f;
             InlineButtons keyboard;
             long boundId;
             int thumbWidth,thumbHeight;
@@ -239,6 +239,10 @@ class Ui {
                 outer.setTag(this);
                 title=text("",messages?13:17,messages?accent:ink,true);
                 line(title);
+                if(largeChatText){
+                    title.setSingleLine(false);
+                    title.setMaxLines(3);
+                }
                 messageSize=messages?AppSettings.messageSize(ctx):15;
                 preview=text("",messageSize,messages?ink:muted,false);
                 time=text("",12,muted,false);
@@ -301,11 +305,15 @@ class Ui {
                     emojiTimeBg=null;
                     pad(outer,14,9);
                     outer.setMinimumHeight(dp(76));
-                    outer.addView(portrait,dp(54),dp(54));
+                    outer.addView(portrait,dp(largeChatText?40:54),dp(largeChatText?40:54));
                     body.setPadding(dp(13),0,dp(8),0);
                     body.addView(title);
                     gap(body,4);
                     line(preview);
+                    if(largeChatText){
+                        preview.setSingleLine(false);
+                        preview.setMaxLines(3);
+                    }
                     body.addView(preview);
                     flex(outer,body);
                     LinearLayout right=col();
@@ -316,9 +324,18 @@ class Ui {
                     count.setGravity(Gravity.CENTER);
                     pad(count,6,2);
                     count.setBackground(rounded(0xFF008574,18));
-                    right.addView(new View(ctx),1,dp(5));
+                    right.addView(new View(ctx),largeChatText?dp(5):1,largeChatText?1:dp(5));
                     right.addView(count,WRAP,WRAP);
-                    outer.addView(right,WRAP,WRAP);
+                    if(largeChatText){
+                        right.setOrientation(LinearLayout.HORIZONTAL);
+                        right.setGravity(Gravity.CENTER_VERTICAL);
+                        body.addView(right,WRAP,WRAP);
+                    }else outer.addView(right,WRAP,WRAP);
+                    // The row supplies one description for these non-interactive labels.
+                    title.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                    preview.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                    time.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                    count.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 }
             }
             private void sizeMessageContent(int available){
@@ -386,7 +403,7 @@ class Ui {
                 richSegments.addView(toggle,WRAP,WRAP);
             }
             private TextView quoteButton(QuotePart part,int offset){
-                TextView toggle=text("Показать полностью",13,accent,true);
+                TextView toggle=text(Texts.get(R.string.ui_show_full_text),13,accent,true);
                 toggle.setVisibility(View.GONE);
                 toggle.setMinHeight(dp(44));
                 toggle.setGravity(Gravity.CENTER_VERTICAL);
@@ -419,7 +436,7 @@ class Ui {
                 boolean expand=open!=null && open.contains(offset);
                 part.setMaxLines(expand?Integer.MAX_VALUE:3);
                 part.setEllipsize(expand?null:TextUtils.TruncateAt.END);
-                toggle.setText(expand?"Свернуть":"Показать полностью");
+                toggle.setText(expand?Texts.get(R.string.ui_collapse):Texts.get(R.string.ui_show_full_text));
             }
             private void updateToggle(TextView part,TextView toggle){
                 Layout layout=part.getLayout();
@@ -482,8 +499,8 @@ class Ui {
                 h.outer.setPadding(dp(10),dp(grouped?1:6),dp(10),dp(1));
                 h.dateChip.setVisibility(newDay || firstUnread?View.VISIBLE:View.GONE);
                 if(newDay || firstUnread){
-                    String dayText=newDay?(android.text.format.DateUtils.isToday(millis)?"Сегодня":dayLabel.format(date)):"";
-                    h.dateChip.setText(firstUnread?(newDay?dayText+" · ":"")+"Непрочитанные":dayText);
+                    String dayText=newDay?(android.text.format.DateUtils.isToday(millis)?Texts.get(R.string.ui_today):dayLabel.format(date)):"";
+                    h.dateChip.setText(firstUnread?(newDay?dayText+" · ":"")+Texts.get(R.string.ui_unread_2):dayText);
                 }
                 h.outer.setGravity((mine?Gravity.END:Gravity.START)|Gravity.CENTER_VERTICAL);
                 java.util.Arrays.fill(h.corners,dp(17));
@@ -502,7 +519,7 @@ class Ui {
                 h.messageBg.setColor(graphic?Color.TRANSPARENT:mine?bubble:panel);
                 String sender=item.optString("sender");
                 String forward=item.optString("forward");
-                String heading=forward.isEmpty()?sender:(sender.isEmpty()?"":sender+"\n")+"Переслано от "+forward;
+                String heading=forward.isEmpty()?sender:(sender.isEmpty()?"":sender+"\n")+Texts.get(R.string.ui_forwarded_from)+forward;
                 h.title.setVisibility(heading.isEmpty() || (grouped && forward.isEmpty())?View.GONE:View.VISIBLE);
                 h.title.setText(heading);
                 JSONObject reply=item.optJSONObject("reply");
@@ -515,7 +532,7 @@ class Ui {
                 else {
                     JSONObject quote=reply.optJSONObject("quote");
                     boolean hasQuote=quote!=null && !quote.optString("text").isEmpty();
-                    h.quoteLabel.setText(hasQuote && quote.optBoolean("manual")?"Цитата":hasQuote?"Ответ":"Ответ на сообщение");
+                    h.quoteLabel.setText(hasQuote && quote.optBoolean("manual")?Texts.get(R.string.ui_quote):hasQuote?Texts.get(R.string.ui_reply_4):Texts.get(R.string.ui_reply_to_message));
                     h.quoteText.setVisibility(hasQuote?View.VISIBLE:View.GONE);
                     if(hasQuote){
                         h.showQuote(h.quoteText,h.quoteToggle,-1);
@@ -563,25 +580,46 @@ class Ui {
                     h.preview.setText("");
                 }else if(entities!=null && entities.length()!=0)RichText.bind(h.preview,item,Ui.this);
                 else {h.preview.setContentDescription(null);h.preview.setText(body);}
-                String state=item.optBoolean("failed")?"Не отправлено · ":item.optBoolean("pending")?"Отправка · ":
-                        item.optBoolean("edited")?"изм. · ":"";
+                boolean disappearing=item.optBoolean("timed") || item.optBoolean("ephemeral");
+                boolean hiddenMedia=item.optBoolean("spoiler") && (entities==null || entities.length()==0);
+                h.preview.setImportantForAccessibility(disappearing || hiddenMedia
+                        ?View.IMPORTANT_FOR_ACCESSIBILITY_NO:View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+                h.richSegments.setImportantForAccessibility(disappearing
+                        ?View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS:View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+                h.quoteBox.setImportantForAccessibility(disappearing
+                        ?View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS:View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+                String state=item.optBoolean("failed")?Texts.get(R.string.ui_not_sent):item.optBoolean("pending")?Texts.get(R.string.ui_sending):
+                        item.optBoolean("edited")?Texts.get(R.string.ui_edited):"";
                 if(item.optBoolean("album")){
                     int progress=item.optInt("uploadProgress",-1);
                     if(item.optBoolean("pending") && !item.optBoolean("failed") && progress<100)
-                        state=progress<0?"Загрузка · ":"Загрузка "+progress+"% · ";
-                    else state="Альбом · "+state;
+                        state=progress<0?Texts.get(R.string.ui_downloading):Texts.get(R.string.ui_loading_2)+progress+"% · ";
+                    else state=Texts.get(R.string.ui_album_2)+state;
                 }
                 h.time.setBackground(graphic?h.emojiTimeBg:null);
                 pad(h.time,graphic?6:0,graphic?2:0);
                 h.time.setTextColor(item.optBoolean("failed")?warning:graphic?ink:mine?(dark?0xffabdfd3:0xff326e60):muted);
-                String check=mine && !item.optBoolean("pending")?(readOutbox>=item.optLong("id")?"  ✓✓":"  ✓"):"";
+                boolean read=mine && !item.optBoolean("pending") && !item.optBoolean("failed")
+                        && id>0 && readOutbox>=id;
+                String check=mine && !item.optBoolean("pending") && !item.optBoolean("failed")?(read?"  ✓✓":"  ✓"):"";
                 h.time.setText((checked?"☑ ":"")+(item.optBoolean("pinned")?"📌 ":"")+state+hour.format(date)+check);
-                h.time.setContentDescription(checked?"Выбрано · "+h.time.getText():null);
+                ArrayList<String> status=new ArrayList<>();
+                if(checked)status.add(Texts.get(R.string.ui_selected_3));
+                if(item.optBoolean("pinned"))status.add(Texts.get(R.string.ui_pinned_message));
+                if(disappearing)status.add(Texts.get(R.string.ui_disappearing_message));
+                else if(hiddenMedia)status.add(Texts.get(R.string.ui_message_with_spoiler));
+                if(item.optBoolean("album"))status.add(Texts.get(R.string.ui_album));
+                if(item.optBoolean("failed"))status.add(Texts.get(R.string.ui_not_sent_2));
+                else if(item.optBoolean("pending"))status.add(Texts.get(R.string.ui_sending_2));
+                else if(mine)status.add(read?Texts.get(R.string.ui_read):Texts.get(R.string.ui_sent));
+                if(item.optBoolean("edited"))status.add(Texts.get(R.string.ui_edited_2));
+                if(millis>0)status.add(Texts.get(R.string.ui_time)+hour.format(date));
+                h.time.setContentDescription(TextUtils.join(", ",status));
                 boolean canDiscuss=!choosing && openComments!=null && !item.isNull("comments");
                 h.commentLink.setVisibility(canDiscuss?View.VISIBLE:View.GONE);
                 if(canDiscuss){
                     int count=item.optInt("comments");
-                    h.commentLink.setText(count>0?"Комментарии · "+count:"Комментарии");
+                    h.commentLink.setText(count>0?Texts.get(R.string.ui_comments_2)+count:Texts.get(R.string.ui_comments));
                     h.commentLink.setOnClickListener(v->openComments.accept(item.optLong("id")));
                 }else h.commentLink.setOnClickListener(null);
                 CharSequence reactions=Reactions.summary(h.reactionText,item.optJSONArray("reactions"));
@@ -603,14 +641,30 @@ class Ui {
                 h.portrait.bind(item);
                 boolean secret=item.optInt("secret")!=0;
                 h.title.setTextColor(secret?accent:ink);
-                if(Boolean.TRUE.equals(ChatPins.state(item,chatListFolder)))label="📌  "+label;
-                h.title.setText(item.optBoolean("bot")?label+" · Бот":label);
-                h.preview.setText(body.isEmpty()?"Нет сообщений":body);
+                boolean pinned=Boolean.TRUE.equals(ChatPins.state(item,chatListFolder));
+                if(pinned)label="📌  "+label;
+                h.title.setText(item.optBoolean("bot")?label+Texts.get(R.string.ui_bot_2):label);
+                h.preview.setText(body.isEmpty()?Texts.get(R.string.ui_no_messages_2):body);
                 h.time.setText(millis==0?"":android.text.format.DateUtils.isToday(millis)?hour.format(date):day.format(date));
                 int unread=item.optInt("unread");
                 h.time.setTextColor(unread>0?accent:muted);
-                h.count.setVisibility(unread>0?View.VISIBLE:View.INVISIBLE);
+                h.count.setVisibility(unread>0?View.VISIBLE:h.largeChatText?View.GONE:View.INVISIBLE);
                 h.count.setText(unread>999?"999+":Integer.toString(unread));
+                ArrayList<String> description=new ArrayList<>();
+                description.add(item.optString("title"));
+                if(secret)description.add(Texts.get(R.string.ui_secret_chat));
+                if(pinned)description.add(Texts.get(R.string.ui_pinned));
+                if(item.optBoolean("bot"))description.add(Texts.get(R.string.ui_bot));
+                if(unread>0)description.add(Texts.get(R.string.ui_unread_messages)+unread);
+                if(!secret){
+                    if(item.optBoolean("ephemeral") || item.optBoolean("timed"))description.add(Texts.get(R.string.ui_disappearing_message));
+                    else if(item.optBoolean("spoiler"))description.add(Texts.get(R.string.ui_message_with_spoiler));
+                    else if(item.optBoolean("protected"))description.add(Texts.get(R.string.ui_protected_message));
+                    else description.add(body.isEmpty()?Texts.get(R.string.ui_no_messages_2):body);
+                }
+                if(h.time.length()>0)description.add(h.time.getText().toString());
+                h.outer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+                h.outer.setContentDescription(TextUtils.join(", ",description));
             }
             return h.outer;
         }

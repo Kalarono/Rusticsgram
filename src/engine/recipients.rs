@@ -56,9 +56,10 @@ impl Engine {
                     continue;
                 }
                 state.ids.push(id);
-                state
-                    .items
-                    .insert(id, json!({"id":id,"title":format!("Чат {id}")}));
+                state.items.insert(
+                    id,
+                    json!({"id":id,"title":tr_format!("Чат {id}", "Chat {id}")}),
+                );
                 if let Some(row) = self.chats.get(&id) {
                     state.add(row);
                 } else if state.fetched < 30 && state.pending.insert(id) {
@@ -111,7 +112,7 @@ impl Engine {
         self.recipient_forward_serial = self.recipient_forward_serial.wrapping_add(1);
         self.recipients.forward_ticket = None;
         let Some(row) = self.forward_destination(target) else {
-            self.error("Пересылка недоступна");
+            self.error(tr!("Пересылка недоступна", "Forwarding unavailable"));
             return;
         };
         let group = is_group_or_channel(row);
@@ -128,7 +129,10 @@ impl Engine {
             return;
         }
         if self.me == 0 {
-            self.error("Не удалось проверить права в чате");
+            self.error(tr!(
+                "Не удалось проверить права в чате",
+                "Couldn't check chat permissions"
+            ));
             return;
         }
         self.recipients.forward_ticket = Some(ticket);
@@ -159,12 +163,18 @@ impl Engine {
         }
         if ty(u) == "error" {
             self.recipients.forward_ticket = None;
-            self.error("Не удалось проверить права в чате");
+            self.error(tr!(
+                "Не удалось проверить права в чате",
+                "Couldn't check chat permissions"
+            ));
             return;
         }
         if !self.member_can_forward(u, ticket.target, &[ticket.message]) {
             self.recipients.forward_ticket = None;
-            self.error("Нет права пересылать сообщения в этот чат");
+            self.error(tr!(
+                "Нет права пересылать сообщения в этот чат",
+                "No permission to forward messages to this chat"
+            ));
             return;
         }
         self.check_forward_source(ticket);

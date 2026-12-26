@@ -47,12 +47,12 @@ final class Recipients {
         this.forward=forward; this.selected=new LinkedHashSet<>(selected);
         this.original=new LinkedHashSet<>(selected); this.hidden=new LinkedHashSet<>(hidden);
         LinearLayout box=new LinearLayout(host); box.setOrientation(LinearLayout.VERTICAL);
-        search=new EditText(host); search.setSingleLine(true); search.setHint("Поиск чата"); box.addView(search);
+        search=new EditText(host); search.setSingleLine(true); search.setHint(Texts.get(R.string.ui_search_chats)); box.addView(search);
         status=new TextView(host); box.addView(status);
         ListView list=new ListView(host); box.addView(list,new LinearLayout.LayoutParams(-1,(int)(320*host.getResources().getDisplayMetrics().density)));
         adapter=new ArrayAdapter<>(host,android.R.layout.simple_list_item_1,labels); list.setAdapter(adapter);
-        AlertDialog.Builder builder=new AlertDialog.Builder(host).setTitle(title).setView(box).setNegativeButton("Отмена",null);
-        if(!forward) builder.setPositiveButton("Готово",(d,w)->{
+        AlertDialog.Builder builder=new AlertDialog.Builder(host).setTitle(title).setView(box).setNegativeButton(Texts.get(R.string.ui_cancel),null);
+        if(!forward) builder.setPositiveButton(Texts.get(R.string.ui_done),(d,w)->{
             if(epoch!=host.client.epoch())return;
             LinkedHashSet<Long> all=new LinkedHashSet<>(original); all.addAll(this.selected);
             for(long id:all) if(original.contains(id)!=this.selected.contains(id)) change.set(id,this.selected.contains(id));
@@ -67,7 +67,7 @@ final class Recipients {
         search.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int start,int count,int after){}
             public void onTextChanged(CharSequence s,int start,int before,int count){
-                serial++; rows.clear(); refreshLabels(); status.setText("Поиск…");
+                serial++; rows.clear(); refreshLabels(); status.setText(Texts.get(R.string.ui_search));
                 handler.removeCallbacks(delayedSearch); handler.postDelayed(delayedSearch,250);
             }
             public void afterTextChanged(Editable s){}
@@ -80,7 +80,7 @@ final class Recipients {
     }
     private void request(){
         if(epoch!=host.client.epoch()) { dialog.dismiss(); return; }
-        serial++; rows.clear(); refreshLabels(); status.setText("Поиск…");
+        serial++; rows.clear(); refreshLabels(); status.setText(Texts.get(R.string.ui_search));
         host.cmd("recipientsSearch","session",session,"serial",serial,"query",search.getText().toString(),
                  "forward",forward,"selected",new JSONArray(selected));
     }
@@ -92,14 +92,14 @@ final class Recipients {
             JSONObject row=items.optJSONObject(i);
             if(row!=null && !a.hidden.contains(row.optLong("id")))a.rows.add(row);
         }
-        a.status.setText(event.optBoolean("error")?"Не удалось загрузить некоторые чаты":
-            event.optBoolean("truncated")?"Показаны не все чаты — уточните поиск":"");
+        a.status.setText(event.optBoolean("error")?Texts.get(R.string.ui_couldnt_load_some_chats):
+            event.optBoolean("truncated")?Texts.get(R.string.ui_not_all_chats_are_shown_refine_your):"");
         a.refreshLabels();
     }
     void dismiss(){ dialog.dismiss(); }
     private void refreshLabels(){
         labels.clear();
-        for(JSONObject row:rows) labels.add((!forward?(selected.contains(row.optLong("id"))?"☑ ":"☐ "):"")+row.optString("title","Чат"));
+        for(JSONObject row:rows) labels.add((!forward?(selected.contains(row.optLong("id"))?"☑ ":"☐ "):"")+row.optString("title",Texts.get(R.string.ui_chat)));
         adapter.notifyDataSetChanged();
     }
 }

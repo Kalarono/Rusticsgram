@@ -57,7 +57,10 @@ impl Engine {
         self.pending_pins.remove(&(id, pinned));
         if extra[0] == "pinResult" {
             if ty(u) != "ok" {
-                self.error("Не удалось изменить закрепление сообщения");
+                self.error(tr!(
+                    "Не удалось изменить закрепление сообщения",
+                    "Couldn't change message pin"
+                ));
             }
             return;
         }
@@ -66,9 +69,15 @@ impl Engine {
         }
         if ty(u) != "messageProperties" || u["can_be_pinned"] != true {
             self.error(if ty(u) == "error" {
-                "Не удалось проверить права на закрепление"
+                tr!(
+                    "Не удалось проверить права на закрепление",
+                    "Couldn't check pin permissions"
+                )
             } else {
-                "Закрепление этого сообщения недоступно"
+                tr!(
+                    "Закрепление этого сообщения недоступно",
+                    "This message can't be pinned"
+                )
             });
             return;
         }

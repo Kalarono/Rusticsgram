@@ -54,9 +54,9 @@ public final class Alerts {
     }
     private void channels() {
         if (Build.VERSION.SDK_INT < 26 || channelsCreated) return;
-        NotificationChannel normal = new NotificationChannel(CHANNEL, "Сообщения",
+        NotificationChannel normal = new NotificationChannel(CHANNEL, Texts.get(R.string.ui_messages),
                 NotificationManager.IMPORTANCE_DEFAULT);
-        NotificationChannel quiet = new NotificationChannel(QUIET, "Тихие сообщения",
+        NotificationChannel quiet = new NotificationChannel(QUIET, Texts.get(R.string.ui_silent_messages),
                 NotificationManager.IMPORTANCE_LOW);
         quiet.setSound(null, null);
         quiet.enableVibration(false);
@@ -122,7 +122,7 @@ public final class Alerts {
         try {
             channels();
             if (groups.containsKey(group) && groups.get(group) != silent) manager.cancel(tag(group), ID);
-            String title = count == 1 ? "Новое сообщение" : "Новые сообщения";
+            String title = count == 1 ? Texts.get(R.string.ui_new_message) : Texts.get(R.string.ui_new_messages);
             Intent open = new Intent(context, MainActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
                             | Intent.FLAG_ACTIVITY_SINGLE_TOP);

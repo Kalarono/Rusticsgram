@@ -53,10 +53,10 @@ final class SignIn {
 
     void confirmPhone(String number){
         if(!current())return;
-        show(new AlertDialog.Builder(host).setTitle("Номер указан верно?").setMessage(number)
-            .setPositiveButton("Да, получить код",(d,w)->{
+        show(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_is_the_number_correct)).setMessage(number)
+            .setPositiveButton(Texts.get(R.string.ui_yes_get_code),(d,w)->{
                 if(current())host.cmd("auth","value",number,"revision",revision);
-            }).setNegativeButton("Изменить",null));
+            }).setNegativeButton(Texts.get(R.string.ui_edit),null));
     }
 
     void requestQr(){
@@ -65,10 +65,10 @@ final class SignIn {
 
     private void confirmCancel(){
         if(!current())return;
-        show(new AlertDialog.Builder(host).setTitle("Отменить вход?")
-            .setMessage("Telegram сбросит вход в этом профиле и удалит его локальные данные. Если в тот же момент подтвердить вход на другом устройстве, новая сессия может закрыться. Можно будет ввести другой номер.")
-            .setNegativeButton("Назад",null)
-            .setPositiveButton("Отменить вход",(d,w)->{
+        show(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_cancel_login))
+            .setMessage(Texts.get(R.string.ui_telegram_will_reset_the_login_in_this))
+            .setNegativeButton(Texts.get(R.string.ui_back),null)
+            .setPositiveButton(Texts.get(R.string.ui_cancel_login_2),(d,w)->{
                 if(current())host.cmd("cancelLogin","revision",revision,"confirmed",true);
             }));
     }
@@ -78,65 +78,65 @@ final class SignIn {
         else {
             JSONArray rows=event.optJSONArray("qr");
             if(valid(rows))form.addView(new QrView(host,rows),FILL,ui.dp(266));
-            else form.addView(ui.text("Не удалось показать код. Дождитесь обновления или отмените вход.",16,ui.warning,false));
+            else form.addView(ui.text(Texts.get(R.string.ui_couldnt_show_code_wait_for_the_update),16,ui.warning,false));
             ui.gap(form,16);
             host.fields(form);
         }
-        form.addView(ui.button("Отменить вход",false,this::confirmCancel),FILL,WRAP);
+        form.addView(ui.button(Texts.get(R.string.ui_cancel_login_2),false,this::confirmCancel),FILL,WRAP);
     }
 
     private void registration(LinearLayout form,JSONObject event){
         String terms=event.optString("terms");
         boolean webTerms=event.optBoolean("webTerms");
         if(!webTerms && terms.trim().isEmpty()){
-            form.addView(ui.text("Не удалось получить условия Telegram. Повторите вход позже.",16,ui.warning,false));
+            form.addView(ui.text(Texts.get(R.string.ui_couldnt_get_telegrams_terms_try_logging_in),16,ui.warning,false));
             return;
         }
         int type=InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PERSON_NAME|InputType.TYPE_TEXT_FLAG_CAP_WORDS;
-        EditText first=ui.field("Имя",type,128);
-        EditText last=ui.field("Фамилия (необязательно)",type,128);
+        EditText first=ui.field(Texts.get(R.string.ui_name_2),type,128);
+        EditText last=ui.field(Texts.get(R.string.ui_last_name_optional),type,128);
         host.fields(form,first,last);
-        TextView status=ui.text("Условия пока не приняты",15,ui.muted,false);
+        TextView status=ui.text(Texts.get(R.string.ui_terms_not_accepted_yet),15,ui.muted,false);
         Runnable read=()->{
             if(!current())return;
-            show(new AlertDialog.Builder(host).setTitle("Условия использования Telegram")
-                .setMessage(terms).setNegativeButton("Не принимаю",(d,w)->{
+            show(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_telegram_terms_of_service))
+                .setMessage(terms).setNegativeButton(Texts.get(R.string.ui_i_dont_accept),(d,w)->{
                     if(!current())return;
                     accepted=false;
-                    status.setText("Условия пока не приняты");
+                    status.setText(Texts.get(R.string.ui_terms_not_accepted_yet));
                 })
-                .setPositiveButton("Принимаю",(d,w)->{
+                .setPositiveButton(Texts.get(R.string.ui_i_accept),(d,w)->{
                     if(!current())return;
                     accepted=true;
-                    status.setText("Условия приняты");
+                    status.setText(Texts.get(R.string.ui_terms_accepted));
                 }));
         };
         if(webTerms){
-            form.addView(ui.button("Условия на telegram.org",false,()->{
+            form.addView(ui.button(Texts.get(R.string.ui_terms_on_telegram_org),false,()->{
                 if(current())host.openUrl("https://telegram.org/tos");
             }),FILL,WRAP);
-            CheckBox agree=check("Я принимаю условия Telegram",false);
+            CheckBox agree=check(Texts.get(R.string.ui_i_accept_telegrams_terms),false);
             agree.setOnCheckedChangeListener((box,on)->{if(current())accepted=on;});
             form.addView(agree,FILL,WRAP);
         }else{
-            form.addView(ui.button("Прочитать условия Telegram",false,read),FILL,WRAP);
+            form.addView(ui.button(Texts.get(R.string.ui_read_telegrams_terms),false,read),FILL,WRAP);
             form.addView(status,FILL,WRAP);
         }
         int minimum=event.optInt("minAge");
-        CheckBox age=check("Мне уже исполнилось "+minimum,false);
+        CheckBox age=check(Texts.get(R.string.ui_i_am_at_least)+minimum,false);
         if(minimum>0)form.addView(age,FILL,WRAP);
-        CheckBox silent=check("Не уведомлять контакты о регистрации",true);
+        CheckBox silent=check(Texts.get(R.string.ui_dont_notify_contacts_about_registration),true);
         form.addView(silent,FILL,WRAP);
         ui.gap(form,12);
-        form.addView(ui.button("Создать аккаунт",true,()->{
+        form.addView(ui.button(Texts.get(R.string.ui_create_account),true,()->{
             if(!current())return;
             String name=first.getText().toString().trim(),family=last.getText().toString().trim();
             if(name.isEmpty() || name.codePointCount(0,name.length())>64 || family.codePointCount(0,family.length())>64){
-                host.notice("Укажите имя. Имя и фамилия могут содержать до 64 символов каждое");
+                host.notice(Texts.get(R.string.ui_enter_your_first_name_first_and_last));
                 return;
             }
-            if(!accepted){host.notice("Сначала прочитайте и примите условия Telegram");return;}
-            if(minimum>0 && !age.isChecked()){host.notice("Подтвердите свой возраст");return;}
+            if(!accepted){host.notice(Texts.get(R.string.ui_read_and_accept_telegrams_terms_first));return;}
+            if(minimum>0 && !age.isChecked()){host.notice(Texts.get(R.string.ui_confirm_your_age));return;}
             host.cmd("register","revision",revision,"first",name,"last",family,"accepted",true,
                     "ageConfirmed",age.isChecked(),"silent",silent.isChecked());
         }),FILL,WRAP);
@@ -174,7 +174,7 @@ final class SignIn {
             super(host);
             this.rows=rows;
             ink.setColor(Color.BLACK);
-            setContentDescription("QR-код для входа в Telegram");
+            setContentDescription(Texts.get(R.string.ui_qr_code_to_log_in_to_telegram));
             setSaveEnabled(false);
         }
         @Override protected void onDraw(Canvas canvas){

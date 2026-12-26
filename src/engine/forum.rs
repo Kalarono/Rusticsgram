@@ -423,7 +423,10 @@ impl Engine {
                     self.open_history(extra[2] == true);
                 }
                 _ => {
-                    self.error("Не удалось открыть группу. Попробуйте ещё раз.");
+                    self.error(tr!(
+                        "Не удалось открыть группу. Попробуйте ещё раз.",
+                        "Couldn't open the group. Try again."
+                    ));
                     self.leave();
                 }
             }

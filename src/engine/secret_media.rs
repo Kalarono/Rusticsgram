@@ -199,7 +199,10 @@ impl Engine {
         }
         if let Some(a) = attachment(m) {
             row["secretMedia"] = json!(a.kind);
-            row["text"] = json!("Исчезающее вложение · нажмите для просмотра");
+            row["text"] = json!(tr!(
+                "Исчезающее вложение · нажмите для просмотра",
+                "Disappearing attachment · tap to view"
+            ));
         }
     }
 

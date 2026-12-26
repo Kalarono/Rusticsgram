@@ -182,7 +182,10 @@ impl Engine {
                 self.events.push(json!({"event":"cleanup","path":path}));
             }
             if self.foreground && self.chat == n(&c["chat"]) && c["generation"] == self.generation {
-                self.error("Альбом не отправлен. Проверьте вложения и права в чате");
+                self.error(tr!(
+                    "Альбом не отправлен. Проверьте вложения и права в чате",
+                    "Album wasn't sent. Check attachments and chat permissions"
+                ));
             }
             return;
         };
@@ -243,9 +246,12 @@ impl Engine {
         }
         if current && failed {
             self.error(if ty(u) == "error" {
-                "Telegram отклонил альбом"
+                tr!("Telegram отклонил альбом", "Telegram rejected the album")
             } else {
-                "Не все файлы альбома приняты к отправке"
+                tr!(
+                    "Не все файлы альбома приняты к отправке",
+                    "Not all album files were accepted for sending"
+                )
             });
         }
     }

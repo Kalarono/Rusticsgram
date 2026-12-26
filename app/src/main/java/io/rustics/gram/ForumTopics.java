@@ -40,7 +40,7 @@ final class ForumTopics {
         this.chat=chat;
         ui=host.ui;
         LinearLayout header=ui.row();
-        header.addView(ui.icon(R.drawable.ic_back,"Назад",host::back));
+        header.addView(ui.icon(R.drawable.ic_back,Texts.get(R.string.ui_back),host::back));
         title=ui.text("",18,ui.ink,true);
         title.setMinimumHeight(ui.dp(48));
         title.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -54,7 +54,7 @@ final class ForumTopics {
             title.setEllipsize(TextUtils.TruncateAt.END);
         }else ui.line(title);
         ui.flex(header,title);
-        refresh=ui.button("Обновить",false,()->request(true));
+        refresh=ui.button(Texts.get(R.string.ui_refresh),false,()->request(true));
         if(!compact)header.addView(refresh);
         page.addView(header);
         if(compact){
@@ -62,15 +62,15 @@ final class ForumTopics {
             action.gravity=Gravity.END;
             page.addView(refresh,action);
         }
-        create=ui.button("Новая тема",true,()->editName("create",0,""));
+        create=ui.button(Texts.get(R.string.ui_new_topic),true,()->editName("create",0,""));
         page.addView(create);
-        restoreGeneral=ui.button("Показать общую тему",false,()->sendAction("hide",1,generation,false));
+        restoreGeneral=ui.button(Texts.get(R.string.ui_show_general_topic),false,()->sendAction("hide",1,generation,false));
         page.addView(restoreGeneral);
         status=ui.text("",15,ui.muted,false);
         ui.pad(status,16,12);
         page.addView(status);
         list=new ListView(host);
-        next=ui.button("Ещё темы",false,()->request(retry));
+        next=ui.button(Texts.get(R.string.ui_more_topics),false,()->request(retry));
         list.addFooterView(next,null,false);
         adapter=new BaseAdapter(){
             @Override public int getCount(){return items.length();}
@@ -89,7 +89,7 @@ final class ForumTopics {
                 holder.menu.setEnabled(online && !busy);
                 String label=topic.optString("title");
                 if(topic.optBoolean("pinned"))label="📌 "+label;
-                if(topic.optBoolean("closed"))label+=" · закрыта";
+                if(topic.optBoolean("closed"))label+=Texts.get(R.string.ui_closed);
                 int unread=topic.optInt("unread");
                 if(unread>0)label+=" · "+unread;
                 String icon=topic.optString("icon");
@@ -125,7 +125,7 @@ final class ForumTopics {
             ui.pad(label,16,14);
             label.setMinHeight(ui.dp(54));
             ui.flex(view,label);
-            menu=ui.icon(R.drawable.ic_more,"Управление темой",()->topicMenu(id));
+            menu=ui.icon(R.drawable.ic_more,Texts.get(R.string.ui_manage_topic),()->topicMenu(id));
             menu.setFocusable(false);
             view.addView(menu);
             view.setTag(this);
@@ -172,17 +172,17 @@ final class ForumTopics {
         JSONObject item=topic(id);
         if(item==null)return;
         ArrayList<String> labels=new ArrayList<>(), actions=new ArrayList<>();
-        if(item.optBoolean("canEdit")){labels.add("Редактировать");actions.add("edit");}
+        if(item.optBoolean("canEdit")){labels.add(Texts.get(R.string.ui_edit_2));actions.add("edit");}
         if(item.optBoolean("canClose")){
-            labels.add(item.optBoolean("closed")?"Открыть тему":"Закрыть тему");actions.add("close");
+            labels.add(item.optBoolean("closed")?Texts.get(R.string.ui_open_topic):Texts.get(R.string.ui_close_topic));actions.add("close");
         }
         if(item.optBoolean("canPin")){
-            labels.add(item.optBoolean("pinned")?"Открепить":"Закрепить");actions.add("pin");
+            labels.add(item.optBoolean("pinned")?Texts.get(R.string.ui_unpin):Texts.get(R.string.ui_pin));actions.add("pin");
         }
         if(item.optBoolean("canHide")){
-            labels.add("Скрыть общую тему");actions.add("hide");
+            labels.add(Texts.get(R.string.ui_hide_general_topic));actions.add("hide");
         }
-        if(item.optBoolean("canDelete")){labels.add("Удалить тему");actions.add("delete");}
+        if(item.optBoolean("canDelete")){labels.add(Texts.get(R.string.ui_delete_topic));actions.add("delete");}
         AlertDialog menu=new AlertDialog.Builder(host).setTitle(item.optString("title"))
                 .setItems(labels.toArray(new String[0]),(d,index)->{
                     String action=actions.get(index);
@@ -204,11 +204,11 @@ final class ForumTopics {
     }
 
     private void confirmAction(String action,long id,long scope,boolean value){
-        String label=action.equals("delete")?"Удалить тему и все её сообщения?\n\nБез права удаления сообщений можно удалить только свою тему, если в ней не больше 11 сообщений и нет сообщений других участников."
-                :action.equals("hide")?"Скрыть и закрыть общую тему?":"Закрыть тему?";
+        String label=action.equals("delete")?Texts.get(R.string.ui_delete_the_topic_and_all_its_messages)
+                :action.equals("hide")?Texts.get(R.string.ui_hide_and_close_general_topic):Texts.get(R.string.ui_close_topic_2);
         AlertDialog prompt=new AlertDialog.Builder(host).setMessage(label)
-                .setNegativeButton("Отмена",null)
-                .setPositiveButton("Подтвердить",(d,w)->sendAction(action,id,scope,value)).create();
+                .setNegativeButton(Texts.get(R.string.ui_cancel),null)
+                .setPositiveButton(Texts.get(R.string.ui_confirm),(d,w)->sendAction(action,id,scope,value)).create();
         showDialog(prompt,action,id,scope);
         ui.fitActions(prompt);
     }
@@ -217,9 +217,9 @@ final class ForumTopics {
         if(!host.showsForum(this) || event.optLong("chat")!=chat
                 || event.optLong("generation")!=generation)return;
         switch(event.optString("kind")){
-            case "done":host.notice("Изменения применены");break;
-            case "error":host.notice("Не удалось изменить тему. Обновите список и проверьте права.");break;
-            case "unknown":host.notice("Результат операции неизвестен. Обновите список тем.");break;
+            case "done":host.notice(Texts.get(R.string.ui_changes_applied));break;
+            case "error":host.notice(Texts.get(R.string.ui_couldnt_change_topic_refresh_the_list_and));break;
+            case "unknown":host.notice(Texts.get(R.string.ui_operation_result_unknown_refresh_the_topic_list));break;
         }
     }
 
@@ -252,7 +252,7 @@ final class ForumTopics {
         String source="";
         IconPicker(boolean create){
             this.create=create;
-            view.setContentDescription("Значок темы");
+            view.setContentDescription(Texts.get(R.string.ui_topic_icon));
             view.setMinimumHeight(ui.dp(48));
             update(icons);
         }
@@ -267,18 +267,18 @@ final class ForumTopics {
             source=next;
             options.clear();
             if(create){
-                String[] names={"Голубой","Жёлтый","Фиолетовый","Зелёный","Розовый","Красный"};
+                String[] names={Texts.get(R.string.ui_blue),Texts.get(R.string.ui_yellow),Texts.get(R.string.ui_purple),Texts.get(R.string.ui_green),Texts.get(R.string.ui_pink),Texts.get(R.string.ui_red)};
                 int[] colors={0x6FB9F0,0xFFD67E,0xCB86DB,0x8EEE98,0xFF93B2,0xFB6F5F};
                 for(int i=0;i<names.length;i++)options.add(new IconOption(names[i],"0",colors[i],false));
             }else{
-                options.add(new IconOption("Оставить текущий значок","0",0,false));
-                options.add(new IconOption("Убрать значок","0",0,true));
+                options.add(new IconOption(Texts.get(R.string.ui_keep_current_icon),"0",0,false));
+                options.add(new IconOption(Texts.get(R.string.ui_remove_icon),"0",0,true));
             }
             for(int i=0;i<values.length();i++){
                 JSONObject icon=values.optJSONObject(i);
                 if(icon==null || icon.optString("id").isEmpty())continue;
                 String emoji=icon.optString("emoji");
-                String label=(emoji.isEmpty()?"Значок":emoji)+" · "+(i+1);
+                String label=(emoji.isEmpty()?Texts.get(R.string.ui_icon):emoji)+" · "+(i+1);
                 options.add(new IconOption(label,icon.optString("id"),0x6FB9F0,!create));
             }
             ArrayList<String> labels=new ArrayList<>();
@@ -300,7 +300,7 @@ final class ForumTopics {
         if(!allowed(action,id,scope))return;
         EditText name=new EditText(host);
         name.setSingleLine(true);
-        name.setHint("Название темы");
+        name.setHint(Texts.get(R.string.ui_topic_name));
         name.setText(initial);
         name.setSelection(name.length());
         boolean creating=action.equals("create");
@@ -310,9 +310,9 @@ final class ForumTopics {
         form.addView(name);
         if(picker!=null)form.addView(picker.view);
         AlertDialog prompt=new AlertDialog.Builder(host)
-                .setTitle(action.equals("create")?"Новая тема":"Редактировать тему")
-                .setView(form).setNegativeButton("Отмена",null)
-                .setPositiveButton(action.equals("create")?"Создать":"Сохранить",null).create();
+                .setTitle(action.equals("create")?Texts.get(R.string.ui_new_topic):Texts.get(R.string.ui_edit_topic))
+                .setView(form).setNegativeButton(Texts.get(R.string.ui_cancel),null)
+                .setPositiveButton(action.equals("create")?Texts.get(R.string.ui_create):Texts.get(R.string.ui_save),null).create();
         showDialog(prompt,action,id,scope);
         editorPicker=picker;
         prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
@@ -320,7 +320,7 @@ final class ForumTopics {
             IconOption selected=picker==null?null:picker.selected();
             boolean editIcon=selected!=null && selected.edit;
             if((value.isEmpty() && !editIcon) || value.length()>128){
-                name.setError("Введите от 1 до 128 символов");
+                name.setError(Texts.get(R.string.ui_enter_1_to_128_characters));
                 return;
             }
             if(allowed(action,id,scope))
@@ -344,7 +344,7 @@ final class ForumTopics {
         busy=event.optBoolean("busy");
         generalHidden=event.optBoolean("generalHidden");
         title.setText(event.optString("title"));
-        title.setContentDescription("Открыть профиль · "+title.getText());
+        title.setContentDescription(Texts.get(R.string.ui_open_profile)+title.getText());
         items=event.optJSONArray("items");
         if(items==null)items=new JSONArray();
         icons=event.optJSONArray("icons");
@@ -359,11 +359,11 @@ final class ForumTopics {
         boolean loading=event.optBoolean("loading");
         long previous=window;
         window=event.optLong("window");
-        refresh.setText(window==0?"Обновить":"К началу");
+        refresh.setText(window==0?Texts.get(R.string.ui_refresh):Texts.get(R.string.ui_go_to_beginning));
         refresh.setEnabled(!loading);
         status.setVisibility(items.length()==0||retry?View.VISIBLE:View.GONE);
-        status.setText(retry?"Не удалось загрузить темы":loading?"Загружаем темы…":"Тем пока нет");
-        next.setText(retry?"Повторить":"Ещё темы");
+        status.setText(retry?Texts.get(R.string.ui_couldnt_load_topics):loading?Texts.get(R.string.ui_loading_topics):Texts.get(R.string.ui_no_topics_yet));
+        next.setText(retry?Texts.get(R.string.ui_retry):Texts.get(R.string.ui_more_topics));
         next.setVisibility(retry||event.optBoolean("more")?View.VISIBLE:View.GONE);
         next.setEnabled(!loading);
         adapter.notifyDataSetChanged();

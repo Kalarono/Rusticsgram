@@ -67,9 +67,42 @@ impl Engine {
         }
     }
 
+    // Keep at most one alternate, already redacted preview per cached chat.
+    // Never keep a second copy of the message, or translate the current text by value.
+    fn remember_preview(alternates: &mut HashMap<i64, String>, id: i64, row: &V, last: &V) {
+        alternates.remove(&id);
+        let secret = n(&row["secret"]) != 0;
+        if !secret
+            && ty(&last["content"]) == "messageText"
+            && !has_spoiler(&last["content"]["text"])
+            && last["self_destruct_type"].is_null()
+            && last["ephemeral_content"].is_null()
+            && last["content"]["is_secret"] != true
+            && last["content"]["has_spoiler"] != true
+        {
+            return;
+        }
+        let text = crate::language::alternate(|| {
+            if secret {
+                tr!("Секретный чат", "Secret chat").to_owned()
+            } else {
+                preview(last)
+            }
+        });
+        if text != s(&row["text"]) {
+            alternates.insert(id, text);
+        }
+    }
+
     pub(super) fn remember_chat(&mut self, c: &V) {
         let id = n(&c["id"]);
         let mut summary = chat(c);
+        Self::remember_preview(
+            &mut self.alternate_previews,
+            id,
+            &summary,
+            &c["last_message"],
+        );
         if let Some(bot) = self
             .bots
             .get(&n(&summary["user"]))
@@ -93,6 +126,7 @@ impl Engine {
                 .map(|(k, _)| *k);
             if let Some(key) = victim {
                 self.chats.remove(&key);
+                self.alternate_previews.remove(&key);
             } else {
                 self.prune_chat_lists();
             }
@@ -124,6 +158,8 @@ impl Engine {
         let search = &self.results;
         self.chats
             .retain(|id, _| *id == current || keep.contains(id) || search.contains(id));
+        self.alternate_previews
+            .retain(|id, _| self.chats.contains_key(id));
     }
     pub(super) fn put_message(&mut self, m: &V, history: bool) {
         let id = n(&m["id"]);
@@ -178,7 +214,7 @@ impl Engine {
         } else {
             self.users
                 .get(&n(&sender["user_id"]))
-                .map_or("Участник", String::as_str)
+                .map_or(tr!("Участник", "Member"), String::as_str)
         };
         let origin = &m["forward_info"]["origin"];
         let forward = match ty(origin) {
@@ -186,15 +222,15 @@ impl Engine {
             "messageOriginUser" => self
                 .users
                 .get(&n(&origin["sender_user_id"]))
-                .map_or("Пользователь", String::as_str),
+                .map_or(tr!("Пользователь", "User"), String::as_str),
             "messageOriginChat" => self
                 .chats
                 .get(&n(&origin["sender_chat_id"]))
-                .map_or("Чат", |c| s(&c["title"])),
+                .map_or(tr!("Чат", "Chat"), |c| s(&c["title"])),
             "messageOriginChannel" => self
                 .chats
                 .get(&n(&origin["chat_id"]))
-                .map_or("Канал", |c| s(&c["title"])),
+                .map_or(tr!("Канал", "Channel"), |c| s(&c["title"])),
             _ => "",
         };
         let mut row = message(m, name);
@@ -208,7 +244,7 @@ impl Engine {
         if !m["forward_info"].is_null() {
             row["forward"] = json!(clip(
                 if forward.is_empty() {
-                    "Неизвестный автор"
+                    tr!("Неизвестный автор", "Unknown author")
                 } else {
                     forward
                 },
@@ -261,7 +297,10 @@ impl Engine {
             if ok {
                 self.events.push(json!({"event":"storyPosted"}));
             } else {
-                self.error("Telegram не смог опубликовать историю");
+                self.error(tr!(
+                    "Telegram не смог опубликовать историю",
+                    "Telegram couldn't publish the Story"
+                ));
             }
         }
     }
@@ -291,19 +330,39 @@ impl Engine {
                 .push(json!({"event":"cleanup","path":u["@extra"][2]}));
         }
         let msg = match s(&u["message"]) {
-            "PHONE_NUMBER_INVALID" => "Проверьте номер вместе с кодом страны",
-            "PHONE_CODE_INVALID" => "Неверный код",
-            "PHONE_CODE_EXPIRED" => "Срок действия кода истёк",
-            "PASSWORD_HASH_INVALID" => "Неверный облачный пароль",
-            "API_ID_INVALID" => "Telegram отклонил параметры этой сборки. Сообщите разработчику.",
+            "PHONE_NUMBER_INVALID" => tr!(
+                "Проверьте номер вместе с кодом страны",
+                "Check the number, including the country code"
+            ),
+            "PHONE_CODE_INVALID" => tr!("Неверный код", "Incorrect code"),
+            "PHONE_CODE_EXPIRED" => tr!("Срок действия кода истёк", "Code expired"),
+            "PASSWORD_HASH_INVALID" => tr!("Неверный облачный пароль", "Incorrect cloud password"),
+            "API_ID_INVALID" => tr!(
+                "Telegram отклонил параметры этой сборки. Сообщите разработчику.",
+                "Telegram rejected this build's parameters. Report this to the developer."
+            ),
             "API_ID_PUBLISHED_FLOOD" => {
-                "Telegram ограничил вход в тестовой сборке. Сообщите разработчику."
+                tr!(
+                    "Telegram ограничил вход в тестовой сборке. Сообщите разработчику.",
+                    "Telegram restricted login in the test build. Report this to the developer."
+                )
             }
-            "CHAT_WRITE_FORBIDDEN" => "Нет прав для отправки сообщений",
-            "USERNAME_INVALID" | "USERNAME_NOT_OCCUPIED" => "Такое имя не найдено",
-            _ if n(&u["code"]) == 429 => "Слишком много попыток. Попробуйте позже",
-            _ if tag == "download" => "Не удалось загрузить файл",
-            _ if tag == "login" => "Не удалось войти. Проверьте данные и подключение",
+            "CHAT_WRITE_FORBIDDEN" => tr!(
+                "Нет прав для отправки сообщений",
+                "No permission to send messages"
+            ),
+            "USERNAME_INVALID" | "USERNAME_NOT_OCCUPIED" => {
+                tr!("Такое имя не найдено", "No such username found")
+            }
+            _ if n(&u["code"]) == 429 => tr!(
+                "Слишком много попыток. Попробуйте позже",
+                "Too many attempts. Try again later"
+            ),
+            _ if tag == "download" => tr!("Не удалось загрузить файл", "Couldn't download file"),
+            _ if tag == "login" => tr!(
+                "Не удалось войти. Проверьте данные и подключение",
+                "Couldn't log in. Check your details and connection"
+            ),
             _ => s(&u["message"]),
         };
         self.error(&clip(msg, 180));
@@ -409,9 +468,9 @@ impl Engine {
                     self.put_message(u, false);
                 } else {
                     self.error(if extra[5] == "sendPoll" {
-                        "Не удалось отправить опрос"
+                        tr!("Не удалось отправить опрос", "Couldn't send poll")
                     } else {
-                        "Не удалось отправить карточку"
+                        tr!("Не удалось отправить карточку", "Couldn't send the card")
                     });
                 }
             }
@@ -434,7 +493,10 @@ impl Engine {
                 && extra[2] == self.generation
                 && ty(u) == "error"
             {
-                self.error("Не удалось изменить закрепление чата");
+                self.error(tr!(
+                    "Не удалось изменить закрепление чата",
+                    "Couldn't change chat pin"
+                ));
             }
             return;
         }
@@ -782,12 +844,12 @@ impl Engine {
                                 .chats
                                 .get(&n(&sender["chat_id"]))
                                 .map(|c| s(&c["title"]))
-                                .unwrap_or("Канал"),
+                                .unwrap_or(tr!("Канал", "Channel")),
                             _ => self
                                 .users
                                 .get(&n(&sender["user_id"]))
                                 .map(String::as_str)
-                                .unwrap_or("Пользователь"),
+                                .unwrap_or(tr!("Пользователь", "User")),
                         };
                         json!({"name":name,"type":r["type"]})
                     })
@@ -822,13 +884,18 @@ impl Engine {
                 "canPostStoryResultOk" => self
                     .events
                     .push(json!({"event":"pickStory","owner":self.me,"token":extra[2]})),
-                "canPostStoryResultPremiumNeeded" => {
-                    self.error("Для публикации Telegram запрашивает Premium")
-                }
-                "canPostStoryResultLiveStoryIsActive" => {
-                    self.error("Сначала завершите прямой эфир")
-                }
-                _ => self.error("Сейчас Telegram не разрешает публиковать новые истории"),
+                "canPostStoryResultPremiumNeeded" => self.error(tr!(
+                    "Для публикации Telegram запрашивает Premium",
+                    "Telegram requires Premium to publish"
+                )),
+                "canPostStoryResultLiveStoryIsActive" => self.error(tr!(
+                    "Сначала завершите прямой эфир",
+                    "End the live stream first"
+                )),
+                _ => self.error(tr!(
+                    "Сейчас Telegram не разрешает публиковать новые истории",
+                    "Telegram doesn't currently allow new Stories to be posted"
+                )),
             },
             "posted" => {
                 let id = n(&u["id"]);
@@ -873,7 +940,10 @@ impl Engine {
                             && self.matches_topic(&m["topic_id"])
                             && !self.history.deleted.contains(&from)
                     }) {
-                        self.error("Сообщение не найдено в истории");
+                        self.error(tr!(
+                            "Сообщение не найдено в истории",
+                            "Message not found in history"
+                        ));
                         if self.history.rows.is_empty() {
                             self.history_page(0);
                         }
@@ -937,7 +1007,10 @@ impl Engine {
                 } else if (extra[4] == true && all) || (extra[4] == false && local) {
                     self.send(json!({"@type":"deleteMessages","chat_id":self.chat,"message_ids":[extra[2]],"revoke":extra[4],"@extra":["deleteResult",self.generation,self.chat]}));
                 } else {
-                    self.error("Удаление больше недоступно");
+                    self.error(tr!(
+                        "Удаление больше недоступно",
+                        "Deletion is no longer available"
+                    ));
                 }
             }
             "copyCheck" if self.foreground && key == self.generation as i64 => {
@@ -952,7 +1025,7 @@ impl Engine {
                         self.events
                             .push(json!({"event":"copied","chat":self.chat,"text":row["text"]}));
                     } else {
-                        self.error("Копирование запрещено");
+                        self.error(tr!("Копирование запрещено", "Copying is prohibited"));
                     }
                 }
             }
@@ -977,7 +1050,10 @@ impl Engine {
                         "@extra":["forwardResult",self.generation,self.chat]}),
                     );
                 } else {
-                    self.error("Пересылка этого сообщения недоступна");
+                    self.error(tr!(
+                        "Пересылка этого сообщения недоступна",
+                        "This message can't be forwarded"
+                    ));
                 }
             }
             "forwardResult"
@@ -997,7 +1073,10 @@ impl Engine {
                     || protected_message(u)
                     || !self.can_export_document(mid, &extra[3])
                 {
-                    self.error("Сохранение этого файла недоступно");
+                    self.error(tr!(
+                        "Сохранение этого файла недоступно",
+                        "Saving this file is unavailable"
+                    ));
                 } else if extra[4].is_null() {
                     let file = info.unwrap();
                     self.download(
@@ -1063,7 +1142,7 @@ impl Engine {
                         || u["id"] != info["file"]
                         || n(&u["size"]) > 16 * 1024 * 1024
                     {
-                        self.error("Не удалось загрузить GIF");
+                        self.error(tr!("Не удалось загрузить GIF", "Couldn't load the GIF"));
                         return;
                     }
                     source["caption"] = json!(if row["spoiler"] == true {
@@ -1079,7 +1158,10 @@ impl Engine {
                 {
                     self.events.push(json!({"event":"media","kind":info["kind"],"path":u["local"]["path"],"source":source}));
                 } else {
-                    self.error("Загрузка не завершена или файл слишком большой");
+                    self.error(tr!(
+                        "Загрузка не завершена или файл слишком большой",
+                        "Download incomplete or file too large"
+                    ));
                 }
             }
             "stickerSets" | "emojiSets" => {
@@ -1118,7 +1200,7 @@ impl Engine {
                         json!({"chat":self.chat,"message":extra[2]}),
                     );
                 } else {
-                    self.error("Emoji недоступен");
+                    self.error(tr!("Emoji недоступен", "Emoji unavailable"));
                 }
             }
             "ads" => self.sponsored_messages(u),
@@ -1324,6 +1406,12 @@ impl Engine {
                             c["last"] = json!(n(&u["last_message"]["id"]));
                             if n(&c["secret"]) == 0 {
                                 c["text"] = json!(preview(&u["last_message"]));
+                                Self::remember_preview(
+                                    &mut self.alternate_previews,
+                                    id,
+                                    c,
+                                    &u["last_message"],
+                                );
                             }
                         }
                         "updateChatReadInbox" => {
@@ -1464,7 +1552,10 @@ impl Engine {
                     && n(&m["chat_id"]) == self.chat
                     && self.matches_topic(&m["topic_id"])
                 {
-                    self.error("Не удалось отправить сообщение");
+                    self.error(tr!(
+                        "Не удалось отправить сообщение",
+                        "Couldn't send message"
+                    ));
                 }
             }
             "updateMessageIsPinned" if id == self.chat => {
@@ -1601,7 +1692,11 @@ impl Engine {
             for st in list {
                 let id = n(&st["chat_id"]);
                 let name = self.chats.get(&id).map_or_else(
-                    || self.users.get(&id).map_or("История", String::as_str),
+                    || {
+                        self.users
+                            .get(&id)
+                            .map_or(tr!("История", "Story"), String::as_str)
+                    },
                     |c| s(&c["title"]),
                 );
                 for info in array(&st["stories"]) {

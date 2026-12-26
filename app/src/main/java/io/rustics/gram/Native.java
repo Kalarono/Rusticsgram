@@ -99,7 +99,7 @@ final class Native {
         main.removeCallbacks(idle);
         if(provider==null || provider.isEmpty())Delivery.stop(app);
         if(provider!=null && !provider.isEmpty() && provider.equals(prefs.getString("push.app","")) && Push.active(app)){
-            notice("Доставка уже настроена");
+            notice(Texts.get(R.string.ui_delivery_already_configured));
             return;
         }
         if(Push.EMBEDDED.equals(provider) && Push.legacy(app) && Push.active(app) && !Delivery.direct(app)){
@@ -107,7 +107,7 @@ final class Native {
             prefs.edit().putBoolean("direct",true).apply();
             if(!Delivery.start(app)){
                 Delivery.stop(app);
-                notice("Старый способ доставки активен. Не удалось запустить временное подключение");
+                notice(Texts.get(R.string.ui_legacy_delivery_is_active_couldnt_start_the));
                 return;
             }
         }
@@ -118,7 +118,7 @@ final class Native {
             prefs.edit().putBoolean("direct",true).apply();
             if(!Delivery.start(app)){
                 Delivery.stop(app);
-                if(listener!=null)listener.onEvent(obj("event","error","text","Не удалось включить службу уведомлений"));
+                if(listener!=null)listener.onEvent(obj("event","error","text",Texts.get(R.string.ui_couldnt_enable_the_notification_service)));
             }
         }else Push.connect(app,provider);
     }
@@ -228,13 +228,13 @@ final class Native {
                     boolean changed=!Push.active(app);
                     Push.finishRegistration(app).putBoolean("push.registered",true).remove("push.server.retry").apply();
                     if(Delivery.direct(app))Delivery.stop(app);
-                    if(changed)Push.status(app,Push.web(app)?"microG / Google Play подключены":"UnifiedPush подключён");
+                    if(changed)Push.status(app,Push.web(app)?Texts.get(R.string.ui_microg_google_play_connected):Texts.get(R.string.ui_unifiedpush_connected));
                     idleLater(15000);
                 }else {
                     boolean retryable=e.optBoolean("retryable",false);
                     Push.registrationRejected(app,retryable,e.optLong("retryAfter",0));
-                    Push.status(app,retryable?"Telegram временно недоступен. Повторим регистрацию позже":
-                            "Telegram отклонил регистрацию. Выберите доставку заново");
+                    Push.status(app,retryable?Texts.get(R.string.ui_telegram_is_temporarily_unavailable_well_retry_registration):
+                            Texts.get(R.string.ui_telegram_rejected_registration_choose_a_delivery_method));
                 }
             }
             return;
@@ -324,7 +324,7 @@ final class Native {
     private void returnUpload(JSONObject e, int generation, int account) {
         File file=new File(e.optString("path"));
         if(!UploadFile.reclaim(app,file,account)){
-            main.post(()->deliver(obj("event","error","text","Не удалось восстановить вложение"),generation));
+            main.post(()->deliver(obj("event","error","text",Texts.get(R.string.ui_couldnt_restore_attachment)),generation));
             return;
         }
         main.post(()->{
@@ -362,7 +362,7 @@ final class Native {
                     int origin=input.optInt("epoch",-1);
                     if(!active || origin!=generation || !UploadFile.markAlbum(app,items,account)){
                         UploadFile.discardAlbum(app,items);
-                        main.post(()->deliver(obj("event","error","text","Не удалось подготовить альбом к отправке"),origin));
+                        main.post(()->deliver(obj("event","error","text",Texts.get(R.string.ui_couldnt_prepare_the_album_for_sending)),origin));
                         continue;
                     }
                 }else if(input!=null && input.opt("file") instanceof String){
@@ -370,7 +370,7 @@ final class Native {
                     if(!active || !UploadFile.mark(app,file,account)){
                         UploadFile.discardDraft(app,file);
                         int current=generation;
-                        main.post(()->deliver(obj("event","error","text","Не удалось подготовить файл к отправке"),current));
+                        main.post(()->deliver(obj("event","error","text",Texts.get(R.string.ui_couldnt_prepare_file_for_sending)),current));
                         continue;
                     }
                 }
@@ -380,7 +380,7 @@ final class Native {
                     catch(Exception unavailable){
                         final int current=generation;
                         main.post(()->deliver(obj("event","error","text",
-                                "Для входа по QR-коду сначала откройте остальные профили и дождитесь их загрузки. Также можно войти по номеру."),current));
+                                Texts.get(R.string.ui_to_log_in_with_a_qr_code)),current));
                         continue;
                     }
                 }
@@ -405,8 +405,8 @@ final class Native {
             } catch (Exception | LinkageError failure) {
                 active = false;
                 final int failed = generation;
-                String error = failure instanceof LinkageError ? "Не загрузились библиотеки для этого процессора"
-                        : "Не удалось открыть хранилище или запустить клиент";
+                String error = failure instanceof LinkageError ? Texts.get(R.string.ui_couldnt_load_libraries_for_this_processor)
+                        : Texts.get(R.string.ui_couldnt_open_storage_or_start_the_client);
                 main.post(() -> deliver(obj("event","failure","text",error),failed));
             }
         }

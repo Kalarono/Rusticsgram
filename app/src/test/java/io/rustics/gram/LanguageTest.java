@@ -1,0 +1,151 @@
+package io.rustics.gram;
+
+import android.app.AlertDialog;
+import android.content.SharedPreferences;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.util.ReflectionHelpers;
+import static io.rustics.gram.Native.obj;
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=34,qualifiers="w320dp-h568dp-mdpi")
+public class LanguageTest {
+    private ActivityController<ScreenTest.OfflineActivity> controller;
+    private SharedPreferences prefs;
+
+    @Before public void prepare(){
+        prefs=AppSettings.preferences(RuntimeEnvironment.getApplication());
+        prefs.edit().remove("ui.language").apply();
+    }
+
+    private ScreenTest.OfflineActivity launch(String language){
+        prefs.edit().putString("ui.language",language).apply();
+        controller=Robolectric.buildActivity(ScreenTest.OfflineActivity.class).setup();
+        return controller.get();
+    }
+
+    @After public void close(){
+        prefs.edit().remove("ui.language").remove("ui.scale").apply();
+        if(controller!=null)controller.pause().stop().destroy();
+    }
+
+    private TextView text(View v,String value){
+        if(v instanceof TextView && value.contentEquals(((TextView)v).getText()))return (TextView)v;
+        if(v instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)v;
+            for(int i=0;i<group.getChildCount();i++){
+                TextView found=text(group.getChildAt(i),value);
+                if(found!=null)return found;
+            }
+        }
+        return null;
+    }
+
+    @Test public void signedOutUserCanSwitchLanguageAndReopenSettings(){
+        ScreenTest.OfflineActivity host=launch("unsupported");
+        assertNotNull(text(host.getWindow().getDecorView(),"Получить код"));
+        new AppSettings(host).show(false);
+        TextView title=text(ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView(),"Язык");
+        assertNotNull(title);
+        View row=(View)title.getParent();
+        assertTrue(row.isFocusable());
+        assertTrue(row.performClick());
+        AlertDialog choices=ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals("English",choices.getListView().getItemAtPosition(1));
+        Shadow.<ShadowAlertDialog>extract(choices).clickOnItem(1);
+        ShadowLooper.idleMainLooper();
+        assertEquals("en",prefs.getString("ui.language",""));
+        host=controller.get();
+        assertNotNull(text(host.getWindow().getDecorView(),"Get code"));
+        new AppSettings(host).show(false);
+        View settings=ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView();
+        assertNotNull(text(settings,"Language"));
+        assertNotNull(text(settings,"Standard"));
+        assertNotNull(text(settings,"System"));
+        assertTrue(text(settings,"Accessibility").isAccessibilityHeading());
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE,
+                ReflectionHelpers.<TextView>getField(host,"error").getAccessibilityLiveRegion());
+    }
+
+    @Test public void signedInUserCanChangeBackWithKeyboardAndKeepSystemScale(){
+        prefs.edit().putInt("ui.scale",110).apply();
+        ScreenTest.OfflineActivity host=launch("en");
+        host.onEvent(obj("event","auth","stage","Ready"));
+        assertEquals("1 file",Texts.quantity(R.plurals.cache_files,1));
+        assertEquals("21 files",Texts.quantity(R.plurals.cache_files,21));
+        new AppSettings(host).show(true);
+        View settings=ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView();
+        ShadowLooper.idleMainLooper();
+        settings.measure(View.MeasureSpec.makeMeasureSpec(320,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(568,View.MeasureSpec.EXACTLY));
+        settings.layout(0,0,320,568);
+        View row=(View)text(settings,"Language").getParent();
+        assertEquals("Language, English",row.getContentDescription());
+        assertTrue("focusable="+row.isFocusable()+" touch mode="+row.isInTouchMode()
+                +" size="+row.getWidth()+"x"+row.getHeight(),row.requestFocusFromTouch());
+        int key=android.view.KeyEvent.KEYCODE_DPAD_CENTER;
+        assertTrue(row.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,key)));
+        assertTrue(row.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,key)));
+        ShadowLooper.idleMainLooper();
+        AlertDialog choices=ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals("Русский",choices.getListView().getItemAtPosition(0));
+        Shadow.<ShadowAlertDialog>extract(choices).clickOnItem(0);
+        ShadowLooper.idleMainLooper();
+        assertEquals("ru",prefs.getString("ui.language",""));
+        assertEquals("21 файл",Texts.quantity(R.plurals.cache_files,21));
+        assertEquals("22 файла",Texts.quantity(R.plurals.cache_files,22));
+        assertEquals("11 файлов",Texts.quantity(R.plurals.cache_files,11));
+        assertEquals(110,AppSettings.interfaceScale(controller.get()));
+    }
+
+    @Test public void customTimersUseSecondsInEnglish(){
+        ScreenTest.OfflineActivity host=launch("en");
+        host.onEvent(obj("event","auth","stage","Ready"));
+        host.onEvent(obj("event","history","generation",7,"items",new JSONArray(),
+                "chat",obj("id",77,"secret",1,"timer",12,"title","Alice","write",true),
+                "secretState","secretChatStateReady"));
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        ReflectionHelpers.callInstanceMethod(room,"secretMenu");
+        AlertDialog choices=ShadowAlertDialog.getLatestAlertDialog();
+        String timer=String.valueOf(choices.getListView().getItemAtPosition(1));
+        assertTrue(timer,timer.endsWith("12 s"));
+    }
+
+    @Test @Config(sdk=23) public void languageOnAndroidSixPreservesChatNamesAndActionRouting(){
+        ScreenTest.OfflineActivity host=launch("en");
+        assertNotNull(text(host.getWindow().getDecorView(),"Get code"));
+        host.onEvent(obj("event","auth","stage","Ready"));
+        JSONObject item=obj("id",11,"text","Удалить","sender","Ответить","date",50);
+        host.onEvent(obj("event","history","generation",7,"items",new JSONArray().put(item),
+                "chat",obj("id",77,"title","Настройки","write",true)));
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        assertNotNull(text(host.getWindow().getDecorView(),"Настройки"));
+        assertEquals("Удалить",room.currentItem(11).optString("text"));
+        ReflectionHelpers.callInstanceMethod(room,"actions",
+                ReflectionHelpers.ClassParameter.from(JSONObject.class,room.currentItem(11)));
+        AlertDialog menu=ShadowAlertDialog.getLatestAlertDialog();
+        int index=-1;
+        for(int i=0;i<menu.getListView().getCount();i++)
+            if("Delete".equals(menu.getListView().getItemAtPosition(i)))index=i;
+        assertTrue(index>=0);
+        Shadow.<ShadowAlertDialog>extract(menu).clickOnItem(index);
+        assertEquals(11,host.lastDeleteChoices.optLong("id"));
+        assertNull(host.lastDelete);
+    }
+}

@@ -25,6 +25,10 @@ import android.text.style.StyleSpan;
 import android.text.style.TypefaceSpan;
 import android.text.style.UnderlineSpan;
 import android.widget.TextView;
+import android.text.TextPaint;
+import android.text.style.ClickableSpan;
+import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -56,9 +60,61 @@ final class RichText {
         } catch(ActivityNotFoundException | SecurityException ignored){}
     }
 
-    private static final class Link {
+    private static final class Link extends ClickableSpan {
         final String url;
         Link(String url) { this.url = url; }
+
+        @Override public void updateDrawState(TextPaint paint){
+            // The same foreground and underline spans style touch and accessibility links.
+        }
+
+        @Override public void onClick(View view){
+            CharSequence value=((TextView)view).getText();
+            if(!(value instanceof Spanned))return;
+            Spanned text=(Spanned)value;
+            int start=text.getSpanStart(this),end=text.getSpanEnd(this);
+            if(start<0 || end<=start || text.getSpans(start,end,Hidden.class).length!=0)return;
+            new AlertDialog.Builder(view.getContext()).setTitle(Texts.get(R.string.ui_open_link))
+                    .setMessage(url).setNegativeButton(android.R.string.cancel,null)
+                    .setPositiveButton(Texts.get(R.string.ui_open),(dialog,which)->openWebUrl(view.getContext(),url)).show();
+        }
+    }
+
+    private static final View.AccessibilityDelegate SPOILERS=new View.AccessibilityDelegate(){
+        @Override public void onInitializeAccessibilityNodeInfo(View host,AccessibilityNodeInfo info){
+            super.onInitializeAccessibilityNodeInfo(host,info);
+            if(host.getContentDescription()==null)return;
+            // A content description alone leaves the underlying characters in the node.
+            info.setText(null);
+            info.setContentDescription(host.getContentDescription());
+            info.addAction(new AccessibilityNodeInfo.AccessibilityAction(R.id.reveal_spoiler,
+                    Texts.get(R.string.ui_reveal_spoiler)));
+        }
+
+        @Override public boolean performAccessibilityAction(View host,int action,android.os.Bundle args){
+            if(action!=R.id.reveal_spoiler)return super.performAccessibilityAction(host,action,args);
+            TextView view=(TextView)host;
+            CharSequence value=view.getText();
+            if(!(value instanceof Spanned) || view.getContentDescription()==null)return false;
+            Spannable text=new SpannableString(value);
+            Hidden[] hidden=text.getSpans(0,text.length(),Hidden.class);
+            if(hidden.length==0)return false;
+            revealGroup(view,text,hidden[0].group);
+            return true;
+        }
+    };
+
+    private static void revealGroup(TextView view,Spannable text,int group){
+        for(Hidden part:text.getSpans(0,text.length(),Hidden.class))
+            if(part.group==group)text.removeSpan(part);
+        revealEmoji(view,text);
+        if(view.getText()!=text)view.setText(text,TextView.BufferType.NORMAL);
+        if(text.getSpans(0,text.length(),Hidden.class).length==0){
+            view.setContentDescription(null);
+            view.setAccessibilityDelegate(null);
+        }
+        view.invalidate();
+        view.requestLayout();
     }
 
     static class EmojiImage extends ReplacementSpan {
@@ -233,7 +289,7 @@ final class RichText {
                 case "textEntityTypeTextUrl":
                     String url = "textEntityTypeUrl".equals(type.optString("@type"))
                             ? value.substring(start, end) : type.optString("url", "");
-                    if (safeUrl(url)) {
+                    if (safeUrl(url) && !item.optBoolean("timed") && !item.optBoolean("ephemeral")) {
                         span(result, new Link(url), start, end);
                         if(ui!=null)span(result,new ForegroundColorSpan(ui.accent),start,end);
                         span(result, new UnderlineSpan(), start, end);
@@ -257,7 +313,8 @@ final class RichText {
             }
         }
         revealEmoji(view,result);
-        view.setContentDescription(hidden.isEmpty()?null:"Сообщение со скрытым текстом");
+        view.setAccessibilityDelegate(hidden.isEmpty()?null:SPOILERS);
+        view.setContentDescription(hidden.isEmpty()?null:Texts.get(R.string.ui_message_with_spoiler));
         // A static layout honors maxLines and ellipsizing for collapsed quotes.
         view.setText(result, TextView.BufferType.NORMAL);
     }
@@ -287,21 +344,13 @@ final class RichText {
         Hidden[] spoilers = text.getSpans(offset, offset, Hidden.class);
         for (Hidden spoiler : spoilers) {
             if (contains(layout, text, spoiler, x, y)) {
-                for (Hidden part : text.getSpans(0, text.length(), Hidden.class))
-                    if (part.group == spoiler.group) text.removeSpan(part);
-                revealEmoji(view,text);
-                if(!(chars instanceof Spannable))view.setText(text,TextView.BufferType.NORMAL);
-                if(text.getSpans(0,text.length(),Hidden.class).length==0)view.setContentDescription(null);
-                view.invalidate();
-                view.requestLayout();
+                revealGroup(view,text,spoiler.group);
                 return true;
             }
         }
         for (Link link : text.getSpans(offset, offset, Link.class)) {
             if (!contains(layout, text, link, x, y)) continue;
-            new AlertDialog.Builder(view.getContext()).setTitle("Открыть ссылку?")
-                    .setMessage(link.url).setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton("Открыть",(dialog,which)->openWebUrl(view.getContext(),link.url)).show();
+            link.onClick(view);
             return true;
         }
         return false;

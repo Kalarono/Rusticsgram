@@ -126,7 +126,7 @@ impl Engine {
                 "foundChatMessages"
             }
         {
-            self.chat_search_event("Не удалось выполнить поиск");
+            self.chat_search_event(tr!("Не удалось выполнить поиск", "Couldn't search"));
             return;
         }
         let before = self.chat_search.ids.len();

@@ -136,7 +136,10 @@ impl Engine {
         if n(&e[1]) == self.reply_serial as i64 && chat == self.chat {
             self.reply_pending = false;
             if ty(u) == "error" {
-                self.error("Не удалось отправить сообщение");
+                self.error(tr!(
+                    "Не удалось отправить сообщение",
+                    "Couldn't send message"
+                ));
             }
         }
         if ty(u) != "message" || n(&u["chat_id"]) != chat || e[4] != true {

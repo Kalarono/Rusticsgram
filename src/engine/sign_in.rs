@@ -143,7 +143,10 @@ impl Engine {
                     || !(1..=64).contains(&first.chars().count())
                     || last.chars().count() > 64
                 {
-                    self.error("Проверьте имя и подтвердите условия Telegram");
+                    self.error(tr!(
+                        "Проверьте имя и подтвердите условия Telegram",
+                        "Check your name and confirm Telegram's terms"
+                    ));
                     return;
                 }
                 json!({"@type":"registerUser","first_name":first,"last_name":last,
@@ -207,10 +210,22 @@ impl Engine {
                 return;
             }
             self.error(match s(&u["@extra"][3]) {
-                _ if n(&u["code"]) == 429 => "Слишком много попыток. Попробуйте позже",
-                "register" => "Не удалось создать аккаунт. Проверьте имя и подключение",
-                "checkCancel" | "cancelLogin" => "Не удалось отменить вход. Повторите попытку",
-                _ => "Не удалось получить QR-код. Проверьте подключение и повторите попытку",
+                _ if n(&u["code"]) == 429 => tr!(
+                    "Слишком много попыток. Попробуйте позже",
+                    "Too many attempts. Try again later"
+                ),
+                "register" => tr!(
+                    "Не удалось создать аккаунт. Проверьте имя и подключение",
+                    "Couldn't create the account. Check your name and connection"
+                ),
+                "checkCancel" | "cancelLogin" => tr!(
+                    "Не удалось отменить вход. Повторите попытку",
+                    "Couldn't cancel login. Try again"
+                ),
+                _ => tr!(
+                    "Не удалось получить QR-код. Проверьте подключение и повторите попытку",
+                    "Couldn't get the QR code. Check the connection and try again"
+                ),
             });
         }
     }
