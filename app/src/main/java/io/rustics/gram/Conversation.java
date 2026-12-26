@@ -564,12 +564,14 @@ final class Conversation {
         if(emoji){
             String customId=item.optString("customId","");
             if(validCustomId(customId))insertEmoji(emojiFallback(item),customId);
-        }else if(item.optInt("file")>0){
-            host.cmd("sticker","chat",id,"file",item.optInt("file"),"width",item.optInt("width"),
-                "height",item.optInt("height"),"emoji",item.optString("emoji"),"reply",replyId,
-                "generation",generation,"topic",topic,"latest",detached);
-            clearReply();
-        }
+        }else sendSticker(item);
+    }
+    private void sendSticker(JSONObject item){
+        if(!host.canAttach(this) || composeHidden() || !allowSticker || editId!=0 || item.optInt("file")<=0)return;
+        host.cmd("sticker","chat",id,"file",item.optInt("file"),"width",item.optInt("width"),
+            "height",item.optInt("height"),"emoji",item.optString("emoji"),"reply",replyId,
+            "generation",generation,"topic",topic,"latest",detached);
+        clearReply();
     }
     boolean sameAttachmentContext(long openedGeneration,long openedReply){
         return generation==openedGeneration && replyId==openedReply && host.canAttach(this);
@@ -953,12 +955,7 @@ final class Conversation {
                 }
                 long stickerGeneration=generation;
                 new AlertDialog.Builder(host).setTitle("Отправить стикер").setItems(labels,(d,i)->{
-                    if(generation!=stickerGeneration || !host.canAttach(this))return;
-                    JSONObject s=items.optJSONObject(i);
-                    if(detached)host.cmd("latest");
-                    host.cmd("sticker","chat",id,"file",s.optInt("file"),"width",s.optInt("width"),
-                        "height",s.optInt("height"),"emoji",s.optString("emoji"),"reply",replyId);
-                    clearReply();
+                    if(generation==stickerGeneration)sendSticker(items.optJSONObject(i));
                 }).show();
         }
     }

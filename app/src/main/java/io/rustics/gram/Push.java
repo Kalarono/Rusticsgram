@@ -104,12 +104,35 @@ public final class Push extends BroadcastReceiver {
                 .putString("push.status","Ожидание подключения профиля").apply();
     }
     static void resumeForProfile(Context c){
+        retirePendingWebPush(c);
         String provider=prefs(c).getString("push.app","");
         if(!provider.isEmpty() && token(c).isEmpty())connect(c,provider);
         else if(!restoreRetry(c))registerEndpoint(c);
     }
     private static void unregister(Context c){
         Native.get(c).submit(Native.obj("cmd","push","value","","token","","web",web(c)));
+    }
+    // TDLib keeps one Web Push registration per account. Retire a superseded
+    // address even if the replacement is unsupported or its local probe fails.
+    // A cold client replays this ticket when its own session reaches Ready.
+    private static void replaceWebPush(Context c){
+        SharedPreferences p=prefs(c);
+        if(!p.contains("push.endpoint") || (!p.getBoolean("push.verified",false) && !active(c)))return;
+        p.edit().putString(retryPrefix(p)+"retireWeb",UUID.randomUUID().toString()).apply();
+        Native.get(c).pushWake();
+        retirePendingWebPush(c);
+    }
+    private static void retirePendingWebPush(Context c){
+        SharedPreferences p=prefs(c);
+        String ticket=p.getString(retryPrefix(p)+"retireWeb","");
+        if(!ticket.isEmpty() && Native.get(c).readyForPush(p.getInt("slot",1))){
+            Native.get(c).submit(Native.obj("cmd","push","value","","token","","web",true,"revision",ticket));
+        }
+    }
+    static void webPushRetired(Context c,String ticket){
+        SharedPreferences p=prefs(c);
+        String key=retryPrefix(p)+"retireWeb";
+        if(!ticket.isEmpty() && ticket.equals(p.getString(key,"")))p.edit().remove(key).apply();
     }
     private static void forget(Context c){
         finishRegistration(c).remove("push.token").remove("push.app").remove("push.endpoint").remove("push.status")
@@ -156,7 +179,10 @@ public final class Push extends BroadcastReceiver {
     }
 
     static void signedOut(Context c){
-        clearRetry(c).apply();
+        // Telegram can revoke the session without a local logout command.
+        // Preserve the choice of provider only. A new user gets a new token.
+        pauseForProfile(c);
+        clearRetry(c).remove(retryPrefix(prefs(c))+"retireWeb").apply();
     }
 
     private static SharedPreferences.Editor clearRetry(Context c){
@@ -322,6 +348,10 @@ public final class Push extends BroadcastReceiver {
                 || p.getBoolean("push.server.blocked",false))return;
         if(web(c) && (!p.getBoolean("push.verified",false) || !WebPush.gateway(url)))return;
         if(waitingForRetry(c,p))return;
+        if(web(c) && Native.get(c).readyForPush(p.getInt("slot",1))){
+            // A later deregistration could otherwise remove this new endpoint.
+            p.edit().remove(retryPrefix(p)+"retireWeb").apply();
+        }
         Native.get(c).submit(Native.obj("cmd","push","value",url,"token",token(c),"web",web(c),
                 "revision",p.getString("push.revision",""),"publicKey",p.getString("push.public",""),
                 "authKey",p.getString("push.auth","")));
@@ -383,9 +413,10 @@ public final class Push extends BroadcastReceiver {
         switch(action.substring(CONNECTOR.length())){
             case "NEW_ENDPOINT":
                 String url="https://"+intent.getStringExtra("endpoint").substring(8);
+                if(web(c) && !url.equals(prefs(c).getString("push.endpoint","")))replaceWebPush(c);
                 if(web(c) && !WebPush.gateway(url)){
                     rejectGateway(c,"Несовместимый адрес шлюза Web Push");
-                    return;
+                    break;
                 }
                 if(url.equals(prefs(c).getString("push.endpoint",""))){
                     if(!active(c)){

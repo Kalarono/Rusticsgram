@@ -59,27 +59,6 @@ fn catalog_items(u: &V, kind: &str) -> Vec<V> {
 }
 
 impl Engine {
-    pub(super) fn catalog_sticker_send_allowed(&self, c: &V) -> bool {
-        self.foreground
-            && !self.network_paused
-            && !self.sticker_catalog.offline
-            && c["generation"] == self.generation
-            && self.chats.get(&self.chat).is_some_and(|chat| {
-                let secret = n(&chat["secret"]);
-                chat["write"] != false
-                    && chat["channel"] != true
-                    && (secret == 0
-                        || self
-                            .secret
-                            .get(&secret)
-                            .is_some_and(|(state, _)| state == "secretChatStateReady"))
-                    && (secret != 0
-                        || !array(&chat["deniedMedia"])
-                            .iter()
-                            .any(|permission| permission == "can_send_other_messages"))
-            })
-    }
-
     fn cancel_catalog_asset(&mut self) {
         let Some(p) = self
             .sticker_catalog
