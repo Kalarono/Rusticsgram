@@ -259,6 +259,30 @@ pub fn preview(m: &V) -> String {
     clip(&description(&m["content"]), 100).replace(['\n', '\r'], " ")
 }
 
+const MEDIA_PERMISSIONS: [(&str, &str); 6] = [
+    ("photo", "can_send_photos"),
+    ("video", "can_send_videos"),
+    ("poll", "can_send_polls"),
+    ("file", "can_send_documents"),
+    ("voice", "can_send_voice_notes"),
+    ("videoNote", "can_send_video_notes"),
+];
+
+// Check the most recent row, including permission changes while the picker was open.
+pub fn can_send_composition(chat: &V, kind: &str) -> bool {
+    if chat["channel"] == true {
+        return false;
+    }
+    if kind == "text" {
+        return chat["write"] != false;
+    }
+    MEDIA_PERMISSIONS.iter().any(|&(media, flag)| {
+        media == kind
+            && (chat["write"] != false || chat["mediaOnly"][kind] == true)
+            && !array(&chat["deniedMedia"]).iter().any(|key| key == flag)
+    })
+}
+
 // A group may prohibit text while allowing individual attachment types.
 pub fn media_only_permissions(chat: &V, permissions: &V) -> V {
     if permissions["can_send_basic_messages"] != false
@@ -269,14 +293,7 @@ pub fn media_only_permissions(chat: &V, permissions: &V) -> V {
         return V::Null;
     }
     let mut allowed = V::Null;
-    for (kind, flag) in [
-        ("photo", "can_send_photos"),
-        ("video", "can_send_videos"),
-        ("poll", "can_send_polls"),
-        ("file", "can_send_documents"),
-        ("voice", "can_send_voice_notes"),
-        ("videoNote", "can_send_video_notes"),
-    ] {
+    for (kind, flag) in MEDIA_PERMISSIONS {
         if permissions[flag] == true {
             allowed[kind] = json!(true);
         }

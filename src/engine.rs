@@ -586,11 +586,20 @@ impl Engine {
             self.reject_send(c);
             return;
         }
-        let quotes = !self
-            .chats
-            .get(&id)
-            .is_some_and(|chat| n(&chat["secret"]) != 0);
-        let input = match s(&c["cmd"]) {
+        let kind = s(&c["cmd"]);
+        let chat = self.chats.get(&id);
+        if !matches!(kind, "sticker" | "edit")
+            && !chat.is_some_and(|row| can_send_composition(row, kind))
+        {
+            self.reject_send(c);
+            self.error(tr!(
+                "Нет прав для отправки сообщений",
+                "No permission to send messages"
+            ));
+            return;
+        }
+        let quotes = !chat.is_some_and(|row| n(&row["secret"]) != 0);
+        let input = match kind {
             "videoNote" => {
                 if !(1..=60).contains(&n(&c["duration"])) || !(1..=640).contains(&n(&c["length"])) {
                     self.reject_send(c);

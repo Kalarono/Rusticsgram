@@ -2766,6 +2766,73 @@ fn search_result_for_composition() -> (Engine, V) {
 }
 
 #[test]
+fn revoked_permissions_keep_the_search_result_and_reject_the_original_composition() {
+    for (kind, flag) in [
+        ("text", "can_send_basic_messages"),
+        ("photo", "can_send_photos"),
+        ("file", "can_send_documents"),
+        ("voice", "can_send_voice_notes"),
+        ("videoNote", "can_send_video_notes"),
+    ] {
+        for delivery in ["ordinary", "silent", "scheduled"] {
+            let (mut e, generation) = search_result_for_composition();
+            e.chats.get_mut(&77).unwrap()["user"] = json!(0);
+            let mut permissions = json!({"can_send_basic_messages":true});
+            permissions[flag] = json!(false);
+            e.update(
+                &json!({"@type":"updateChatPermissions","chat_id":77,"permissions":permissions}),
+            );
+            let mut command = json!({"cmd":kind,"chat":77,"generation":generation,"latest":true,
+                "text":"keep draft","token":7,"file":"local","duration":5,"length":240,
+                "width":42,"height":42,"silent":delivery=="silent"});
+            if delivery == "scheduled" {
+                command["sendAt"] =
+                    json!(std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() + 3600);
+            }
+            e.command(&command);
+            assert!(
+                e.requests
+                    .iter()
+                    .all(|r| !matches!(ty(r), "getChatHistory" | "sendMessage")),
+                "{kind} {delivery}"
+            );
+            assert!(e.history.detached && generation == e.generation);
+            let events = e.flush();
+            assert!(
+                events.iter().any(|event| if kind == "text" {
+                    event["event"] == "sent" && event["token"] == 7 && event["ok"] == false
+                } else {
+                    event["event"]
+                        == if delivery == "scheduled" {
+                            "retryUpload"
+                        } else {
+                            "cleanup"
+                        }
+                        && event["path"] == "local"
+                }),
+                "{kind} {delivery}"
+            );
+        }
+    }
+}
+
+#[test]
+fn photo_only_group_can_still_send_from_search() {
+    let (mut e, generation) = search_result_for_composition();
+    e.chats.get_mut(&77).unwrap()["user"] = json!(0);
+    e.update(&json!({"@type":"updateChatPermissions","chat_id":77,
+        "permissions":{"can_send_basic_messages":false,"can_send_photos":true}}));
+    e.command(
+        &json!({"cmd":"photo","chat":77,"generation":generation,"latest":true,
+        "file":"local","width":42,"height":42}),
+    );
+    let send = e.requests.last().unwrap();
+    assert_eq!(ty(send), "sendMessage");
+    assert_eq!(ty(&send["input_message_content"]), "inputMessagePhoto");
+    assert_ne!(generation, e.generation);
+}
+
+#[test]
 fn silent_upload_from_search_uses_the_original_permissions_before_jumping() {
     let (mut e, generation) = search_result_for_composition();
     e.command(&json!({"cmd":"file","chat":77,"generation":generation,"latest":true,"file":"note.txt","silent":true}));
@@ -3033,6 +3100,22 @@ fn language_changes_cached_previews_and_keeps_secret_and_custom_names_private() 
     assert_eq!(e.chats[&7]["text"], "Photo");
     assert_eq!(e.chats[&8]["text"], "Секретный чат");
     assert_eq!(e.chats[&9]["text"], "Фото");
+}
+
+#[test]
+fn language_follows_the_latest_send_permission_error() {
+    let (mut e, generation) = search_result_for_composition();
+    e.command(&json!({"cmd":"language","value":"en"}));
+    e.update(&json!({"@type":"updateChatPermissions","chat_id":77,
+        "permissions":{"can_send_basic_messages":false}}));
+    e.command(
+        &json!({"cmd":"text","chat":77,"generation":generation,"latest":true,
+        "text":"keep draft","token":7}),
+    );
+    assert!(e.history.detached);
+    let events = e.flush();
+    let error = events.iter().find(|r| r["event"] == "error").unwrap();
+    assert_eq!(error["text"], "No permission to send messages");
 }
 
 #[test]
