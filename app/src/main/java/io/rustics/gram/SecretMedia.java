@@ -1,8 +1,13 @@
 package io.rustics.gram;
 
 import android.app.Dialog;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.os.Build;
@@ -48,6 +53,12 @@ final class SecretMedia extends Dialog {
     private MediaPlayer player;
     private GifViewer animation;
     private AudioManager audio;
+    private boolean watchingOutput;
+    private final BroadcastReceiver unplugged=new BroadcastReceiver(){
+        @Override public void onReceive(Context context,Intent intent){
+            if(AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction()))dismiss();
+        }
+    };
     private final AudioManager.OnAudioFocusChangeListener audioFocus=change->{
         if(change<=0)dismiss();
     };
@@ -273,8 +284,16 @@ final class SecretMedia extends Dialog {
                 AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
             throw new IOException();
         MusicService.pauseForOtherAudio();
+        IntentFilter filter=new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+        if(Build.VERSION.SDK_INT>=33)host.registerReceiver(unplugged,filter,Context.RECEIVER_NOT_EXPORTED);
+        else host.registerReceiver(unplugged,filter);
+        watchingOutput=true;
         player=new MediaPlayer();
-        player.setAudioStreamType(AudioManager.STREAM_MUSIC);
+        AudioAttributes.Builder attributes=new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(surface!=null?AudioAttributes.CONTENT_TYPE_MOVIE:
+                        "voice".equals(kind)?AudioAttributes.CONTENT_TYPE_SPEECH:AudioAttributes.CONTENT_TYPE_MUSIC);
+        if(Build.VERSION.SDK_INT>=29)attributes.setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_NONE);
+        player.setAudioAttributes(attributes.build());
         if(surface!=null){
             player.setDisplay(surface);
             player.setOnVideoSizeChangedListener((mp,w,h)->{
@@ -312,6 +331,7 @@ final class SecretMedia extends Dialog {
         if(image!=null)image.setImageDrawable(null);
         if(animation!=null)animation.close();
         if(player!=null){player.release();player=null;}
+        if(watchingOutput){watchingOutput=false;host.unregisterReceiver(unplugged);}
         if(audio!=null)audio.abandonAudioFocus(audioFocus);
         preview.removeAllViews();
         room.secretClosed(this);

@@ -24,7 +24,9 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowDialog;
+import org.robolectric.shadows.ShadowMediaPlayer;
 import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.shadows.util.DataSource;
 import static io.rustics.gram.Native.obj;
 import static org.junit.Assert.*;
 
@@ -262,6 +264,48 @@ public class SecretMediaTest {
             try{d.dispatchTouchEvent(e);}finally{e.recycle();}
             assertFalse(d.isShowing());
             host.held=0;
+        }
+    }
+
+    @Test public void privatePlaybackDisallowsAudioCapture() throws Exception {
+        checkVoice(true);
+    }
+
+    @Test public void unpluggingHeadphonesImmediatelyClosesPrivatePlayback() throws Exception {
+        checkVoice(false);
+    }
+
+    private void checkVoice(boolean policy) throws Exception {
+        JSONObject item=obj("id",23,"ephemeral",true,"secretMedia","voice");
+        host.onEvent(obj("event","history","generation",6,"chat",obj("id",90,"secret",4,"write",true),
+                "secretState","secretChatStateReady","items",new JSONArray().put(item)));
+        ShadowMediaPlayer[] audio={null};
+        DataSource.setFileDescriptorTransform((fd,offset)->"secret-voice");
+        try {
+            ShadowMediaPlayer.addMediaInfo(DataSource.toDataSource(new java.io.FileDescriptor()),
+                    new ShadowMediaPlayer.MediaInfo(5000,0));
+            ShadowMediaPlayer.setCreateListener((mp,s)->audio[0]=s);
+            Dialog d=press();
+            host.onEvent(obj("event","secretMedia","chat",90,"generation",6,"id",23,
+                    "token",token,"state","show","kind","voice","remainingMs",4100,"path",photo(host.client.slot())));
+            ShadowLooper.idleMainLooper();
+            assertTrue(d.isShowing());
+            assertNotNull(audio[0]);
+            if(policy){
+                android.media.AudioAttributes attributes=audio[0].getAudioAttributes();
+                assertNotNull(attributes);
+                assertEquals(android.media.AudioAttributes.ALLOW_CAPTURE_BY_NONE,attributes.getAllowedCapturePolicy());
+                touch(button(d),MotionEvent.ACTION_UP);
+            }else{
+                host.sendBroadcast(new Intent(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY));
+                ShadowLooper.idleMainLooper();
+            }
+            assertFalse(d.isShowing());
+            assertEquals(ShadowMediaPlayer.State.END,audio[0].getState());
+        } finally {
+            ShadowMediaPlayer.setCreateListener(null);
+            ShadowMediaPlayer.resetStaticState();
+            DataSource.reset();
         }
     }
 
