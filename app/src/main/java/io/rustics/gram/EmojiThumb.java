@@ -45,7 +45,7 @@ final class EmojiThumb {
     private static final class Request {
         final String id; final long token; final int epoch;
         final boolean reaction,animate;
-        boolean started, decoding, repaint;
+        boolean started, decoding, repaint, staticAsset;
         volatile boolean cancelled;
         final ArrayList<WeakReference<TextView>> views=new ArrayList<>();
         Request(String id,long token,int epoch,boolean reaction,boolean animate){
@@ -141,6 +141,7 @@ final class EmojiThumb {
         if(event.optBoolean("cancelled") || (r.animate && !r.playing()))r.cancelled=true;
         if(path.isEmpty() || r.cancelled || !r.visible()){finish(r,null,null);return;}
         r.repaint=event.optBoolean("repaint");
+        r.staticAsset="image".equals(format) || "stickerFormatWebp".equals(format);
         r.decoding=true;
         decoder.execute(()->{
             Bitmap result=null;
@@ -194,7 +195,16 @@ final class EmojiThumb {
         requests.remove(r.id);active--;
         if(r.visible() && !r.cancelled){
             if(r.animate && strip==null){
-                stillOnly.put(r.id,android.os.SystemClock.uptimeMillis()+RETRY_MS);
+                if(r.staticAsset && bitmap!=null)stillOnly.put(r.id,Long.MAX_VALUE);
+                else {
+                    long retryAt=android.os.SystemClock.uptimeMillis()+RETRY_MS;
+                    stillOnly.put(r.id,retryAt);
+                    main.postDelayed(()->{
+                        if(r.epoch!=epoch || !Long.valueOf(retryAt).equals(stillOnly.get(r.id)))return;
+                        stillOnly.remove(r.id);
+                        ReactionText.retry(r.id);
+                    },RETRY_MS);
+                }
                 ReactionText.staticOnly(r.id);
             }
             if(strip!=null)frames.put(r.id,new Image(bitmap,strip,r.repaint));

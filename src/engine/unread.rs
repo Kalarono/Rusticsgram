@@ -92,6 +92,10 @@ impl Engine {
             self.unread_failed();
             return;
         }
+        if from == 0 {
+            self.history.unread_scanned = 0;
+            self.history.unread_stalls = 0;
+        }
         self.history.page += 1;
         let (offset, limit) = if direction == "forward" {
             (-39, 40)
@@ -241,6 +245,20 @@ impl Engine {
         if !self.foreground {
             self.history.loading = false;
             self.dirty_history = true;
+            return;
+        }
+        if tag == "unreadRetry" {
+            if ty(value) == "ok" {
+                self.seek_page(
+                    n(&extra[5]),
+                    "backward",
+                    n(&extra[6]),
+                    n(&extra[7]),
+                    n(&extra[8]),
+                );
+            } else {
+                self.unread_failed();
+            }
             return;
         }
         if tag == "unreadTopic" {
@@ -450,13 +468,20 @@ impl Engine {
         } else {
             for m in &valid {
                 let id = n(&m["id"]);
-                if id > read && self.unread_message(m) && (candidate == 0 || id < candidate) {
-                    candidate = id;
+                if id > read && (from == 0 || id < from) && self.unread_message(m) {
+                    self.history.unread_scanned += 1;
+                    if candidate == 0 || id < candidate {
+                        candidate = id;
+                    }
                 }
             }
             let oldest = valid.iter().map(|m| n(&m["id"])).min();
-            let reached_boundary = oldest.is_some_and(|id| id <= read)
-                || (from != 0 && oldest.is_some_and(|id| id >= from));
+            let stalled = from != 0 && oldest == Some(from);
+            // TDLib can return just the anchor while it preloads an older segment.
+            // Don't treat a gap as the beginning of history. Count the overlapping
+            // anchor only once and retry if the inbox still reports unseen rows.
+            let reached_boundary = oldest.is_some_and(|id| id > 0 && id <= read)
+                || (stalled && count == Some(self.history.unread_scanned));
             if reached_boundary {
                 if candidate != 0 {
                     if valid.iter().any(|m| n(&m["id"]) == candidate) {
@@ -470,7 +495,18 @@ impl Engine {
                 } else {
                     self.unread_failed();
                 }
-            } else if let Some(oldest) = oldest {
+            } else if stalled {
+                if self.history.unread_stalls >= 3 || steps >= MAX_SEEK_PAGES {
+                    self.unread_failed();
+                    return;
+                }
+                self.history.unread_stalls += 1;
+                self.history.page += 1;
+                let seconds = 0.4 * f64::from(self.history.unread_stalls);
+                self.send(json!({"@type":"setAlarm","seconds":seconds,
+                    "@extra":["unreadRetry",self.generation,self.history.page,self.chat,self.topic_id(),read,from,candidate,steps]}));
+            } else if let Some(oldest) = oldest.filter(|&id| id > 0 && (from == 0 || id < from)) {
+                self.history.unread_stalls = 0;
                 self.seek_page(read, "backward", oldest, candidate, steps);
             } else {
                 // Empty initial pages cannot establish a first unread message.
@@ -597,6 +633,7 @@ mod tests {
     fn zero_boundary_walks_back_and_keeps_seen_blocked_until_focus() {
         let mut engine = engine();
         engine.chats.get_mut(&77).unwrap()["readInbox"] = json!(0);
+        engine.chats.get_mut(&77).unwrap()["unread"] = json!(2);
         engine.command(&json!({"cmd":"open","id":77,"openUnread":true}));
         assert_eq!(engine.requests.last().unwrap()["from_message_id"], 0);
         reply(
@@ -626,6 +663,55 @@ mod tests {
         assert_eq!(event["focus"], 110);
         assert_eq!(event["newer"], true);
         assert!(!engine.requests.iter().any(|r| ty(r) == "viewMessages"));
+    }
+
+    #[test]
+    fn a_single_repeated_anchor_is_not_proof_of_the_first_unread() {
+        let mut engine = engine();
+        engine.chats.get_mut(&77).unwrap()["readInbox"] = json!(0);
+        engine.chats.get_mut(&77).unwrap()["unread"] = json!(2);
+        engine.command(&json!({"cmd":"open","id":77,"openUnread":true}));
+        reply(
+            &mut engine,
+            json!([message(140, false), message(130, true)]),
+        );
+        reply(&mut engine, json!([message(130, true)]));
+        assert!(engine.history.seeking_unread && engine.history.suppress_seen);
+        let wait = engine.requests.last().unwrap().clone();
+        assert_eq!(ty(&wait), "setAlarm");
+        engine.update(&json!({"@type":"ok","@extra":wait["@extra"]}));
+        assert_eq!(engine.requests.last().unwrap()["from_message_id"], 130);
+        reply(
+            &mut engine,
+            json!([message(130, true), message(120, false)]),
+        );
+        reply(&mut engine, json!([message(120, false)]));
+        assert_eq!(history(&mut engine)["focus"], 120);
+        assert!(!engine.history.suppress_seen);
+    }
+
+    #[test]
+    fn incomplete_history_retries_are_bounded_and_do_not_trigger_receipts() {
+        let mut engine = engine();
+        engine.chats.get_mut(&77).unwrap()["readInbox"] = json!(0);
+        engine.command(&json!({"cmd":"open","id":77,"openUnread":true}));
+        reply(&mut engine, json!([message(140, false)]));
+        for _ in 0..8 {
+            if !engine.history.loading {
+                break;
+            }
+            let req = engine.requests.last().unwrap().clone();
+            if ty(&req) == "setAlarm" {
+                engine.update(&json!({"@type":"ok","@extra":req["@extra"]}));
+            } else {
+                reply(&mut engine, json!([message(140, false)]));
+            }
+        }
+        let event = history(&mut engine);
+        assert_eq!(event["focus"], 0);
+        assert_eq!(event["detached"], true);
+        assert_eq!(event["loading"], false);
+        assert!(engine.history.suppress_seen);
     }
 
     #[test]

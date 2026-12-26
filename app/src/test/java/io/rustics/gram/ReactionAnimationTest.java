@@ -25,6 +25,7 @@ import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.shadows.ShadowMediaMetadataRetriever;
 import org.robolectric.shadows.ShadowPowerManager;
+import org.robolectric.shadows.ShadowView;
 import org.robolectric.shadows.util.DataSource;
 import org.robolectric.util.ReflectionHelpers;
 import java.io.File;
@@ -157,6 +158,33 @@ public class ReactionAnimationTest {
         assertAnimated();
         EmojiThumb.reset();
         assertEquals(0,(int)ReflectionHelpers.getStaticField(ReactionText.class,"active"));
+    }
+
+    @Test public void aFailedMotionRequestRetriesEvenIfAStillImageIsAlreadyCached() throws Exception {
+        File poster=files.newFile("thumbnail.png");
+        try(FileOutputStream output=new FileOutputStream(poster)){
+            Bitmap bitmap=Bitmap.createBitmap(16,16,Bitmap.Config.ARGB_8888);
+            bitmap.eraseColor(Color.BLUE);
+            bitmap.compress(Bitmap.CompressFormat.PNG,100,output);
+        }
+        assertNull(image(view,ID));
+        long token=ReflectionHelpers.getField(request(),"token");
+        EmojiThumb.deliver(obj("emoji",ID,"token",token,"path",""));
+        assertNull(image(view,ID));
+        assertFalse((boolean)ReflectionHelpers.getField(request(),"animate"));
+        deliver(poster,"image");
+        Bitmap fallback=image(view,ID);
+        assertNotNull(fallback);
+        ShadowLooper.idleMainLooper(29000,TimeUnit.MILLISECONDS);
+        assertNull(request());
+        ShadowView shadow=Shadow.extract(view);
+        shadow.clearWasInvalidated();
+        ShadowLooper.idleMainLooper(1001,TimeUnit.MILLISECONDS);
+        assertTrue("a static row needs a repaint after the retry delay",shadow.wasInvalidated() || request()!=null);
+        assertSame(fallback,image(view,ID));
+        assertTrue((boolean)ReflectionHelpers.getField(request(),"animate"));
+        deliver(StickerAnimationTest.animatedSticker(files),"stickerFormatTgs");
+        assertAnimated();
     }
 
     @Test public void onlyFourVisibleCustomEmojiReserveMotionAndHiddenRowsReleaseAll(){

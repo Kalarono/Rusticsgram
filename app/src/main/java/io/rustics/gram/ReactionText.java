@@ -81,6 +81,11 @@ final class ReactionText extends TextView {
         for(ReactionText view:views.keySet())view.invalidate();
     }
 
+    static void retry(String id){
+        for(ReactionText view:views.keySet())
+            if(view.available() && RichText.hasEmoji(view,id))view.invalidate();
+    }
+
     static void refresh(){
         for(ReactionText view:new ArrayList<>(views.keySet()))view.release();
         wake();

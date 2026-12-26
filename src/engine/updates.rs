@@ -374,7 +374,12 @@ impl Engine {
         }
         if matches!(
             tag,
-            "unreadSeek" | "unreadFocus" | "unreadTopic" | "historyNewer" | "newerCheck"
+            "unreadSeek"
+                | "unreadFocus"
+                | "unreadTopic"
+                | "unreadRetry"
+                | "historyNewer"
+                | "newerCheck"
         ) {
             self.unread_response(u);
             return;

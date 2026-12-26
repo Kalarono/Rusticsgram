@@ -465,6 +465,8 @@ pub struct History {
     pub newer: bool,
     pub detached: bool,
     pub seeking_unread: bool,
+    pub unread_scanned: i64,
+    pub unread_stalls: u8,
     pub unread_focus: i64,
     pub suppress_seen: bool,
     pub page: u64,
