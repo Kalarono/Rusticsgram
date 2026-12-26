@@ -487,6 +487,22 @@ public class PushDeliveryTest {
                 i->(Push.DISTRIBUTOR+"REGISTER").equals(i.getAction()) && replacement.equals(i.getStringExtra("token"))));
     }
 
+    @Test public void replayedAudibleIdDoesNotRingForFreshSilentMessage(){
+        seed();
+        prefs.edit().putBoolean("push.registered",true).apply();
+        android.app.NotificationManager manager=app.getSystemService(android.app.NotificationManager.class);
+        deliver(obj("event","alert","group",7,"count",1,"added",true,"silent",false,
+                "ids",new JSONArray().put(101),"audibleIds",new JSONArray().put(101)),0);
+        assertEquals("local_messages",manager.getActiveNotifications()[0].getNotification().getChannelId());
+        deliver(obj("event","alert","group",7,"count",2,"added",true,"silent",false,
+                "ids",new JSONArray().put(101).put(102),"audibleIds",new JSONArray().put(101)),0);
+        assertEquals(1,manager.getActiveNotifications().length);
+        assertEquals("local_messages_quiet",manager.getActiveNotifications()[0].getNotification().getChannelId());
+        deliver(obj("event","alert","group",7,"count",3,"added",true,"silent",false,
+                "ids",new JSONArray().put(102).put(103),"audibleIds",new JSONArray().put(103)),0);
+        assertEquals("local_messages",manager.getActiveNotifications()[0].getNotification().getChannelId());
+    }
+
     @Test public void switchingProfilesClearsOldAlertsAndRegistersOnlyForTheNewProfile(){
         seed();
         prefs.edit().putBoolean("push.registered",true).apply();

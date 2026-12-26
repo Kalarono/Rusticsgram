@@ -89,6 +89,36 @@ public class UnreadNavigationTest {
         assertEquals(topic,request.optLong("topic",-1));
     }
 
+    @Test public void stickerWaitsForAcceptanceAndCannotClearANewerQuote() throws Exception {
+        JSONObject page=history(42,1,80,true,0);
+        page.getJSONObject("chat").put("write",true);
+        host.onEvent(page);
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        JSONObject item=room.currentItem(123);
+        ReflectionHelpers.callInstanceMethod(room,"quote",ReflectionHelpers.ClassParameter.from(JSONObject.class,item));
+        JSONObject choice=obj("event","stickers","chat",77,"generation",15,
+                "items",new JSONArray().put(obj("emoji","🙂","file",56,"width",200,"height",200)));
+        host.onEvent(choice);
+        org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,0,0);
+        assertEquals(123,host.sticker.optLong("reply"));
+        assertEquals(123,room.attachmentReply());
+        long first=host.sticker.optLong("replyToken");
+        assertTrue(first>0);
+        JSONObject receipt=obj("event","stickerSent","chat",77,"generation",16,"origin",15,
+                "topic",42,"reply",123,"replyToken",first);
+        ReflectionHelpers.callInstanceMethod(room,"quote",ReflectionHelpers.ClassParameter.from(JSONObject.class,item));
+        host.onEvent(receipt);
+        assertEquals(123,room.attachmentReply());
+        host.onEvent(choice);
+        org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,0,0);
+        long second=host.sticker.optLong("replyToken");
+        assertNotEquals(first,second);
+        host.onEvent(receipt.put("replyToken",second).put("topic",22));
+        assertEquals(123,room.attachmentReply());
+        host.onEvent(receipt.put("topic",42));
+        assertEquals(0,room.attachmentReply());
+    }
+
     @Test public void recentStickerCarriesTheOriginalTopicWithoutASeparateJump() throws Exception {
         JSONObject page=history(42,1,80,true,0);
         page.getJSONObject("chat").put("write",true);

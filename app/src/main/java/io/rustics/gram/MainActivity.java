@@ -999,7 +999,7 @@ public class MainActivity extends Activity implements Native.Listener {
                 }
                 conversation.render(e);break;
             case "chatSearch":case "sharedMedia":case "selectionResult":case "selectionDeleteChoices":
-            case "sent":case "typing":case "stickers":case "copied":case "forwardChoices":case "forwardResult":
+            case "sent":case "stickerSent":case "typing":case "stickers":case "copied":case "forwardChoices":case "forwardResult":
             case "reactionChoices":case "reactionPeople":case "deleteChoices":case "stickerSets":case "stickerCatalog":
             case "emojiSets":case "emojiSet":case "scheduledList":case "scheduledCancelResult":case "scheduledMoveResult":
             case "scheduledUploadResult":

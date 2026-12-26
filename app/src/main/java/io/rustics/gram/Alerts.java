@@ -103,15 +103,22 @@ public final class Alerts {
         if (!added) return;
         if (!allowed()) return;
         JSONArray ids = event.optJSONArray("ids");
+        boolean silent = event.optBoolean("silent");
         if (ids != null) {
+            JSONArray audible = event.optJSONArray("audibleIds");
+            LinkedHashSet<Integer> sounds = new LinkedHashSet<>();
+            if (audible != null) for (int i = 0; i < audible.length(); i++) sounds.add(audible.optInt(i));
             boolean fresh = false;
+            boolean freshSound = false;
             for (int i = 0; i < ids.length(); i++) {
                 Integer id = ids.optInt(i, 0);
-                if (id != 0 && !seen.contains(id)) fresh = true;
+                if (id == 0 || seen.contains(id)) continue;
+                fresh = true;
+                freshSound |= sounds.contains(id);
             }
             if (!fresh) return;
+            if (audible != null && !freshSound) silent = true;
         }
-        boolean silent = event.optBoolean("silent");
         try {
             channels();
             if (groups.containsKey(group) && groups.get(group) != silent) manager.cancel(tag(group), ID);
