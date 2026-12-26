@@ -3,6 +3,11 @@
 set -euo pipefail
 abi=${1:?expected ABI}
 page=${2:?expected page size}
+case "$abi" in
+    arm64-v8a) is64=true ;;
+    armeabi-v7a) is64=false ;;
+    *) exit 1 ;;
+esac
 package=io.rustics.gram.benchmark
 [[ "${GITHUB_ACTIONS:-}" == true && "${ANDROID_SERIAL:-}" == emulator-5554 ]]
 [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]
@@ -31,7 +36,7 @@ for flavor in lite calls lite; do
         sleep 1
     done
     printf '%s\n' "$logs"
-    grep -Fq "pageBytes=$page " <<< "$logs"
+    grep -Fq "process64=$is64 pageBytes=$page " <<< "$logs"
     grep -Fq "TDLib waitPhone=true isolated=true reuse=true closed=true persisted=$expected " <<< "$logs"
     if [[ "$flavor" == calls ]]; then grep -Fq "NTgCalls protocol=true" <<< "$logs"; fi
     grep -Fq 'chats512 start=' <<< "$logs"

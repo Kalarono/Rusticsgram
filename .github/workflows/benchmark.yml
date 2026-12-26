@@ -70,12 +70,12 @@ jobs:
           test "$(adb shell getconf PAGE_SIZE | tr -d '\r')" = "$PAGE"
           abis=$(adb shell getprop ro.product.cpu.abilist | tr -d '\r')
           echo "Emulator ABIs: $abis, page size: $PAGE"
-          case ",$abis," in
-            *,arm64-v8a,*) abi=arm64-v8a; target=aarch64-linux-android ;;
-            *,armeabi-v7a,*) abi=armeabi-v7a; target=armv7-linux-androideabi ;;
-            *,x86_64,*) abi=x86_64; target=x86_64-linux-android ;;
-            *) echo "No supported ABI in this system image"; exit 1 ;;
+          case "$PAGE" in
+            16384) abi=arm64-v8a; target=aarch64-linux-android ;;
+            4096) abi=armeabi-v7a; target=armv7-linux-androideabi ;;
+            *) exit 1 ;;
           esac
+          [[ ",$abis," == *",$abi,"* ]]
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$target"
           ./gradlew --stacktrace -Dorg.gradle.jvmargs="-Xmx1536m -Dfile.encoding=UTF-8" \
             -Pabis="$abi" :app:assembleLiteBenchmark :app:assembleCallsBenchmark

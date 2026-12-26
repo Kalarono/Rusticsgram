@@ -81,16 +81,16 @@ def stored_data_offset(archive, info):
 def verify_native_pages(archive, abi):
     # 16 KiB page-size support applies to 64-bit libraries. Legacy packaging
     # compresses libraries, which are extracted and need no ZIP alignment.
-    if abi != "arm64-v8a":
-        return
     seen = set()
     for info in archive.infolist():
-        if not (info.filename.startswith("lib/arm64-v8a/") and info.filename.endswith(".so")):
+        if not (info.filename.startswith(f"lib/{abi}/") and info.filename.endswith(".so")):
             continue
         try:
             if info.filename in seen:
                 raise ValueError("duplicate library entry")
             seen.add(info.filename)
+            if abi != "arm64-v8a":
+                continue
             if info.compress_type == zipfile.ZIP_STORED:
                 if stored_data_offset(archive, info) % PAGE_SIZE:
                     raise ValueError("uncompressed library is not ZIP-aligned to 16 KiB")
