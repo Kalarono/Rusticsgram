@@ -494,7 +494,7 @@ public class MainActivity extends Activity implements Native.Listener {
     void toggleAlerts(){
         ArrayList<String> providers=Push.providers(this);
         String mode=Delivery.direct(this)?Texts.get(R.string.ui_direct_connection):client.alertsEnabled()?Texts.get(R.string.ui_while_the_app_is_running):Texts.get(R.string.ui_disabled);
-        String state=client.prefs.getString("push.status",mode);
+        String state=Push.statusText(this,mode);
         if(Delivery.direct(this) && !mode.equals(state))state+=Texts.get(R.string.ui_direct_delivery_active);
         String[] options={Texts.get(R.string.ui_direct_connection),Texts.get(R.string.ui_unifiedpush_other_providers),Texts.get(R.string.ui_android_settings),Texts.get(R.string.ui_disable),"microG / Google Play"};
         if(Push.legacy(this))state+=Texts.get(R.string.ui_legacy_gcompat_up_method);
@@ -540,22 +540,24 @@ public class MainActivity extends Activity implements Native.Listener {
     void proxy(){diagnostics.editProxy();}
     private void inbox(){
         reset("list",false);
-        LinearLayout bar=ui.row();
-        ui.pad(bar,6,6);
-        bar.addView(ui.icon(R.drawable.ic_menu,Texts.get(R.string.ui_accounts_and_settings),this::accounts));
+        LinearLayout heading=ui.row();
+        heading.addView(ui.icon(R.drawable.ic_menu,Texts.get(R.string.ui_accounts_and_settings),this::accounts));
         LinearLayout brand=ui.col();
-        brand.addView(ui.text(Texts.get(R.string.ui_chats),25,ui.ink,true));
+        TextView title=ui.text(Texts.get(R.string.ui_chats),25,ui.ink,true);
+        if(Build.VERSION.SDK_INT>=28)title.setAccessibilityHeading(true);
+        brand.addView(title);
         connection=ui.text("",12,ui.muted,false);
         brand.addView(connection);
         updateStatus();
-        ui.flex(bar,brand);
-        bar.addView(ui.icon(R.drawable.ic_bell,Texts.get(R.string.ui_notifications_and_calls),this::toggleAlerts));
-        bar.addView(ui.icon(R.drawable.ic_story,Texts.get(R.string.ui_stories),()->
+        ui.flex(heading,brand);
+        LinearLayout shortcuts=ui.row();
+        shortcuts.addView(ui.icon(R.drawable.ic_bell,Texts.get(R.string.ui_notifications_and_calls),this::toggleAlerts));
+        shortcuts.addView(ui.icon(R.drawable.ic_story,Texts.get(R.string.ui_stories),()->
                 new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_stories))
                     .setItems(new String[]{Texts.get(R.string.ui_view_stories),Texts.get(R.string.ui_add_photo)},(d,i)->{
                         if(i==0){wantStories=true;cmd("stories");}else attachments.checkStory();
                     }).show()));
-        bar.addView(ui.icon(R.drawable.ic_search,Texts.get(R.string.ui_find_chat),()->{
+        shortcuts.addView(ui.icon(R.drawable.ic_search,Texts.get(R.string.ui_find_chat),()->{
             if(search.getVisibility()==View.VISIBLE) {
                 search.setText(""); search.setVisibility(View.GONE);hideKeyboard();
                 messageSearch.setVisibility(View.GONE);
@@ -565,6 +567,22 @@ public class MainActivity extends Activity implements Native.Listener {
                 getSystemService(InputMethodManager.class).showSoftInput(search,InputMethodManager.SHOW_IMPLICIT);
             }
         }));
+        LinearLayout bar=new LinearLayout(this){
+            @Override protected void onMeasure(int widthSpec,int heightSpec){
+                // Keep all four touch targets and the system font size, including after resizing.
+                int room=MeasureSpec.getSize(widthSpec)-getPaddingLeft()-getPaddingRight();
+                boolean stack=room<ui.dp(4*48+8)+title.getPaint().measureText(title.getText().toString());
+                setOrientation(stack?VERTICAL:HORIZONTAL);
+                LinearLayout.LayoutParams slot=(LinearLayout.LayoutParams)heading.getLayoutParams();
+                slot.width=stack?FILL:0;
+                slot.weight=stack?0:1;
+                super.onMeasure(widthSpec,heightSpec);
+            }
+        };
+        bar.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);
+        ui.pad(bar,6,6);
+        ui.flex(bar,heading);
+        bar.addView(shortcuts,WRAP,WRAP);
         page.addView(bar,FILL,WRAP);
         search=ui.field(Texts.get(R.string.ui_chats_or_username_on_telegram),InputType.TYPE_CLASS_TEXT,128);
         search.setImeOptions(EditorInfo.IME_ACTION_SEARCH);

@@ -38,6 +38,7 @@ final class Portrait extends TextView {
     private final Runnable request=this::request;
     private Bitmap bitmap;
     private final boolean photo;
+    private final float initialTextSize;
     Portrait(Ui ui,boolean photo){
         super(ui.ctx);
         host=(MainActivity)ui.ctx;
@@ -45,6 +46,7 @@ final class Portrait extends TextView {
         setGravity(Gravity.CENTER);
         setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         setTextSize(photo?14:18);
+        initialTextSize=getTextSize();
         setTextColor(Color.WHITE);
         bg.setCornerRadius(ui.dp(photo?12:40));
         bg.setOrientation(GradientDrawable.Orientation.TL_BR);
@@ -52,6 +54,21 @@ final class Portrait extends TextView {
         setClipToOutline(true);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
+    @Override protected void onMeasure(int widthSpec,int heightSpec){
+        if(!photo && length()>0 && MeasureSpec.getMode(widthSpec)==MeasureSpec.EXACTLY){
+            // Fit only the decorative initials inside the circular mask. The full
+            // name beside the avatar always uses the user's chosen font scale.
+            int diameter=MeasureSpec.getSize(widthSpec);
+            float width=getPaint().measureText(getText().toString());
+            if(diameter>0 && width>0){
+                float fit=Math.min(diameter*.54f,diameter*.76f*getTextSize()/width);
+                float size=Math.min(initialTextSize,fit);
+                if(Math.abs(size-getTextSize())>.5f)setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,size);
+            }
+        }
+        super.onMeasure(widthSpec,heightSpec);
+    }
+
     static String initials(String name){
         name=name.trim();
         if(name.isEmpty())return "·";

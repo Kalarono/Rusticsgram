@@ -36,19 +36,56 @@ public final class Push extends BroadcastReceiver {
     static boolean active(Context c){
         return prefs(c).getBoolean("push.registered",false) && !token(c).isEmpty();
     }
-    static void status(Context c,String text){
-        prefs(c).edit().putString("push.status",text).apply();
-        Native.get(c).notice(text);
+    // Persist a stable code. Resource numbers can change across builds, and
+    // display strings become stale as soon as the user switches languages.
+    enum Status {
+        REGISTERING(R.string.ui_registering),
+        PROVIDER_TIMEOUT(R.string.ui_no_response_from_provider_check_its_settings),
+        PROVIDER_UNAVAILABLE(R.string.ui_provider_unavailable),
+        CHECKING_DELIVERY(R.string.ui_checking_delivery_via_microg_google_play),
+        TEST_REJECTED(R.string.ui_gateway_rejected_the_test_signal),
+        WEB_PUSH_FAILED(R.string.ui_couldnt_prepare_web_push),
+        TEST_TIMEOUT(R.string.ui_no_response_to_the_test_signal),
+        UNSUPPORTED_GATEWAY(R.string.ui_incompatible_web_push_gateway_address),
+        CONNECTING(R.string.ui_connecting_to_telegram_3),
+        TEST_RECEIVED(R.string.ui_test_delivered_registering_with_telegram),
+        PROVIDER_REJECTED(R.string.ui_the_distributor_rejected_registration),
+        DISABLED(R.string.ui_registration_disabled),
+        PROVIDER_BUSY(R.string.ui_provider_temporarily_unavailable),
+        PLAY_CONNECTED(R.string.ui_microg_google_play_connected),
+        UNIFIED_CONNECTED(R.string.ui_unifiedpush_connected),
+        TELEGRAM_REJECTED(R.string.ui_telegram_rejected_registration);
+
+        final int label;
+        Status(int label){this.label=label;}
+        String text(){return Texts.get(label);}
+    }
+
+    static String statusText(Context c,String fallback){
+        String saved=prefs(c).getString("push.status","");
+        if(saved==null || saved.isEmpty())return fallback;
+        for(Status status:Status.values())if(status.name().equals(saved))return status.text();
+        // Pre-localization versions saved the Russian UI label in this field.
+        android.content.res.Configuration config=new android.content.res.Configuration();
+        config.setLocale(new java.util.Locale("ru"));
+        Context legacy=c.createConfigurationContext(config);
+        for(Status status:Status.values())if(legacy.getString(status.label).equals(saved))return status.text();
+        return fallback;
+    }
+
+    static void status(Context c,Status state){
+        prefs(c).edit().putString("push.status",state.name()).apply();
+        Native.get(c).notice(state.text());
     }
     static void connect(Context c,String pkg){
         disconnect(c);
         prefs(c).edit().putString("push.app",pkg).putString("push.token",UUID.randomUUID().toString())
-                .putString("push.status",Texts.get(R.string.ui_registering)).apply();
+                .putString("push.status",Status.REGISTERING.name()).apply();
         refresh(c);
         String key=token(c);
         main.postDelayed(()->{
             if(key.equals(token(c)) && !prefs(c).contains("push.endpoint"))
-                status(c,Texts.get(R.string.ui_no_response_from_provider_check_its_settings));
+                status(c,Status.PROVIDER_TIMEOUT);
         },20000);
     }
     static void refresh(Context c){
@@ -81,7 +118,7 @@ public final class Push extends BroadcastReceiver {
                         PendingIntent.FLAG_IMMUTABLE));
                 c.sendBroadcast(intent);
             }
-        }catch(SecurityException ex){prefs(c).edit().putString("push.status",Texts.get(R.string.ui_provider_unavailable)).apply();}
+        }catch(SecurityException ex){prefs(c).edit().putString("push.status",Status.PROVIDER_UNAVAILABLE.name()).apply();}
     }
     static void disconnect(Context c){
         if(token(c).isEmpty()){forget(c);return;}
@@ -109,7 +146,7 @@ public final class Push extends BroadcastReceiver {
     private static void checkGateway(Context c,String url,String revision){
         if(revision.isEmpty() || revision.equals(probingRevision))return;
         probingRevision=revision;
-        status(c,Texts.get(R.string.ui_checking_delivery_via_microg_google_play));
+        status(c,Status.CHECKING_DELIVERY);
         new Thread(()->{
             try {
                 WebPush request=new WebPush();
@@ -120,21 +157,21 @@ public final class Push extends BroadcastReceiver {
                         .putString("push.auth",request.authKey).putString("push.check",digest).apply();
                     new Thread(()->{
                         try { if(request.send(url))return; }catch(Exception ignored){}
-                        main.post(()->checkFailed(c,revision,Texts.get(R.string.ui_gateway_rejected_the_test_signal)));
+                        main.post(()->checkFailed(c,revision,Status.TEST_REJECTED));
                     },"rustics-probe").start();
                 });
             }catch(Exception ex){
-                main.post(()->checkFailed(c,revision,Texts.get(R.string.ui_couldnt_prepare_web_push)));
+                main.post(()->checkFailed(c,revision,Status.WEB_PUSH_FAILED));
             }
         },"rustics-push-key").start();
-        main.postDelayed(()->checkFailed(c,revision,Texts.get(R.string.ui_no_response_to_the_test_signal)),65000);
+        main.postDelayed(()->checkFailed(c,revision,Status.TEST_TIMEOUT),65000);
     }
-    private static void checkFailed(Context c,String revision,String text){
+    private static void checkFailed(Context c,String revision,Status state){
         if(revision.equals(probingRevision))probingRevision="";
         if(!revision.equals(prefs(c).getString("push.revision","")) ||
                 prefs(c).getBoolean("push.verified",false) || !prefs(c).contains("push.endpoint"))return;
         prefs(c).edit().remove("push.check").remove("push.endpoint").remove("push.revision").apply();
-        status(c,text);
+        status(c,state);
     }
     static boolean validEndpoint(String url){
         return url!=null && url.length()<=1000 && url.startsWith("https://") && RichText.safeUrl(url);
@@ -161,14 +198,14 @@ public final class Push extends BroadcastReceiver {
                     return;
                 }
                 if(web(c) && !WebPush.gateway(url)){
-                    status(c,Texts.get(R.string.ui_incompatible_web_push_gateway_address));
+                    status(c,Status.UNSUPPORTED_GATEWAY);
                     return;
                 }
                 Native.get(c).pushWake();
                 String revision=UUID.randomUUID().toString();
                 prefs(c).edit().putString("push.endpoint",url).putString("push.revision",revision)
                         .remove("push.check").remove("push.verified").remove("push.registered").remove("push.unavailable")
-                        .putString("push.status",Texts.get(R.string.ui_connecting_to_telegram_3)).apply();
+                        .putString("push.status",Status.CONNECTING.name()).apply();
                 if(web(c))checkGateway(c,url,revision);
                 else {
                     Native.get(c).ensureRunning();
@@ -185,7 +222,7 @@ public final class Push extends BroadcastReceiver {
                     }catch(java.security.GeneralSecurityException ex){return;}
                     prefs(c).edit().putBoolean("push.verified",true).remove("push.check").apply();
                     probingRevision="";
-                    status(c,Texts.get(R.string.ui_test_delivered_registering_with_telegram));
+                    status(c,Status.TEST_RECEIVED);
                     Native.get(c).pushWake();
                     registerEndpoint(c);
                 }else {
@@ -195,13 +232,13 @@ public final class Push extends BroadcastReceiver {
             case "REGISTRATION_FAILED":
                 if(prefs(c).contains("push.endpoint"))return;
                 forget(c);
-                prefs(c).edit().putString("push.status",Texts.get(R.string.ui_the_distributor_rejected_registration)).apply();
+                prefs(c).edit().putString("push.status",Status.PROVIDER_REJECTED.name()).apply();
                 return;
             case "UNREGISTERED":
                 Native.get(c).pushWake();
                 unregister(c);
                 forget(c);
-                prefs(c).edit().putString("push.status",Texts.get(R.string.ui_registration_disabled)).apply();
+                prefs(c).edit().putString("push.status",Status.DISABLED.name()).apply();
                 return;
             case "TEMP_UNAVAILABLE":
                 SharedPreferences p=prefs(c);
@@ -211,7 +248,7 @@ public final class Push extends BroadcastReceiver {
                 }
                 p.edit().putBoolean("push.unavailable",true).remove("push.registered").apply();
                 Native.get(c).pushWake();
-                status(c,Texts.get(R.string.ui_provider_temporarily_unavailable));
+                status(c,Status.PROVIDER_BUSY);
                 break;
             default:return;
         }

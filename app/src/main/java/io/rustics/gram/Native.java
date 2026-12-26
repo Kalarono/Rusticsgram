@@ -216,9 +216,9 @@ final class Native {
                     boolean changed=!Push.active(app);
                     prefs.edit().putBoolean("push.registered",true).apply();
                     if(Delivery.direct(app))Delivery.stop(app);
-                    if(changed)Push.status(app,Push.web(app)?Texts.get(R.string.ui_microg_google_play_connected):Texts.get(R.string.ui_unifiedpush_connected));
+                    if(changed)Push.status(app,Push.web(app)?Push.Status.PLAY_CONNECTED:Push.Status.UNIFIED_CONNECTED);
                     idleLater(15000);
-                }else if(!Push.active(app))Push.status(app,Texts.get(R.string.ui_telegram_rejected_registration));
+                }else if(!Push.active(app))Push.status(app,Push.Status.TELEGRAM_REJECTED);
             }
             return;
         }
