@@ -1064,9 +1064,8 @@ impl Engine {
                 self.recipient_forward(target,id);
             }
             "secretMedia" => self.secret_media_command(c),
-            "media" if self.foreground && self.chat != 0 => {
-                if c["playlist"] == true && (c["chat"] != self.chat || c["generation"] != self.generation
-                    || n(&c["topic"]) != self.topic_id()) {return;}
+            "media" if self.foreground && self.chat != 0 && c["chat"] == self.chat
+                && c["generation"] == self.generation && n(&c["topic"]) == self.topic_id() => {
                 self.cancel_media();
                 if c["playlist"] == true && self.start_music(id) { return; }
                 if let Some(row)=self.history.rows.get(&id) {

@@ -891,7 +891,9 @@ fn visible_receipts_only_when_active_and_no_self_destruct_download() {
     temp["content"] = json!({"@type":"messageVoiceNote","voice_note":{"voice":{"id":123}}});
     post(&mut e, temp);
     post(&mut e, msg(77, 8));
-    e.command(&json!({"cmd":"media","id":9}));
+    e.command(
+        &json!({"cmd":"media","id":9,"chat":e.chat,"generation":e.generation,"topic":e.topic_id()}),
+    );
     assert!(e.requests.iter().all(|v| ty(v) != "downloadFile"));
     e.command(&json!({"cmd":"foreground","active":false}));
     let seen = json!({"cmd":"seen","chat":77,"ids":[8,9,10]});
@@ -1622,7 +1624,7 @@ fn animations_download_only_on_tap_with_a_bound_and_a_separate_caption() {
         post(&mut e, m);
         e.flush();
         assert!(!e.requests.iter().any(|r| ty(r) == "downloadFile"));
-        e.command(&json!({"cmd":"media","id":42}));
+        e.command(&json!({"cmd":"media","id":42,"chat":e.chat,"generation":e.generation,"topic":e.topic_id()}));
         let req = e.requests.last().expect("GIF tap should start a download");
         assert_eq!(ty(req), "downloadFile");
         assert_eq!(req["file_id"], 12);
@@ -1665,7 +1667,7 @@ fn animation_does_not_open_after_replacement_or_with_mismatched_downloads() {
         post(&mut e, m);
         e.flush();
         e.requests.clear();
-        e.command(&json!({"cmd":"media","id":42}));
+        e.command(&json!({"cmd":"media","id":42,"chat":e.chat,"generation":e.generation,"topic":e.topic_id()}));
         if matches!(reason, "large_before" | "hidden") {
             assert!(!e.requests.iter().any(|r| ty(r) == "downloadFile"));
             continue;
@@ -1765,7 +1767,9 @@ fn audio_download_propagates_metadata_and_honors_limits_and_spoilers() {
         e.history.rows[&8]["text"],
         "Аудио · Артист — Трек\nОписание"
     );
-    e.command(&json!({"cmd":"media","id":8}));
+    e.command(
+        &json!({"cmd":"media","id":8,"chat":e.chat,"generation":e.generation,"topic":e.topic_id()}),
+    );
     let request = e.requests.last().unwrap();
     assert_eq!(ty(request), "downloadFile");
     assert_eq!(request["limit"], 64 * 1024 * 1024);
@@ -1780,7 +1784,9 @@ fn audio_download_propagates_metadata_and_honors_limits_and_spoilers() {
         {"offset":0,"length":8,"type":{"@type":"textEntityTypeSpoiler"}}
     ]);
     post(&mut e, track.clone());
-    e.command(&json!({"cmd":"media","id":9}));
+    e.command(
+        &json!({"cmd":"media","id":9,"chat":e.chat,"generation":e.generation,"topic":e.topic_id()}),
+    );
     let request = e.requests.last().unwrap();
     assert_eq!(ty(request), "downloadFile");
     assert_eq!(request["@extra"][2]["source"]["caption"], "");
@@ -1789,7 +1795,7 @@ fn audio_download_propagates_metadata_and_honors_limits_and_spoilers() {
     track["content"]["audio"]["audio"]["size"] = json!(64 * 1024 * 1024 + 1);
     post(&mut e, track);
     e.requests.clear();
-    e.command(&json!({"cmd":"media","id":10}));
+    e.command(&json!({"cmd":"media","id":10,"chat":e.chat,"generation":e.generation,"topic":e.topic_id()}));
     assert!(!e.requests.iter().any(|v| ty(v) == "downloadFile"));
 }
 
@@ -1801,7 +1807,9 @@ fn document_export_requires_fresh_permission_for_same_file() {
     m["content"] = json!({"@type":"messageDocument","document":{"document":{"id":12,"size":150},"file_name":"report.pdf"}});
     post(&mut e, m);
     e.flush();
-    e.command(&json!({"cmd":"media","id":8}));
+    e.command(
+        &json!({"cmd":"media","id":8,"chat":e.chat,"generation":e.generation,"topic":e.topic_id()}),
+    );
     let check = e.requests.last().unwrap();
     assert_eq!(ty(check), "getMessageProperties");
     let tag = check["@extra"].clone();
@@ -2256,7 +2264,7 @@ fn sticker_download_is_explicit_and_cancel_ignores_late_completion() {
     m["content"] = json!({"@type":"messageSticker","sticker":{"format":{"@type":"stickerFormatTgs"},"sticker":{"id":20,"size":65536}}});
     post(&mut e, m);
     assert!(e.requests.iter().all(|v| ty(v) != "downloadFile"));
-    e.command(&json!({"cmd":"media","id":19}));
+    e.command(&json!({"cmd":"media","id":19,"chat":e.chat,"generation":e.generation,"topic":e.topic_id()}));
     let tag = e.requests.last().unwrap()["@extra"].clone();
     assert_eq!(tag[2]["kind"], "tgs");
     e.command(&json!({"cmd":"cancel"}));
@@ -2307,7 +2315,7 @@ fn reject_cross_chat_actions_and_oversized_downloads() {
     m["content"] =
         json!({"@type":"messageVideo","video":{"video":{"id":7,"expected_size":100_000_000}}});
     post(&mut e, m);
-    e.command(&json!({"cmd":"media","id":10}));
+    e.command(&json!({"cmd":"media","id":10,"chat":e.chat,"generation":e.generation,"topic":e.topic_id()}));
     assert!(e.requests.is_empty());
     assert_eq!(e.flush()[0]["event"], "error");
 }
@@ -2925,4 +2933,51 @@ fn mixed_alerts_keep_per_notification_sound_flags_outside_chat_content() {
     let alert = &e.flush()[0];
     assert_eq!(alert["silent"], true);
     assert_eq!(alert["audibleIds"], json!([]));
+}
+
+#[test]
+fn stale_media_commands_cannot_fetch_a_matching_message_or_cancel_the_current_file() {
+    let mut e = active();
+    open(&mut e, 77);
+    let previous = e.generation;
+    open(&mut e, 55);
+    let mut m = msg(55, 19);
+    m["content"] = json!({"@type":"messageSticker","sticker":{"format":{"@type":"stickerFormatTgs"},"sticker":{"id":20,"size":65536}}});
+    post(&mut e, m);
+    e.requests.clear();
+    e.download = 88;
+    let token = e.media_token;
+    for command in [
+        json!({"cmd":"media","id":19,"chat":77,"generation":previous}),
+        json!({"cmd":"media","id":19,"chat":77,"generation":e.generation}),
+        json!({"cmd":"media","id":19,"chat":55,"generation":previous}),
+        json!({"cmd":"media","id":19,"chat":55,"generation":e.generation,"topic":33}),
+        json!({"cmd":"media","id":19,"chat":55}),
+    ] {
+        e.command(&command);
+        assert!(e.requests.is_empty(), "{command}");
+        assert_eq!(e.media_token, token);
+        assert_eq!(e.download, 88);
+    }
+    e.command(&json!({"cmd":"media","id":19,"chat":55,"generation":e.generation}));
+    let req = e.requests.last().unwrap();
+    assert_eq!(ty(req), "downloadFile");
+    assert_eq!(req["file_id"], 20);
+}
+
+#[test]
+fn stale_secret_creation_does_not_replace_the_conversation_or_its_media() {
+    let mut e = active();
+    open(&mut e, 55);
+    e.command(&json!({"cmd":"secret","id":55}));
+    let tag = e.requests.last().unwrap()["@extra"].clone();
+    open(&mut e, 77);
+    let current = e.generation;
+    e.requests.clear();
+    e.update(&json!({"@type":"chat","@extra":tag,"id":91,"type":{"@type":"chatTypeSecret","secret_chat_id":4,"user_id":55},
+        "last_message":msg(91,1)}));
+    assert_eq!(e.chat, 77);
+    assert_eq!(e.generation, current);
+    assert!(!e.chats.contains_key(&91));
+    assert!(e.requests.iter().all(|r| ty(r) != "getChatHistory"));
 }
