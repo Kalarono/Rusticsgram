@@ -188,6 +188,7 @@ impl Engine {
         forum.loading = false;
         forum.page_updates.clear();
         forum.count_requests.clear();
+        self.pending_pins.clear();
         self.generation += 1;
         self.history_page(0);
         self.dirty_history = true;
@@ -230,6 +231,7 @@ impl Engine {
         forum.selected = 0;
         forum.count_requests.clear();
         forum.dirty = true;
+        self.pending_pins.clear();
         self.generation += 1;
         self.history = History::default();
         self.dirty_history = false;

@@ -59,6 +59,7 @@ pub struct Engine {
     history: History,
     chat_search: chat_search::ChatSearch,
     pin_serial: u64,
+    pending_pins: HashMap<(i64, bool), u64>,
     selection: Option<selection::Selection>,
     selection_serial: u64,
     last_selection_token: i64,
@@ -135,7 +136,7 @@ impl Engine {
     }
     fn clear_transient_views(&mut self) {
         self.selection = None;
-        self.pin_serial += 1;
+        self.pending_pins.clear();
         self.global_reset();
         self.clear_chat_search();
         self.clear_shared_media();
@@ -217,6 +218,7 @@ impl Engine {
     }
     fn leave(&mut self) {
         self.selection = None;
+        self.pending_pins.clear();
         self.clear_chat_search();
         self.clear_shared_media();
         self.global_search.pending = None;

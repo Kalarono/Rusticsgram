@@ -25,12 +25,14 @@ impl Engine {
             || c["generation"] != self.generation
             || id <= 0
             || !self.can_change_pin(id, pinned)
+            || self.pending_pins.contains_key(&(id, pinned))
         {
             return;
         }
         let private = n(&self.chats[&self.chat]["user"]) != 0;
         let only_self = private && c["onlySelf"] == true;
         self.pin_serial += 1;
+        self.pending_pins.insert((id, pinned), self.pin_serial);
         self.send(
             json!({"@type":"getMessageProperties","chat_id":self.chat,"message_id":id,
             "@extra":["pinCheck",self.generation,self.chat,self.pin_serial,id,pinned,only_self]}),
@@ -39,23 +41,26 @@ impl Engine {
 
     pub(super) fn pin_response(&mut self, u: &V) {
         let extra = &u["@extra"];
+        let id = n(&extra[4]);
+        let pinned = extra[5] == true;
+        let Some(&serial) = self.pending_pins.get(&(id, pinned)) else {
+            return;
+        };
         if !self.foreground
             || self.auth != "Ready"
             || extra[1] != self.generation
             || extra[2] != self.chat
-            || extra[3] != self.pin_serial
+            || extra[3] != serial
         {
             return;
         }
-        self.pin_serial += 1;
+        self.pending_pins.remove(&(id, pinned));
         if extra[0] == "pinResult" {
             if ty(u) != "ok" {
                 self.error("Не удалось изменить закрепление сообщения");
             }
             return;
         }
-        let id = n(&extra[4]);
-        let pinned = extra[5] == true;
         if !self.can_change_pin(id, pinned) {
             return;
         }
@@ -67,8 +72,11 @@ impl Engine {
             });
             return;
         }
+        // Consume each check once. Other messages can still have outstanding checks or results.
+        self.pin_serial += 1;
+        self.pending_pins.insert((id, pinned), self.pin_serial);
         let mut req = json!({"@type":"unpinChatMessage","chat_id":self.chat,"message_id":id,
-            "@extra":["pinResult",self.generation,self.chat,self.pin_serial]});
+            "@extra":["pinResult",self.generation,self.chat,self.pin_serial,id,pinned]});
         if pinned {
             req["@type"] = json!("pinChatMessage");
             req["disable_notification"] = json!(true);
@@ -107,6 +115,40 @@ mod tests {
         e.update(
             &json!({"@type":"messageProperties","@extra":req["@extra"],"can_be_pinned":allowed}),
         );
+    }
+
+    #[test]
+    fn overlapping_pins_keep_both_checks_and_report_each_result_once() {
+        let mut e = engine();
+        e.update(
+            &json!({"@type":"updateNewMessage","message":{"id":13,"chat_id":77,
+            "content":{"@type":"messageText","text":{"text":"Second"}}}}),
+        );
+        set_pin(&mut e, true);
+        let first = e.requests.pop().unwrap();
+        e.command(&json!({"cmd":"pinMessage","chat":77,"generation":3,"id":13,"pinned":true}));
+        let second = e.requests.pop().unwrap();
+        properties(&mut e, &second, true);
+        properties(&mut e, &first, true);
+        assert_eq!(e.requests.len(), 2);
+        let pin_first = e.requests.pop().unwrap();
+        let pin_second = e.requests.pop().unwrap();
+        assert_eq!(pin_first["message_id"], 12);
+        assert_eq!(pin_second["message_id"], 13);
+        assert_eq!(pin_first["only_for_self"], true);
+        assert_eq!(pin_second["only_for_self"], false);
+        properties(&mut e, &first, true);
+        set_pin(&mut e, true);
+        assert!(e.requests.is_empty());
+        e.events.clear();
+        e.update(&json!({"@type":"ok","@extra":pin_first["@extra"]}));
+        let failure = json!({"@type":"error","code":400,"@extra":pin_second["@extra"]});
+        e.update(&failure);
+        e.update(&failure);
+        assert_eq!(e.events.len(), 1);
+        assert_eq!(e.events[0]["event"], "error");
+        e.command(&json!({"cmd":"pinMessage","chat":77,"generation":3,"id":13,"pinned":true}));
+        assert_eq!(ty(&e.requests.pop().unwrap()), "getMessageProperties");
     }
 
     #[test]
