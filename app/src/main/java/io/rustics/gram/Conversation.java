@@ -39,6 +39,8 @@ final class Conversation {
     private final ListView list;
     private final long user;
     private final boolean secret;
+    private boolean secretReady;
+    private SecretMedia secretViewer;
     private final boolean channel;
     private final HashSet<Long> adViews = new HashSet<>();
     private boolean typing, detached, protectedContent;
@@ -145,6 +147,15 @@ final class Conversation {
             JSONObject row=rows.getItem(pos-1);
             if(selection.active()){selection.toggle(row);return;}
             if(row==null || rows.tap(v))return;
+            if(row.optBoolean("ephemeral")){
+                long message=row.optLong("id");
+                if(canShowSecret(message)){
+                    closeSecret();
+                    secretViewer=new SecretMedia(host,this,message);
+                    secretViewer.open();
+                }
+                return;
+            }
             if(!row.optBoolean("ad") && MessageCards.open(host,this,row))return;
             if(!row.optBoolean("ad") && Polls.open(host,this,row))return;
             JSONObject media=row.optJSONObject("media");
@@ -638,7 +649,18 @@ final class Conversation {
         if(active)host.main.postDelayed(stopTyping,4500);
     }
     boolean clearSelection(){return selection.clear();}
+    boolean canShowSecret(long message){
+        JSONObject row=currentItem(message);
+        return secret && secretReady && host.showsConversation(this) && !host.audioBusy()
+                && row!=null && row.optBoolean("ephemeral") && !row.optBoolean("pending")
+                && !row.optString("secretMedia").isEmpty();
+    }
+    void closeSecret(){
+        if(secretViewer!=null)secretViewer.dismiss();
+    }
+    void secretClosed(SecretMedia viewer){if(secretViewer==viewer)secretViewer=null;}
     void pause(){
+        closeSecret();
         if(stickerCatalog!=null){stickerCatalog.close();stickerCatalog=null;}
         selection.reset();
         actionToken++;
@@ -804,6 +826,7 @@ final class Conversation {
             keyHash=e.optString("keyHash","");
             String state=e.optString("secretState");
             boolean ready="secretChatStateReady".equals(state);
+            secretReady=ready && chat.optInt("secret")!=0;
             writable&=ready;
             subtitle=ready?"Секретный чат":"secretChatStateClosed".equals(state)?"Чат закрыт":"Ожидание подтверждения";
         }else subtitle=chat.optBoolean("channel")?"Канал":chat.optBoolean("bot")?"Бот":user!=0?"Личная переписка":"Группа";
@@ -849,6 +872,8 @@ final class Conversation {
         older.setVisibility(e.optBoolean("older")&&!e.optBoolean("loading")?View.VISIBLE:View.GONE);
         updateNavigation(e,chat.optInt("unread"));
         rows.set(e.optJSONArray("items"));
+        if(secretViewer!=null)secretViewer.validate();
+        host.checkMedia(this);
         host.attachments.documentChanged(this);
         selection.render(generation,chat);
         int focus=focusId>0?rows.index(focusId):-1;
@@ -861,6 +886,7 @@ final class Conversation {
 
     void event(JSONObject e){
         switch(e.optString("event")){
+            case "secretMedia":if(secretViewer!=null)secretViewer.event(e);break;
             case "stickerCatalog":if(stickerCatalog!=null)stickerCatalog.event(e);break;
             case "selectionDeleteChoices":case "selectionResult":selection.event(e);break;
             case "chatSearch":if(search!=null)search.event(e);break;

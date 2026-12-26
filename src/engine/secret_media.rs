@@ -173,6 +173,22 @@ impl Viewer {
 }
 
 impl Engine {
+    pub(super) fn ordinary_media_allowed(&self, id: i64) -> bool {
+        self.history
+            .rows
+            .get(&id)
+            .is_some_and(|row| row["ephemeral"] != true && row["timed"] != true)
+    }
+
+    pub(super) fn ordinary_source_allowed(&self, source: &V) -> bool {
+        let mid = n(&source["message"]);
+        mid == 0
+            || (source["chat"] == self.chat
+                && source["generation"] == self.generation
+                && n(&source["topic"]) == self.topic_id()
+                && self.ordinary_media_allowed(mid))
+    }
+
     fn secret_id(&self) -> i64 {
         self.chats.get(&self.chat).map_or(0, |c| n(&c["secret"]))
     }
@@ -308,6 +324,15 @@ impl Engine {
     }
 
     pub(super) fn guard_secret_media(&mut self) {
+        // A TDLib update can arrive between a successful download and the
+        // frame that would have handed its path to the ordinary viewer.
+        for i in 0..self.events.len() {
+            if self.events[i]["event"] == "media"
+                && !self.ordinary_source_allowed(&self.events[i]["source"])
+            {
+                self.events[i] = json!({"event":"mediaCancelled"});
+            }
+        }
         if self
             .secret_view
             .as_ref()

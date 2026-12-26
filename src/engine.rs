@@ -454,7 +454,7 @@ impl Engine {
             })
     }
 
-    fn download(&mut self, mut info: V, source: V) {
+    fn download(&mut self, mut info: V, mut source: V) {
         let file = n(&info["file"]);
         if file == 0 {
             self.error("Этот формат пока не поддерживается");
@@ -474,6 +474,10 @@ impl Engine {
             return;
         }
         let limit = sticker_download_limit(&info, file, max);
+        if n(&source["message"]) != 0 {
+            source["generation"] = json!(self.generation);
+            source["topic"] = json!(self.topic_id());
+        }
         info["source"] = source;
         self.request_media_file(&info, limit, max);
         self.events.push(json!({"event":"loading"}));
@@ -935,7 +939,7 @@ impl Engine {
             "emojiSets" if self.foreground && self.chat==n(&c["chat"]) => self.send(json!({"@type":"getInstalledStickerSets","sticker_type":{"@type":"stickerTypeCustomEmoji"},"@extra":["emojiSets",self.generation]})),
             "stickerSet" if self.foreground && self.chat==n(&c["chat"]) && n(&c["set"])!=0 => self.send(json!({"@type":"getStickerSet","set_id":c["set"],"@extra":["stickerSet",self.generation]})),
             "emojiSet" if self.foreground && self.chat==n(&c["chat"]) && n(&c["set"])!=0 => self.send(json!({"@type":"getStickerSet","set_id":c["set"],"@extra":["emojiSet",self.generation]})),
-            "openCustomEmoji" if self.foreground && self.chat==n(&c["chat"]) && n(&c["emoji"])!=0 && self.history.rows.contains_key(&id) => self.send(json!({"@type":"getCustomEmojiStickers","custom_emoji_ids":[c["emoji"]],"@extra":["openCustomEmoji",self.generation,id,c["emoji"]]})),
+            "openCustomEmoji" if self.foreground && self.chat==n(&c["chat"]) && n(&c["emoji"])!=0 && self.ordinary_media_allowed(id) => self.send(json!({"@type":"getCustomEmojiStickers","custom_emoji_ids":[c["emoji"]],"@extra":["openCustomEmoji",self.generation,id,c["emoji"]]})),
             "stickerThumb" => {
                 let preview = self.history.rows.get(&id).and_then(|row| sticker_preview(row, n(&c["file"])));
                 if self.foreground && self.chat == n(&c["chat"]) {
@@ -1069,7 +1073,7 @@ impl Engine {
                     "story_poster_chat_id":c["chat"],"story_id":c["story"],"@extra":["quiet"]}));
             }
             "shown" if n(&c["message"])!=0 && self.chat==n(&c["chat"])
-                && !self.history.rows.get(&n(&c["message"])).is_some_and(|r| r["ephemeral"] == true) => {
+                && self.ordinary_media_allowed(n(&c["message"])) => {
                 self.send(json!({"@type":"openMessageContent","chat_id":self.chat,"message_id":c["message"],"@extra":["quiet"]}));
             }
             "cancel" => self.cancel_media(),

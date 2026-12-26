@@ -1009,7 +1009,7 @@ impl Engine {
                     self.events.push(json!({"event":"mediaCancelled"}));
                     return;
                 }
-                if mid != 0 && (src["chat"] != self.chat || row.is_none()) {
+                if !self.ordinary_source_allowed(src) {
                     self.events.push(json!({"event":"mediaCancelled"}));
                     return;
                 }
@@ -1075,7 +1075,7 @@ impl Engine {
                     .push(json!({"event":if tag=="emojiSet" {"emojiSet"} else {"stickers"},"items":list,"chat":self.chat,"generation":self.generation}));
             }
             "openCustomEmoji" => {
-                if !self.foreground || !self.history.rows.contains_key(&n(&extra[2])) {
+                if !self.foreground || !self.ordinary_media_allowed(n(&extra[2])) {
                     return;
                 }
                 let sticker = array(&u["stickers"])
@@ -1130,7 +1130,10 @@ impl Engine {
         self.secret_media_update(u);
         if matches!(
             kind,
-            "updateDeleteMessages" | "updateMessageContent" | "updateChatHasProtectedContent"
+            "updateDeleteMessages"
+                | "updateMessageContent"
+                | "updateMessageEphemeralContent"
+                | "updateChatHasProtectedContent"
         ) {
             self.music_update(u);
         }
@@ -1492,6 +1495,7 @@ impl Engine {
                 kind,
                 "updateDeleteMessages"
                     | "updateMessageContent"
+                    | "updateMessageEphemeralContent"
                     | "updateChatHasProtectedContent"
                     | "updateChatMessageAutoDeleteTime"
             )

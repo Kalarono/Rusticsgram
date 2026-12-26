@@ -310,3 +310,82 @@ fn secret_media_uses_a_bounded_private_viewer_for_supported_media_and_documents(
         assert_eq!(shown[0]["kind"], kind);
     }
 }
+
+#[test]
+fn secret_media_invalidates_ordinary_files_in_flight_or_waiting_for_a_frame() {
+    for queued in [false, true] {
+        for reason in ["ephemeral", "secret"] {
+            let mut plain = photo();
+            plain["self_destruct_type"] = V::Null;
+            plain["content"]["is_secret"] = json!(false);
+            let mut e = secret(plain);
+            e.command(&json!({"cmd":"media","id":23,"chat":90,"generation":e.generation}));
+            let req = e.requests.pop().unwrap();
+            assert_eq!(ty(&req), "downloadFile");
+            let file = json!({"@type":"file","@extra":req["@extra"],"id":80,"size":128,
+                "local":{"is_downloading_completed":true,"path":"private-photo"}});
+            if queued {
+                e.update(&file);
+            }
+            let change = if reason == "ephemeral" {
+                json!({"@type":"updateMessageEphemeralContent","chat_id":90,"message_id":23,
+                    "ephemeral_content":{"can_be_saved":false,"content":photo()["content"]}})
+            } else {
+                json!({"@type":"updateMessageContent","chat_id":90,"message_id":23,
+                    "new_content":photo()["content"]})
+            };
+            e.update(&change);
+            if !queued {
+                e.update(&file);
+            }
+            assert_eq!(e.history.rows[&23]["ephemeral"], true);
+            let events = e.flush();
+            assert!(
+                !events.iter().any(|e| e["event"] == "media"),
+                "{reason}, queued={queued}"
+            );
+            assert!(events.iter().any(|e| e["event"] == "mediaCancelled"));
+            assert!(!json!(events).to_string().contains("private-photo"));
+        }
+    }
+}
+
+#[test]
+fn secret_media_cancellation_during_download_ignores_replay_after_a_new_hold() {
+    let mut e = secret(photo());
+    command(&mut e, "prepare");
+    respond(&mut e, "getMessage", photo());
+    let download = e.requests.pop().unwrap();
+    command(&mut e, "close");
+    assert_eq!(ty(&e.requests.pop().unwrap()), "cancelDownloadFile");
+    let late = json!({"@type":"file","id":80,"size":128,"@extra":download["@extra"],
+        "local":{"is_downloading_completed":true,"path":"private-photo"}});
+    assert_eq!(e.flush()[0]["state"], "closed");
+    command(&mut e, "prepare");
+    respond(&mut e, "getMessage", photo());
+    e.update(&late);
+    assert!(e.flush().is_empty());
+    assert_eq!(e.download, 80);
+    respond(&mut e, "downloadFile", json!({"@type":"error","code":400}));
+    assert_eq!(e.flush()[0]["state"], "failed");
+    e.update(&late);
+    assert!(e.flush().is_empty());
+}
+
+#[test]
+fn secret_media_outgoing_never_sends_read_or_open_and_respects_the_shorter_deadline() {
+    for (remaining, auto, ms) in [(0.0, 0.0, 10000), (1.25, 8.0, 1250), (9.0, 0.5, 500)] {
+        let mut m = photo();
+        m["is_outgoing"] = json!(true);
+        let mut e = secret(m.clone());
+        fetched(&mut e, m.clone());
+        command(&mut e, "hold");
+        m["self_destruct_in"] = json!(remaining);
+        m["auto_delete_in"] = json!(auto);
+        respond(&mut e, "getMessage", m);
+        assert!(e.requests.is_empty());
+        assert_eq!(e.flush()[0]["remainingMs"], ms);
+        e.update(&json!({"@type":"updateMessageContentOpened","chat_id":90,"message_id":23}));
+        assert_eq!(e.flush()[0]["state"], "closed");
+    }
+}
