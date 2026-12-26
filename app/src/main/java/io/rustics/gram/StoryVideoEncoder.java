@@ -143,6 +143,7 @@ final class StoryVideoEncoder {
                             .setiFrameIntervalSeconds(1f).build());
                 }
                 transformer=new Transformer.Builder(app).setPortraitEncodingEnabled(true)
+                        .setUsePlatformDiagnostics(false)
                         .setVideoMimeType(MimeTypes.VIDEO_H265).setAudioMimeType(MimeTypes.AUDIO_AAC)
                         .setMuxerFactory(new StreamableMuxer()).setEncoderFactory(encoders.build())
                         .addListener(new Transformer.Listener(){
