@@ -110,6 +110,14 @@ impl Engine {
         }
     }
 
+    pub(super) fn connection_available(&self) -> bool {
+        !self.network_paused
+            && matches!(
+                self.diagnostics.state.as_str(),
+                "" | "connectionStateReady" | "connectionStateUpdating"
+            )
+    }
+
     pub(super) fn diagnostics_connection(&mut self, state: &str) {
         let state = state_name(state);
         if self.diagnostics.state != state {

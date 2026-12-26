@@ -2773,3 +2773,34 @@ fn sending_from_search_returns_to_latest_after_validating_the_old_generation() {
         .iter()
         .any(|event| event["event"] == "sent" && event["token"] == 2 && event["ok"] == true));
 }
+
+#[test]
+fn recent_sticker_checks_the_original_view_permissions_and_connection_before_leaving_search() {
+    for case in ["missing", "stale", "blocked", "offline", "other", "ok"] {
+        let (mut e, generation) = search_result_for_composition();
+        let mut cmd = json!({"cmd":"sticker","chat":77,"generation":generation,"latest":true,"file":56,"width":200,"height":200,"emoji":"🙂"});
+        match case {
+            "missing" => { cmd.as_object_mut().unwrap().remove("generation"); }
+            "stale" => cmd["generation"]=json!(99),
+            "blocked" => e.chats.get_mut(&77).unwrap()["deniedMedia"]=json!(["can_send_other_messages"]),
+            "offline" => e.update(&json!({"@type":"updateConnectionState","state":{"@type":"connectionStateWaitingForNetwork"}})),
+            "other" => cmd["topic"]=json!(4),
+            _=>{}
+        }
+        e.command(&cmd);
+        if case == "ok" {
+            let req = e.requests.last().unwrap();
+            assert_eq!(ty(req), "sendMessage");
+            assert_eq!(req["input_message_content"]["sticker"]["sticker"]["id"], 56);
+            assert_ne!(req["@extra"][2], generation);
+        } else {
+            assert!(
+                e.requests
+                    .iter()
+                    .all(|r| !matches!(ty(r), "sendMessage" | "getChatHistory")),
+                "{case}"
+            );
+            assert!(e.history.detached, "{case}");
+        }
+    }
+}

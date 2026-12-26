@@ -24,7 +24,7 @@ final class Conversation {
     private final TextView title, status, reply;
     private final Button older, newer, unread, latest, mediaOnlyButton;
     private JSONObject mediaOnly;
-    private boolean allowPoll, allowPhoto, allowVideo;
+    private boolean allowPoll, allowPhoto, allowVideo, allowSticker;
     private final ImageButton action;
     private final ImageButton botToggle, formatButton;
     private final BotReplyKeyboard botKeyboard;
@@ -548,6 +548,13 @@ final class Conversation {
                 && generation==queue.optLong("generation");
     }
     long attachmentReply(){return replyId;}
+    private void sendSticker(JSONObject item){
+        if(!host.canAttach(this) || composeHidden() || !allowSticker || editId!=0 || item.optInt("file")<=0)return;
+        host.cmd("sticker","chat",id,"file",item.optInt("file"),"width",item.optInt("width"),
+            "height",item.optInt("height"),"emoji",item.optString("emoji"),"reply",replyId,
+            "generation",generation,"topic",topic,"latest",detached);
+        clearReply();
+    }
     boolean sameAttachmentContext(long openedGeneration,long openedReply){
         return generation==openedGeneration && replyId==openedReply && host.canAttach(this);
     }
@@ -789,6 +796,7 @@ final class Conversation {
         mediaOnly=writable || secret || channel?null:chat.optJSONObject("mediaOnly");
         allowPhoto=allowed(chat,"photo","can_send_photos");
         allowVideo=allowed(chat,"video","can_send_videos");
+        allowSticker=allowed(chat,"sticker","can_send_other_messages");
         allowPoll=!secret && allowed(chat,"poll","can_send_polls") && !chat.optBoolean("direct")
             && (user==0 || chat.optBoolean("bot") || chat.optBoolean("saved"));
         mediaOnlyButton.setVisibility(mediaOnly!=null?View.VISIBLE:View.GONE);
@@ -924,12 +932,7 @@ final class Conversation {
                 }
                 long stickerGeneration=generation;
                 new AlertDialog.Builder(host).setTitle("Отправить стикер").setItems(labels,(d,i)->{
-                    if(generation!=stickerGeneration || !host.canAttach(this))return;
-                    JSONObject s=items.optJSONObject(i);
-                    if(detached)host.cmd("latest");
-                    host.cmd("sticker","chat",id,"file",s.optInt("file"),"width",s.optInt("width"),
-                        "height",s.optInt("height"),"emoji",s.optString("emoji"),"reply",replyId);
-                    clearReply();
+                    if(generation==stickerGeneration)sendSticker(items.optJSONObject(i));
                 }).show();
         }
     }
