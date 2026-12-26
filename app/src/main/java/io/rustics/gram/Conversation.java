@@ -227,13 +227,17 @@ final class Conversation {
             :new String[]{"Отложенные сообщения","Поиск в переписке","Общие материалы","Закреплённые сообщения"};
         new AlertDialog.Builder(host).setItems(actions,(dialog,index)->{
             if(!host.showsConversation(this))return;
-            if(index==0)scheduled.open(generation);
-            else if(index==(user>0?2:1))openChatSearch();
-            else if(index==actions.length-2)openSharedMedia(false);
-            else if(index==actions.length-1)openSharedMedia(true);
-            else new AlertDialog.Builder(host).setTitle("Начать секретный чат?")
-                .setMessage("Переписка будет доступна только на устройствах участников, с которых начат чат.")
-                .setNegativeButton("Отмена",null).setPositiveButton("Начать",(d,i)->host.cmd("secret","id",user)).show();
+            switch(actions[index]){
+                case "Отложенные сообщения":scheduled.open(generation);break;
+                case "Поиск в переписке":openChatSearch();break;
+                case "Общие материалы":openSharedMedia(false);break;
+                case "Закреплённые сообщения":openSharedMedia(true);break;
+                case "Начать секретный чат":
+                    new AlertDialog.Builder(host).setTitle("Начать секретный чат?")
+                        .setMessage("Переписка будет доступна только на устройствах участников, с которых начат чат.")
+                        .setNegativeButton("Отмена",null).setPositiveButton("Начать",(d,i)->host.cmd("secret","id",user)).show();
+                    break;
+            }
         }).show();
     }
 
@@ -285,6 +289,13 @@ final class Conversation {
         if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dialog.show();
     }
+    AlertDialog showDialog(AlertDialog.Builder builder){
+        AlertDialog dialog=builder.create();
+        if(secret && dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.show();
+        return dialog;
+    }
+
     private void actions(JSONObject item){
         long request=++actionToken, gen=generation;
         int epoch=host.client.epoch();
@@ -302,7 +313,7 @@ final class Conversation {
             labels.add(item.optBoolean("pinned")?"Открепить":"Закрепить");
         if(MessageSelection.selectable(item))labels.add("Выбрать");
         labels.add("Удалить");
-        new AlertDialog.Builder(host).setItems(labels.toArray(new String[0]),(d,i)->{
+        showDialog(new AlertDialog.Builder(host).setItems(labels.toArray(new String[0]),(d,i)->{
             if(!host.showsConversation(this) || request!=actionToken || gen!=generation || epoch!=host.client.epoch())return;
             switch(labels.get(i)){
                 case "Выбрать":
@@ -332,7 +343,7 @@ final class Conversation {
                     reply.setText("Изменение текста · формат задаётся заново     ×");
                     reply.setVisibility(View.VISIBLE);draft.requestFocus();break;
             }
-        }).show();
+        }));
     }
     private void confirmPin(JSONObject item,long request,long gen,int epoch){
         boolean pin=!item.optBoolean("pinned");
@@ -382,16 +393,16 @@ final class Conversation {
         if(e.optBoolean("local"))labels.add("У меня");
         if(e.optBoolean("all"))labels.add("У всех");
         if(labels.isEmpty()){host.notice("Удаление недоступно");return;}
-        new AlertDialog.Builder(host).setTitle("Удалить сообщение").setItems(labels.toArray(new String[0]),(d,i)->{
+        showDialog(new AlertDialog.Builder(host).setTitle("Удалить сообщение").setItems(labels.toArray(new String[0]),(d,i)->{
             if(request!=deleteToken || gen!=generation || rows.index(message)<0)return;
             boolean revoke=labels.get(i).equals("У всех");
-            new AlertDialog.Builder(host).setTitle("Удалить сообщение "+(revoke?"у всех":"у меня")+"?")
+            showDialog(new AlertDialog.Builder(host).setTitle("Удалить сообщение "+(revoke?"у всех":"у меня")+"?")
                 .setNegativeButton("Отмена",null).setPositiveButton("Удалить",(dialog,which)->{
                     if(request!=deleteToken || gen!=generation || rows.index(message)<0)return;
                     deleteToken++;
                     host.cmd("deleteMessage","chat",id,"id",message,"generation",gen,"revoke",revoke);
-                }).show();
-        }).setNegativeButton("Отмена",null).show();
+                }));
+        }).setNegativeButton("Отмена",null));
     }
     private void chooseReaction(long message){
         host.cmd("reactionChoices","chat",id,"id",message,"token",++reactionToken);

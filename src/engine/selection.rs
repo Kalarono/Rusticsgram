@@ -174,41 +174,16 @@ impl Engine {
             }
             return;
         }
+        if extra[0] == "selectionSent" {
+            if let Some(batch) = self.selection.take() {
+                self.selection_sent(u, batch);
+            }
+            return;
+        }
         let Some(batch) = self.selection.as_mut() else {
             return;
         };
         let token = batch.token;
-        if extra[0] == "selectionSent" {
-            if matches!(batch.action, Action::Forward(_)) {
-                let total = batch.ids.len();
-                let forwarded = if ty(u) == "messages" {
-                    array(&u["messages"])
-                        .iter()
-                        .take(total)
-                        .filter(|m| {
-                            n(&m["id"]) != 0
-                                && ty(&m["sending_state"]) != "messageSendingStateFailed"
-                        })
-                        .count()
-                } else {
-                    0
-                };
-                self.selection = None;
-                self.events
-                    .push(json!({"event":"selectionResult","chat":self.chat,
-                    "generation":self.generation,"token":token,"ok":forwarded == total,
-                    "forwarded":forwarded,"total":total}));
-                return;
-            }
-            self.selection = None;
-            let error = if ty(u) == "ok" {
-                ""
-            } else {
-                "Удаление не подтверждено"
-            };
-            self.selection_result(token, error, None);
-            return;
-        }
         if !batch.pending.remove(&n(&extra[4])) {
             return;
         }
@@ -232,10 +207,14 @@ impl Engine {
         }
         batch.local &= u["can_be_deleted_only_for_self"] == true;
         batch.all &= u["can_be_deleted_for_all_users"] == true;
-        if !batch.pending.is_empty() {
-            return;
+        if batch.pending.is_empty() {
+            let batch = self.selection.take().unwrap();
+            self.selection_checked(batch);
         }
-        let batch = self.selection.take().unwrap();
+    }
+
+    fn selection_checked(&mut self, batch: Selection) {
+        let token = batch.token;
         if !self.selectable(&batch.ids) {
             self.selection_result(token, "Выбранные сообщения изменились", None);
             return;
@@ -287,6 +266,35 @@ impl Engine {
             "@extra":["selectionSent",self.generation,self.chat,self.selection_serial]}),
         );
         self.selection = Some(batch);
+    }
+
+    fn selection_sent(&mut self, u: &V, batch: Selection) {
+        if matches!(batch.action, Action::Delete(_)) {
+            let error = if ty(u) == "ok" {
+                ""
+            } else {
+                "Удаление не подтверждено"
+            };
+            self.selection_result(batch.token, error, None);
+            return;
+        }
+        // TDLib can return a null entry for any message it was unable to forward.
+        let total = batch.ids.len();
+        let forwarded = if ty(u) == "messages" {
+            array(&u["messages"])
+                .iter()
+                .take(total)
+                .filter(|m| {
+                    n(&m["id"]) != 0 && ty(&m["sending_state"]) != "messageSendingStateFailed"
+                })
+                .count()
+        } else {
+            0
+        };
+        self.events
+            .push(json!({"event":"selectionResult","chat":self.chat,
+            "generation":self.generation,"token":batch.token,"ok":forwarded == total,
+            "forwarded":forwarded,"total":total}));
     }
 }
 
@@ -637,6 +645,36 @@ mod tests {
             assert!(e.events.iter().all(|v| v["event"] != "copied"));
             assert!(e.requests.is_empty());
         }
+    }
+
+    #[test]
+    fn forwarding_rechecks_permissions_for_a_destination_found_only_by_search() {
+        let mut e = engine();
+        e.command(
+            &json!({"cmd":"recipientsSearch","forward":true,"session":9,"serial":1,"query":"Test"}),
+        );
+        for search in std::mem::take(&mut e.requests) {
+            e.update(&json!({"@type":"chats","chat_ids":[55],"@extra":search["@extra"]}));
+        }
+        let req = e.requests.pop().unwrap();
+        assert_eq!(ty(&req), "getChat");
+        e.update(&json!({"@type":"chat","id":55,"title":"Test","type":{"@type":"chatTypeBasicGroup","basic_group_id":7},
+            "permissions":{"can_send_basic_messages":true},"@extra":req["@extra"]}));
+        e.command(&json!({"cmd":"recipientsClose","session":9}));
+        assert!(!e.chats.contains_key(&55));
+        command(&mut e, "forward", 8);
+        for check in std::mem::take(&mut e.requests) {
+            props(&mut e, &check, json!({"can_be_forwarded":true}));
+        }
+        let check = e.requests.pop().unwrap();
+        assert_eq!(ty(&check), "getChatMember");
+        e.update(&json!({"@type":"updateChatPermissions","chat_id":55,"permissions":{"can_send_basic_messages":false}}));
+        e.update(
+            &json!({"@type":"chatMember","member_id":{"@type":"messageSenderUser","user_id":42},
+            "status":{"@type":"chatMemberStatusMember"},"@extra":check["@extra"]}),
+        );
+        assert!(!e.requests.iter().any(|r| ty(r) == "forwardMessages"));
+        assert_eq!(e.events.last().unwrap()["ok"], false);
     }
 
     #[test]

@@ -174,6 +174,8 @@ impl Engine {
 
     pub(super) fn open_topic(&mut self, id: i64) {
         self.clear_chat_search();
+        self.clear_shared_media();
+        self.selection = None;
         let Some(forum) = &mut self.forum else { return };
         let Some(topic) = forum.topics.get(&id) else {
             return;
@@ -217,6 +219,8 @@ impl Engine {
 
     pub(super) fn back_from_topic(&mut self) -> bool {
         self.clear_chat_search();
+        self.clear_shared_media();
+        self.selection = None;
         let Some(forum) = &mut self.forum else {
             return false;
         };

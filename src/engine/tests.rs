@@ -625,6 +625,63 @@ fn rejected_text_always_releases_the_matching_composer() {
     );
 }
 #[test]
+fn pinned_search_and_message_actions_follow_the_selected_topic() {
+    let mut e = active();
+    e.chats.get_mut(&77).unwrap()["supergroup"] = json!(42);
+    let lookup = open(&mut e, 77);
+    e.update(&json!({"@type":"supergroup","id":42,"is_forum":true,"@extra":lookup}));
+    let page = e.requests.last().unwrap()["@extra"].clone();
+    e.update(&json!({"@type":"forumTopics","@extra":page,"topics":[
+        {"info":{"forum_topic_id":2,"name":"Задачи"}},{"info":{"forum_topic_id":3,"name":"Встречи"}}
+    ]}));
+    e.command(&json!({"cmd":"forumOpen","chat":77,"id":2,"generation":e.generation}));
+    let generation = e.generation;
+    let mut item = msg(77, 12);
+    item["topic_id"] = json!({"@type":"messageTopicForum","forum_topic_id":2});
+    item["is_pinned"] = json!(true);
+    post(&mut e, item.clone());
+    let mut other = msg(77, 13);
+    other["topic_id"] = json!({"@type":"messageTopicForum","forum_topic_id":3});
+    other["is_pinned"] = json!(true);
+    e.command(&json!({"cmd":"sharedMedia","category":"pinned","chat":77,"generation":generation,"token":1}));
+    let search = e.requests.pop().unwrap();
+    assert_eq!(search["topic_id"], item["topic_id"]);
+    e.update(
+        &json!({"@type":"foundChatMessages","messages":[item,other],"@extra":search["@extra"]}),
+    );
+    assert_eq!(array(&e.events.last().unwrap()["items"]).len(), 1);
+    e.command(
+        &json!({"cmd":"pinMessage","id":12,"chat":77,"generation":generation,"pinned":false}),
+    );
+    let pin = e.requests.pop().unwrap();
+    assert_eq!(ty(&pin), "getMessageProperties");
+    e.command(&json!({"cmd":"selection","action":"copy","ids":[12],"chat":77,"generation":generation,"token":3}));
+    let copy = e.requests.pop().unwrap();
+    assert_eq!(ty(&copy), "getMessageProperties");
+    e.update(
+        &json!({"@type":"updateMessageIsPinned","chat_id":77,"message_id":12,"is_pinned":false}),
+    );
+    e.command(
+        &json!({"cmd":"sharedMediaJump","chat":77,"generation":generation,"token":1,"id":12}),
+    );
+    assert!(
+        !e.flush().iter().any(|ev| ev["focus"] == 12),
+        "a removed pin is no longer a search hit"
+    );
+    e.command(&json!({"cmd":"back"}));
+    e.command(&json!({"cmd":"forumOpen","chat":77,"id":3,"generation":e.generation}));
+    assert_eq!(e.topic_id(), 3);
+    e.requests.clear();
+    e.events.clear();
+    for req in [pin, copy] {
+        e.update(&json!({"@type":"messageProperties","can_be_copied":true,
+            "can_be_pinned":true,"@extra":req["@extra"]}));
+    }
+    assert!(e.requests.is_empty());
+    assert!(e.events.is_empty());
+}
+
+#[test]
 fn scheduled_list_stays_in_the_selected_topic_and_ignores_old_results() {
     let mut e = active();
     e.chats.get_mut(&77).unwrap()["supergroup"] = json!(42);

@@ -69,9 +69,11 @@ final class MessageSelection {
 
     void render(long gen,JSONObject chat){
         if(active()){
-            boolean changed=gen!=generation || !visible();
-            for(long id:ids)if(!selectable(rows.getItem(rows.index(id)))){changed=true;break;}
-            if(changed)clear();
+            int present=0;
+            for(int i=0;i<rows.getCount();i++){
+                if(ids.contains(rows.getItemId(i)) && selectable(rows.getItem(i)))present++;
+            }
+            if(gen!=generation || !visible() || present!=ids.size())clear();
         }
         generation=gen;
         allowExport=chat.optInt("secret")==0 && !chat.optBoolean("protected");
@@ -95,7 +97,7 @@ final class MessageSelection {
         header.setVisibility(active()?View.GONE:View.VISIBLE);
         footer.setVisibility(active()?View.GONE:View.VISIBLE);
         bar.setVisibility(active()?View.VISIBLE:View.GONE);
-        count.setText("Выбрано "+ids.size());
+        count.setText(token==0?"Выбрано "+ids.size():"Ожидание…");
         copy.setVisibility(allowExport?View.VISIBLE:View.GONE);
         forward.setVisibility(allowExport?View.VISIBLE:View.GONE);
         copy.setEnabled(token==0);
@@ -131,7 +133,7 @@ final class MessageSelection {
         Recipients.show(host,"Переслать в чат",true,new LinkedHashSet<>(),new LinkedHashSet<>(),null,target->{
             if(start!=revision || !visible() || !allowExport)return;
             prompt=new AlertDialog.Builder(host).setTitle("Переслать выбранные сообщения?")
-                .setMessage("Получатель: "+target.optString("title")+"\nВыбрано сообщений: "+ids.size())
+                .setMessage("В чат «"+target.optString("title")+"»\nВыбрано сообщений — "+ids.size())
                 .setNegativeButton("Отмена",null)
                 .setPositiveButton("Переслать",(d,w)->{
                     if(start!=revision || !visible() || token!=0 || !allowExport)return;
@@ -168,18 +170,18 @@ final class MessageSelection {
             cancelPrompt(request);
             return;
         }
-        prompt=question("Удалить выбранные сообщения",request).setItems(labels.toArray(new String[0]),(d,i)->{
+        prompt=room.showDialog(question("Удалить выбранные сообщения",request).setItems(labels.toArray(new String[0]),(d,i)->{
             if(!visible() || request!=token)return;
             boolean revoke="У всех".equals(labels.get(i));
-            prompt=question(revoke?"Удалить у всех?":"Удалить у меня?",request)
-                .setMessage("Выбрано сообщений: "+ids.size())
+            prompt=room.showDialog(question(revoke?"Удалить у всех?":"Удалить у меня?",request)
+                .setMessage("Выбрано сообщений — "+ids.size())
                 .setPositiveButton("Удалить",(dialog,which)->{
                     if(!visible() || request!=token)return;
                     prompt=null;
                     host.cmd("selection","action","delete","chat",room.id,"generation",generation,
                         "token",token,"ids",new JSONArray(ids),"revoke",revoke);
-                }).show();
-        }).show();
+                }));
+        }));
     }
 
     void event(JSONObject event){
@@ -192,7 +194,7 @@ final class MessageSelection {
         token=0;
         if(event.has("forwarded")){
             int sent=event.optInt("forwarded"), total=event.optInt("total");
-            host.notice(sent==0?"Пересылка не подтверждена":"Принято к пересылке: "+sent+" из "+total);
+            host.notice(sent==0?"Пересылка не подтверждена":"Принято к пересылке "+sent+" из "+total);
             if(sent>0)clear(); else refresh();
             return;
         }

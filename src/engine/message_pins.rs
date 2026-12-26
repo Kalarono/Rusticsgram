@@ -142,6 +142,30 @@ mod tests {
     }
 
     #[test]
+    fn group_pins_are_quiet_and_failures_never_optimistically_change_history() {
+        let mut e = engine();
+        e.chats.insert(77, json!({"id":77,"supergroup":9}));
+        set_pin(&mut e, true);
+        let check = e.requests.pop().unwrap();
+        properties(&mut e, &check, true);
+        let pin = e.requests.pop().unwrap();
+        assert_eq!(pin["only_for_self"], false);
+        assert_eq!(pin["disable_notification"], true);
+        e.update(&json!({"@type":"error","code":400,"message":"CHAT_ADMIN_REQUIRED","@extra":pin["@extra"]}));
+        assert_eq!(e.events.last().unwrap()["event"], "error");
+        assert_eq!(e.history.rows[&12]["pinned"], false);
+        set_pin(&mut e, true);
+        let req = e.requests.pop().unwrap();
+        e.update(&json!({"@type":"updateDeleteMessages","chat_id":77,"message_ids":[12]}));
+        properties(&mut e, &req, true);
+        assert!(e.requests.is_empty());
+        let mut e = engine();
+        e.chats.get_mut(&77).unwrap()["secret"] = json!(7);
+        set_pin(&mut e, true);
+        assert!(e.requests.is_empty());
+    }
+
+    #[test]
     fn pin_and_unpin_check_rights_and_follow_telegram_updates() {
         let mut e = engine();
         set_pin(&mut e, true);

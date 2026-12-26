@@ -923,6 +923,9 @@ impl Engine {
             | "updateChatMessageAutoDeleteTime"
             | "updateChatHasProtectedContent"
             | "updateChatPermissions" => {
+                if kind == "updateChatPermissions" {
+                    self.recipients.update_permissions(id, &u["permissions"]);
+                }
                 if let Some(c) = self.chats.get_mut(&id) {
                     match kind {
                         "updateChatPosition" => {
@@ -1062,6 +1065,9 @@ impl Engine {
                 }
             }
             "updateMessageIsPinned" if id == self.chat => {
+                if u["is_pinned"] == false {
+                    self.remove_pins(std::slice::from_ref(&u["message_id"]));
+                }
                 if let Some(row) = self.history.rows.get_mut(&n(&u["message_id"])) {
                     row["pinned"] = json!(u["is_pinned"] == true);
                     self.dirty_history = true;
@@ -1088,6 +1094,7 @@ impl Engine {
                 }
             }
             "updateDeleteMessages" if id == self.chat && u["from_cache"] != true => {
+                self.remove_pins(array(&u["message_ids"]));
                 for msg in array(&u["message_ids"]) {
                     self.history.remove(n(msg));
                 }

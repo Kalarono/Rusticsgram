@@ -252,6 +252,51 @@ public class MessageActionsTest {
         }
     }
 
+    @Test public void toolbarFitsNarrowScreensAndProtectedChatsOnlyOfferDeletion(){
+        selectPair();
+        View decor=host.getWindow().getDecorView();
+        int width=320, height=640;
+        decor.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));
+        decor.layout(0,0,width,height);
+        int end=0;
+        for(String label:new String[]{"Снять выделение","Выбрано 2","Копировать выбранные",
+                "Переслать выбранные","Удалить выбранные"}){
+            View v=find(decor,label);
+            assertNotNull(label,v);
+            assertTrue(label,v.isShown());
+            int[] location=new int[2];
+            v.getLocationInWindow(location);
+            assertTrue(label,location[0]>=end);
+            end=location[0]+v.getWidth();
+            assertTrue(label,end<=width);
+            assertTrue(label,v.getWidth()>=48);
+        }
+        host.onEvent(obj("event","history","generation",3,"chat",
+            obj("id",77,"title","Чат","user",77,"protected",true),
+            "items",new JSONArray().put(obj("id",12,"text","X")).put(obj("id",23,"text","Y"))));
+        assertFalse(find(decor,"Копировать выбранные").isShown());
+        assertFalse(find(decor,"Переслать выбранные").isShown());
+        assertTrue(find(decor,"Удалить выбранные").isShown());
+    }
+
+    @Test public void secretChatKeepsDeleteOnlyAndProtectsTheConfirmation(){
+        host.onEvent(obj("event","history","generation",5,"chat",obj("id",90,"secret",1,"title","Закрытый"),
+            "items",new JSONArray().put(obj("id",12,"text","X")).put(obj("id",23,"text","Y"))));
+        list=ReflectionHelpers.getField(ReflectionHelpers.getField(host,"conversation"),"list");
+        selectPair();
+        View decor=host.getWindow().getDecorView();
+        assertFalse(find(decor,"Копировать выбранные").isShown());
+        assertFalse(find(decor,"Переслать выбранные").isShown());
+        tap("Удалить выбранные");
+        host.onEvent(obj("event","selectionDeleteChoices","chat",90,"generation",5,
+            "token",host.selection.optLong("token"),"all",true));
+        int secure=android.view.WindowManager.LayoutParams.FLAG_SECURE;
+        assertTrue((ShadowAlertDialog.getLatestAlertDialog().getWindow().getAttributes().flags & secure)!=0);
+        choose("У всех");
+        assertTrue((ShadowAlertDialog.getLatestAlertDialog().getWindow().getAttributes().flags & secure)!=0);
+    }
+
     @Test public void opensPinnedMessagesDirectlyFromChatMenu(){
         tap("Действия с чатом");
         choose("Закреплённые сообщения");

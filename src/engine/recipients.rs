@@ -316,6 +316,15 @@ impl Engine {
 }
 
 impl Recipients {
+    // A search result can be the only copy of a destination, even after the picker closes.
+    pub(super) fn update_permissions(&mut self, id: i64, permissions: &V) {
+        if let Some(row) = self.items.get_mut(&id) {
+            row["write"] =
+                json!(permissions["can_send_basic_messages"] == true && row["channel"] != true);
+            row["deniedMedia"] = denied_media(permissions);
+        }
+    }
+
     fn add(&mut self, row: &V) {
         let id = n(&row["id"]);
         let group = is_group_or_channel(row);
