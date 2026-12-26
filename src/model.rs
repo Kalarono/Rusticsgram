@@ -209,6 +209,19 @@ pub fn media_only_permissions(chat: &V, permissions: &V) -> V {
     allowed
 }
 
+// Store only explicit media restrictions in chat rows. Text uses the existing write flag.
+pub fn denied_media(permissions: &V) -> V {
+    let mut denied = Vec::new();
+    if let Some(fields) = permissions.as_object() {
+        for (key, value) in fields {
+            if value == false && key.starts_with("can_send_") && key != "can_send_basic_messages" {
+                denied.push(key);
+            }
+        }
+    }
+    json!(denied)
+}
+
 pub fn chat(c: &V) -> V {
     let t = &c["type"];
     let secret = ty(t) == "chatTypeSecret";
@@ -220,6 +233,7 @@ pub fn chat(c: &V) -> V {
         "id": n(&c["id"]), "title": clip(s(&c["title"]), 128),
         "user": n(&t["user_id"]), "secret": n(&t["secret_chat_id"]), "supergroup": n(&t["supergroup_id"]),
         "timer": n(&c["message_auto_delete_time"]),
+        "protected": c["has_protected_content"] == true,
         "replyMarkupMessage": n(&c["reply_markup_message_id"]),
         "channel": t["is_channel"] == true, "unread": n(&c["unread_count"]),
         "order": main_order(&c["positions"]), "positions": c["positions"], "date": n(&last["date"]),
@@ -227,6 +241,9 @@ pub fn chat(c: &V) -> V {
         "write": c["permissions"]["can_send_basic_messages"] != false && t["is_channel"] != true
     });
     let allowed = media_only_permissions(&row, &c["permissions"]);
+    if n(&row["user"]) == 0 && row["channel"] != true {
+        row["deniedMedia"] = denied_media(&c["permissions"]);
+    }
     if !allowed.is_null() {
         row["mediaOnly"] = allowed;
     }
@@ -234,7 +251,18 @@ pub fn chat(c: &V) -> V {
 }
 
 pub fn content(row: &mut V, c: &V) {
-    row["textMessage"] = json!(ty(c) == "messageText");
+    row["sendPermission"] = json!(match ty(c) {
+        "messagePhoto" => "can_send_photos",
+        "messageVideo" => "can_send_videos",
+        "messageAudio" => "can_send_audios",
+        "messageDocument" => "can_send_documents",
+        "messageVoiceNote" => "can_send_voice_notes",
+        "messageVideoNote" => "can_send_video_notes",
+        "messagePoll" | "messageChecklist" => "can_send_polls",
+        "messageSticker" | "messageAnimation" | "messageGame" | "messageDice" | "messageWidget" =>
+            "can_send_other_messages",
+        _ => "can_send_basic_messages",
+    });
     // Ephemeral media must never go through the ordinary download/viewer path.
     if row["ephemeral"] == true || c["is_secret"] == true {
         row["animatedEmoji"] = json!(false);
@@ -336,6 +364,11 @@ pub fn inline_keyboard(markup: &V) -> V {
         })
         .collect();
     json!(rows)
+}
+
+pub fn protected_message(properties: &V) -> bool {
+    properties["has_protected_content_by_current_user"] == true
+        || properties["has_protected_content_by_other_user"] == true
 }
 
 pub fn message(m: &V, sender: &str) -> V {

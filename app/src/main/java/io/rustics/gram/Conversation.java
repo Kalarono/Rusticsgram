@@ -20,6 +20,7 @@ final class Conversation {
     private final LinearLayout page;
     private final Ui ui;
     private final Ui.Rows rows;
+    private final MessageSelection selection;
     private final TextView title, status, reply;
     private final Button older, latest, mediaOnlyButton;
     private JSONObject mediaOnly;
@@ -38,7 +39,7 @@ final class Conversation {
     private final boolean secret;
     private final boolean channel;
     private final HashSet<Long> adViews = new HashSet<>();
-    private boolean typing, detached;
+    private boolean typing, detached, protectedContent;
     private long typedAt, generation, replyId, token, reactionToken, deleteToken, actionToken;
     private String pending, subtitle, keyHash="";
     private int timer;
@@ -122,6 +123,8 @@ final class Conversation {
         list.addHeaderView(older,null,false);
         rows=ui.new Rows(true,this::scheduleRead);
         rows.chatId=id;
+        LinearLayout footer=ui.col();
+        selection=new MessageSelection(host,this,rows,page,bar,footer);
         rows.openInline=(mid,row,column,button)->{
             if(host.showsConversation(this))host.cmd("inlineButton","chat",id,"id",mid,
                     "generation",generation,"row",row,"column",column,"button",button);
@@ -132,11 +135,13 @@ final class Conversation {
         list.setOnTouchListener((v,e)->{rows.captureTap(e);return false;});
         list.setOnItemClickListener((parent,v,pos,key)->{
             JSONObject row=rows.getItem(pos-1);
+            if(selection.active()){selection.toggle(row);return;}
             if(row==null || rows.tap(v))return;
             if(!row.optBoolean("ad") && row.optJSONObject("media")!=null)host.cmd("media","id",row.optLong("id"));
         });
         list.setOnItemLongClickListener((parent,v,pos,key)->{
             JSONObject item=rows.getItem(pos-1);
+            if(selection.active()){selection.toggle(item);return true;}
             if(item==null || item.optBoolean("ad") || item.optBoolean("ephemeral"))return false;
             if(item.optBoolean("timed")){host.cmd("deleteChoices","chat",id,"id",item.optLong("id"),"token",++deleteToken);return true;}
             actions(item);
@@ -149,13 +154,14 @@ final class Conversation {
         ui.flex(page,list);
         latest=ui.button("К новым сообщениям",false,()->host.cmd("latest"));
         latest.setVisibility(View.GONE);
-        page.addView(latest,FILL,WRAP);
+        page.addView(footer,FILL,WRAP);
+        footer.addView(latest,FILL,WRAP);
         reply=ui.text("",14,ui.accent,false);
         ui.line(reply);ui.pad(reply,16,12);
         reply.setContentDescription("Отменить ответ");
         reply.setVisibility(View.GONE);
         reply.setOnClickListener(v->clearReply());
-        page.addView(reply,FILL,WRAP);
+        footer.addView(reply,FILL,WRAP);
         compose=ui.row();
         ui.pad(compose,7,6);
         compose.setBackgroundColor(ui.dark?0xff0e1c25:0xffe3efe9);
@@ -197,12 +203,12 @@ final class Conversation {
                 typing(has);
             }
         });
-        page.addView(compose,FILL,WRAP);
+        footer.addView(compose,FILL,WRAP);
         mediaOnlyButton=ui.button("Отправить вложение",false,()->host.attachments.offer(this));
         mediaOnlyButton.setVisibility(View.GONE);
-        page.addView(mediaOnlyButton,FILL,WRAP);
+        footer.addView(mediaOnlyButton,FILL,WRAP);
         botKeyboard=new BotReplyKeyboard(ui,this::pressBotKey);
-        page.addView(botKeyboard,FILL,WRAP);
+        footer.addView(botKeyboard,FILL,WRAP);
         draft.setCustomSelectionActionModeCallback(new ActionMode.Callback(){
             public boolean onCreateActionMode(ActionMode m,Menu menu){
                 menu.add(0,7101,0,"Формат");return true;
@@ -289,15 +295,20 @@ final class Conversation {
         if(!composeHidden() && pending==null)labels.add("Ответить");
         if(!composeHidden() && pending==null && item.optBoolean("editable") && !item.optBoolean("spoiler") && !secret)
             labels.add("Изменить");
-        if(!secret && !item.optBoolean("spoiler"))labels.add("Копировать");
+        if(!secret && !protectedContent && !item.optBoolean("spoiler"))labels.add("Копировать");
         if(!item.optBoolean("spoiler") && customEmojiIds(item).length()>0)labels.add("Открыть кастомный emoji");
-        if(!secret && !item.optBoolean("pending") && !item.optBoolean("timed") && !item.optBoolean("ephemeral"))labels.add("Переслать");
+        if(!secret && !protectedContent && !item.optBoolean("pending") && !item.optBoolean("timed") && !item.optBoolean("ephemeral"))labels.add("Переслать");
         if(!secret && !item.optBoolean("pending"))
             labels.add(item.optBoolean("pinned")?"Открепить":"Закрепить");
+        if(MessageSelection.selectable(item))labels.add("Выбрать");
         labels.add("Удалить");
         new AlertDialog.Builder(host).setItems(labels.toArray(new String[0]),(d,i)->{
             if(!host.showsConversation(this) || request!=actionToken || gen!=generation || epoch!=host.client.epoch())return;
             switch(labels.get(i)){
+                case "Выбрать":
+                    closeSearchPanels();
+                    selection.toggle(rows.getItem(rows.index(item.optLong("id"))));
+                    break;
                 case "Закрепить":case "Открепить":confirmPin(item,request,gen,epoch);break;
                 case "Комментарии":host.comments(id,item.optLong("id"));break;
                 case "Реакция":chooseReaction(item.optLong("id"));break;
@@ -465,7 +476,7 @@ final class Conversation {
         return item;
     }
     private boolean composeHidden(){return compose.getVisibility()!=View.VISIBLE;}
-    boolean canAttach(){return !composeHidden() || mediaOnly!=null;}
+    boolean canAttach(){return !selection.active() && (!composeHidden() || mediaOnly!=null);}
     boolean canUpload(String kind){return !composeHidden() || (mediaOnly!=null && mediaOnly.optBoolean(kind));}
     boolean mediaOnly(){return mediaOnly!=null;}
     String destination(){return title.getText().toString();}
@@ -539,7 +550,9 @@ final class Conversation {
         }
         if(active)host.main.postDelayed(stopTyping,4500);
     }
+    boolean clearSelection(){return selection.clear();}
     void pause(){
+        clearSelection();
         actionToken++;
         scheduled.close();
         closeSearchPanels();
@@ -669,6 +682,7 @@ final class Conversation {
         title.setText(chat.optString("title"));
         portrait.bind(chat);
         rows.readOutbox=chat.optLong("outbox");
+        protectedContent=chat.optBoolean("protected");
         boolean writable=chat.optBoolean("write");
         if(callButton!=null)callButton.setVisibility(chat.has("bot")&&!chat.optBoolean("bot")?View.VISIBLE:View.GONE);
         if(secret){
@@ -704,6 +718,7 @@ final class Conversation {
         older.setVisibility(e.optBoolean("older")&&!e.optBoolean("loading")?View.VISIBLE:View.GONE);
         latest.setVisibility(detached?View.VISIBLE:View.GONE);
         rows.set(e.optJSONArray("items"));
+        selection.render(generation,chat);
         int focus=focusId>0?rows.index(focusId):-1;
         int found=rows.index(anchor);
         if(focus>=0)list.setSelectionFromTop(focus+1,ui.dp(60));
@@ -714,6 +729,7 @@ final class Conversation {
 
     void event(JSONObject e){
         switch(e.optString("event")){
+            case "selectionDeleteChoices":case "selectionResult":selection.event(e);break;
             case "chatSearch":if(search!=null)search.event(e);break;
             case "sharedMedia":if(sharedMedia!=null)sharedMedia.event(e);break;
             case "scheduledList":case "scheduledCancelResult":case "scheduledMoveResult":scheduled.event(e);break;

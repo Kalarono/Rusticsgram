@@ -160,6 +160,7 @@ public class MainActivity extends Activity implements Native.Listener {
     @Override public void onBackPressed(){back();}
     void back(){
         if(conversation!=null){
+            if(conversation.clearSelection())return;
             pauseMedia();
             conversation.pause();
             hideKeyboard();
@@ -881,7 +882,7 @@ public class MainActivity extends Activity implements Native.Listener {
                     conversation=new Conversation(this,page,chat);
                 }
                 conversation.render(e);break;
-            case "chatSearch":case "sharedMedia":
+            case "chatSearch":case "sharedMedia":case "selectionResult":case "selectionDeleteChoices":
             case "sent":case "typing":case "stickers":case "copied":case "forwardChoices":case "forwardResult":
             case "reactionChoices":case "reactionPeople":case "deleteChoices":case "stickerSets":
             case "emojiSets":case "emojiSet":case "scheduledList":case "scheduledCancelResult":case "scheduledMoveResult":

@@ -27,9 +27,13 @@ import static org.junit.Assert.*;
 @Config(sdk=34, qualifiers="w320dp-h640dp-mdpi")
 public class MessageActionsTest {
     public static class Host extends ScreenTest.OfflineActivity {
-        JSONObject pin, media;
+        JSONObject pin, media, selection, chooserRequest;
+        String notice;
+        @Override void notice(String text){notice=text;}
         @Override void cmd(String command,Object... fields){
             if(command.equals("pinMessage"))pin=obj(fields);
+            else if(command.equals("selection"))selection=obj(fields);
+            else if(command.equals("recipientsSearch"))chooserRequest=obj(fields);
             else if(command.equals("sharedMedia"))media=obj(fields);
             else super.cmd(command,fields);
         }
@@ -109,6 +113,143 @@ public class MessageActionsTest {
         outdated.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
         ShadowLooper.idleMainLooper();
         assertNull(host.pin);
+    }
+
+    private void tapMessage(int position){
+        View row=list.getAdapter().getView(position,null,list);
+        list.performItemClick(row,position,list.getItemIdAtPosition(position));
+    }
+
+    private void selectPair(){
+        longPress(2);
+        choose("Выбрать");
+        tapMessage(1);
+    }
+
+    @Test public void copiesOnlyAfterMatchingResultAndBackKeepsDraft(){
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        android.widget.EditText draft=ReflectionHelpers.getField(room,"draft");
+        draft.setText("Мой черновик");
+        selectPair();
+        View selected=list.getAdapter().getView(1,null,list);
+        assertTrue(selected.isActivated());
+        tap("Копировать выбранные");
+        JSONObject request=host.selection;
+        assertEquals("copy",request.optString("action"));
+        assertEquals("[12,23]",request.optJSONArray("ids").toString());
+        long token=request.optLong("token");
+        android.content.ClipboardManager clipboard=host.getSystemService(android.content.ClipboardManager.class);
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("test","Исходный текст"));
+        host.onEvent(obj("event","selectionResult","chat",77,"generation",3,"token",token+1,
+            "ok",true,"text","Старый ответ"));
+        assertEquals("Исходный текст",clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+        host.onEvent(obj("event","selectionResult","chat",77,"generation",3,"token",token,
+            "ok",true,"text","Первое\nВторое"));
+        assertEquals("Первое\nВторое",clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+        assertFalse(list.getAdapter().getView(1,selected,list).isActivated());
+        selectPair();
+        host.back();
+        assertSame(room,ReflectionHelpers.getField(host,"conversation"));
+        assertFalse(list.getAdapter().getView(1,null,list).isActivated());
+        assertEquals("Мой черновик",draft.getText().toString());
+    }
+
+    private void confirm(AlertDialog dialog){
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+    }
+
+    @Test public void deletingRequiresACommonChoiceAndFreshConfirmation(){
+        selectPair();
+        tap("Удалить выбранные");
+        JSONObject request=host.selection;
+        assertEquals("deleteOptions",request.optString("action"));
+        long token=request.optLong("token");
+        host.onEvent(obj("event","selectionDeleteChoices","chat",77,"generation",3,"token",token,
+            "local",false,"all",true));
+        AlertDialog options=ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals(1,options.getListView().getCount());
+        choose("У всех");
+        assertSame(request,host.selection);
+        confirm(ShadowAlertDialog.getLatestAlertDialog());
+        assertEquals("delete",host.selection.optString("action"));
+        assertTrue(host.selection.optBoolean("revoke"));
+        assertEquals(token,host.selection.optLong("token"));
+        assertEquals("[12,23]",host.selection.optJSONArray("ids").toString());
+        host.onEvent(obj("event","selectionResult","chat",77,"generation",3,"token",token,
+            "ok",false,"error","Нет прав"));
+        tap("Удалить выбранные");
+        token=host.selection.optLong("token");
+        host.onEvent(obj("event","selectionDeleteChoices","chat",77,"generation",3,"token",token,
+            "local",true,"all",false));
+        choose("У меня");
+        AlertDialog stale=ShadowAlertDialog.getLatestAlertDialog();
+        history(4,new JSONArray().put(obj("id",12,"text","Другая тема")));
+        host.selection=null;
+        confirm(stale);
+        assertNull(host.selection);
+    }
+
+    @Test public void losingSelectedRowsNeverSilentlyChangesTheMessageSet(){
+        selectPair();
+        tap("Удалить выбранные");
+        long token=host.selection.optLong("token");
+        history(3,new JSONArray().put(obj("id",12,"text","Первое")));
+        assertEquals("cancel",host.selection.optString("action"));
+        assertEquals(token,host.selection.optLong("token"));
+        assertFalse(list.getAdapter().getView(1,null,list).isActivated());
+    }
+
+    private ListView choices(View v){
+        if(v instanceof ListView)return (ListView)v;
+        if(v instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)v;
+            for(int i=0;i<group.getChildCount();i++){
+                ListView found=choices(group.getChildAt(i));
+                if(found!=null)return found;
+            }
+        }
+        return null;
+    }
+
+    private AlertDialog chooseTarget(){
+        tap("Переслать выбранные");
+        JSONObject request=host.chooserRequest;
+        assertTrue(request.optBoolean("forward"));
+        host.onEvent(obj("event","recipients","session",request.optLong("session"),
+            "serial",request.optLong("serial"),"items",new JSONArray().put(obj("id",55,"title","Папа"))));
+        AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+        ListView targets=choices(dialog.getWindow().getDecorView());
+        targets.performItemClick(targets.getAdapter().getView(0,null,targets),0,0);
+        return ShadowAlertDialog.getLatestAlertDialog();
+    }
+
+    @Test @Config(sdk=23) public void forwardConfirmsOnceAndReportsPartialAcceptanceOnAndroidSix(){
+        selectPair();
+        AlertDialog question=chooseTarget();
+        assertNull(host.selection);
+        confirm(question);
+        assertEquals("forward",host.selection.optString("action"));
+        assertEquals(55,host.selection.optLong("target"));
+        assertEquals("[12,23]",host.selection.optJSONArray("ids").toString());
+        long token=host.selection.optLong("token");
+        host.onEvent(obj("event","selectionResult","chat",77,"generation",3,"token",token,
+            "ok",false,"forwarded",1,"total",2));
+        assertTrue(host.notice.contains("1 из 2"));
+        assertFalse(list.getAdapter().getView(1,null,list).isActivated());
+    }
+
+    @Test public void changedAccountCannotConfirmForward(){
+        selectPair();
+        AlertDialog question=chooseTarget();
+        int epoch=host.client.epoch();
+        try{
+            ReflectionHelpers.setField(host.client,"epoch",epoch+1);
+            confirm(question);
+            assertNull(host.selection);
+        }finally{
+            ReflectionHelpers.setField(host.client,"epoch",epoch);
+        }
     }
 
     @Test public void opensPinnedMessagesDirectlyFromChatMenu(){

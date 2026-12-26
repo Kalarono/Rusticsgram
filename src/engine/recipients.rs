@@ -27,7 +27,7 @@ struct ForwardTicket {
     checked_membership: bool,
 }
 
-fn is_group_or_channel(row: &V) -> bool {
+pub(super) fn is_group_or_channel(row: &V) -> bool {
     n(&row["user"]) == 0 || row["channel"] == true || n(&row["supergroup"]) != 0
 }
 
@@ -96,23 +96,25 @@ impl Engine {
     }
 
     // Only the chosen group needs a membership request; list searches never fetch rights.
+    pub(super) fn forward_destination(&self, target: i64) -> Option<&V> {
+        self.chats
+            .get(&target)
+            .or_else(|| self.recipients.items.get(&target))
+            .filter(|row| {
+                target != 0
+                    && n(&row["secret"]) == 0
+                    && (is_group_or_channel(row) || row["write"] == true)
+            })
+    }
+
     pub(super) fn recipient_forward(&mut self, target: i64, mid: i64) {
         self.recipient_forward_serial = self.recipient_forward_serial.wrapping_add(1);
         self.recipients.forward_ticket = None;
-        let Some(row) = self
-            .chats
-            .get(&target)
-            .or_else(|| self.recipients.items.get(&target))
-        else {
+        let Some(row) = self.forward_destination(target) else {
             self.error("Пересылка недоступна");
             return;
         };
-        let secret = n(&row["secret"]) != 0;
         let group = is_group_or_channel(row);
-        if secret || (!group && row["write"] != true) {
-            self.error("Пересылка недоступна");
-            return;
-        }
         let ticket = ForwardTicket {
             serial: self.recipient_forward_serial,
             generation: self.generation,
@@ -155,26 +157,45 @@ impl Engine {
         {
             return;
         }
-        let Some(row) = self
-            .chats
-            .get(&ticket.target)
-            .or_else(|| self.recipients.items.get(&ticket.target))
-        else {
-            self.recipients.forward_ticket = None;
-            self.error("Не удалось проверить права в чате");
-            return;
-        };
-        let channel = row["channel"] == true;
-        let base_write = row["write"] == true;
-        // Media has independent send permissions. Let TDLib decide for each media type.
-        let text = self.history.rows[&ticket.message]["textMessage"] == true;
-        let status = &u["status"];
         if ty(u) == "error" {
             self.recipients.forward_ticket = None;
             self.error("Не удалось проверить права в чате");
             return;
         }
-        let allowed = ty(u) == "chatMember"
+        if !self.member_can_forward(u, ticket.target, &[ticket.message]) {
+            self.recipients.forward_ticket = None;
+            self.error("Нет права пересылать сообщения в этот чат");
+            return;
+        }
+        self.check_forward_source(ticket);
+    }
+
+    pub(super) fn member_can_forward(&self, u: &V, target: i64, ids: &[i64]) -> bool {
+        let Some(row) = self.forward_destination(target) else {
+            return false;
+        };
+        let channel = row["channel"] == true;
+        let status = &u["status"];
+        let all_allowed = |restricted: bool| {
+            ids.iter().all(|id| {
+                let Some(message) = self.history.rows.get(id) else {
+                    return false;
+                };
+                let permission = message["sendPermission"]
+                    .as_str()
+                    .unwrap_or("can_send_basic_messages");
+                if restricted {
+                    status["permissions"][permission] == true
+                } else if permission == "can_send_basic_messages" {
+                    row["write"] == true
+                } else {
+                    !array(&row["deniedMedia"])
+                        .iter()
+                        .any(|key| key == permission)
+                }
+            })
+        };
+        ty(u) == "chatMember"
             && ty(&u["member_id"]) == "messageSenderUser"
             && n(&u["member_id"]["user_id"]) == self.me
             && match ty(status) {
@@ -182,20 +203,12 @@ impl Engine {
                 "chatMemberStatusAdministrator" => {
                     !channel || status["rights"]["can_post_messages"] == true
                 }
-                "chatMemberStatusMember" => !channel && (!text || base_write),
+                "chatMemberStatusMember" => !channel && all_allowed(false),
                 "chatMemberStatusRestricted" => {
-                    !channel
-                        && status["is_member"] == true
-                        && (!text || status["permissions"]["can_send_basic_messages"] == true)
+                    !channel && status["is_member"] == true && all_allowed(true)
                 }
                 _ => false,
-            };
-        if !allowed {
-            self.recipients.forward_ticket = None;
-            self.error("Нет права пересылать сообщения в этот чат");
-            return;
-        }
-        self.check_forward_source(ticket);
+            }
     }
 
     fn check_forward_source(&mut self, ticket: ForwardTicket) {
@@ -226,13 +239,7 @@ impl Engine {
             return false;
         }
         self.recipients.forward_ticket = None;
-        self.chats
-            .get(&target)
-            .or_else(|| self.recipients.items.get(&target))
-            .is_some_and(|row| {
-                let group = is_group_or_channel(row);
-                n(&row["secret"]) == 0 && (group || row["write"] == true)
-            })
+        self.forward_destination(target).is_some()
     }
 
     pub(super) fn recipient_response(&mut self, u: &V) {
@@ -326,7 +333,7 @@ impl Recipients {
         self.items.insert(
             id,
             json!({"id":id,"title":row["title"],"secret":row["secret"],"write":row["write"],
-            "user":row["user"],"supergroup":row["supergroup"],"channel":row["channel"]}),
+            "user":row["user"],"supergroup":row["supergroup"],"channel":row["channel"],"deniedMedia":row["deniedMedia"]}),
         );
     }
 }

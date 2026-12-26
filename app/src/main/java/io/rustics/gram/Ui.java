@@ -125,6 +125,7 @@ class Ui {
 
     final class Rows extends BaseAdapter {
         long chatId;
+        java.util.Set<Long> selected=java.util.Collections.emptySet();
         private final boolean messages;
         private JSONArray data = new JSONArray();
         private long chatListFolder=Long.MIN_VALUE;
@@ -273,7 +274,10 @@ class Ui {
             String body=item.optString("text");
             if (messages) {
                 long id=item.optLong("id");
-                if(id!=0 && focusedId==id)h.outer.setBackgroundColor(0x4437BBA2);
+                boolean choosing=!selected.isEmpty(), checked=choosing && selected.contains(id);
+                h.outer.setActivated(checked);
+                if(checked)h.outer.setBackgroundColor(dark?0x6650D0B9:0x55008C75);
+                else if(!choosing && id!=0 && focusedId==id)h.outer.setBackgroundColor(0x4437BBA2);
                 else h.outer.setBackground(null);
                 if(h.boundId!=id)h.outer.setTranslationX(0);
                 h.boundId=id;
@@ -339,8 +343,9 @@ class Ui {
                 pad(h.time,graphic?6:0,graphic?2:0);
                 h.time.setTextColor(item.optBoolean("failed")?warning:graphic?ink:mine?(dark?0xffabdfd3:0xff326e60):muted);
                 String check=mine && !item.optBoolean("pending")?(readOutbox>=item.optLong("id")?"  ✓✓":"  ✓"):"";
-                h.time.setText((item.optBoolean("pinned")?"📌 ":"")+state+hour.format(date)+check);
-                boolean canDiscuss=openComments!=null && !item.isNull("comments");
+                h.time.setText((checked?"☑ ":"")+(item.optBoolean("pinned")?"📌 ":"")+state+hour.format(date)+check);
+                h.time.setContentDescription(checked?"Выбрано · "+h.time.getText():null);
+                boolean canDiscuss=!choosing && openComments!=null && !item.isNull("comments");
                 h.commentLink.setVisibility(canDiscuss?View.VISIBLE:View.GONE);
                 if(canDiscuss){
                     int count=item.optInt("comments");
@@ -350,10 +355,11 @@ class Ui {
                 CharSequence reactions=Reactions.summary(h.reactionText,item.optJSONArray("reactions"));
                 h.reactionText.setText(reactions);
                 h.reactionText.setVisibility(reactions.length()==0?View.GONE:View.VISIBLE);
-                h.reactionText.setOnClickListener(openReactions==null || reactions.length()==0?null:
+                h.reactionText.setOnClickListener(choosing || openReactions==null || reactions.length()==0?null:
                         v->openReactions.accept(item.optLong("id")));
+                h.reactionText.setClickable(!choosing && openReactions!=null && reactions.length()>0);
                 h.reactionText.setMinimumHeight(openReactions==null?0:dp(44));
-                JSONArray keyboard=item.optBoolean("ephemeral") || item.optBoolean("timed")
+                JSONArray keyboard=choosing || item.optBoolean("ephemeral") || item.optBoolean("timed")
                         || item.optBoolean("pending")?null:item.optJSONArray("inlineKeyboard");
                 if(openInline!=null && keyboard!=null && keyboard.length()>0 && h.keyboard==null){
                     int width=h.preview.getMaxWidth();

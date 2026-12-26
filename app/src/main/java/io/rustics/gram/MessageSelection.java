@@ -1,0 +1,211 @@
+package io.rustics.gram;
+
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.view.View;
+import android.widget.ImageButton;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicLong;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/** Selection belongs to one visible history window. Only IDs are retained. */
+final class MessageSelection {
+    private static final AtomicLong TOKENS=new AtomicLong();
+    private final MainActivity host;
+    private final Conversation room;
+    private final Ui.Rows rows;
+    private final View header, footer;
+    private final LinearLayout bar;
+    private final TextView count;
+    private final ImageButton copy, forward, delete;
+    private AlertDialog prompt;
+    private final TreeSet<Long> ids=new TreeSet<>();
+    private long generation, token, revision;
+    private int epoch;
+    private boolean allowExport;
+
+    MessageSelection(MainActivity host, Conversation room, Ui.Rows rows, LinearLayout page,
+                     View header, View footer){
+        this.host=host;
+        this.room=room;
+        this.rows=rows;
+        this.header=header;
+        this.footer=footer;
+        rows.selected=ids;
+        Ui ui=host.ui;
+        bar=ui.row();
+        ui.pad(bar,4,4);
+        bar.addView(ui.icon(R.drawable.ic_close,"Снять выделение",this::clear));
+        count=ui.text("",16,ui.ink,true);
+        count.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        ui.flex(bar,count);
+        copy=ui.icon(R.drawable.ic_copy,"Копировать выбранные",()->request("copy"));
+        bar.addView(copy);
+        forward=ui.icon(R.drawable.ic_forward,"Переслать выбранные",this::chooseRecipient);
+        bar.addView(forward);
+        delete=ui.icon(R.drawable.ic_delete,"Удалить выбранные",()->request("deleteOptions"));
+        delete.setColorFilter(ui.warning);
+        bar.addView(delete);
+        bar.setVisibility(View.GONE);
+        page.addView(bar,Ui.FILL,Ui.WRAP);
+    }
+
+    static boolean selectable(JSONObject item){
+        return item!=null && item.optLong("id")>0 && !item.optBoolean("ad")
+            && !item.optBoolean("pending") && !item.optBoolean("timed") && !item.optBoolean("ephemeral");
+    }
+
+    boolean active(){return !ids.isEmpty();}
+
+    private boolean visible(){
+        return host.showsConversation(room) && host.client.epoch()==epoch;
+    }
+
+    void render(long gen,JSONObject chat){
+        if(active()){
+            boolean changed=gen!=generation || !visible();
+            for(long id:ids)if(!selectable(rows.getItem(rows.index(id)))){changed=true;break;}
+            if(changed)clear();
+        }
+        generation=gen;
+        allowExport=chat.optInt("secret")==0 && !chat.optBoolean("protected");
+        if(active())refresh();
+    }
+
+    void toggle(JSONObject item){
+        if(!selectable(item) || !host.showsConversation(room) || token!=0)return;
+        if(!active()){
+            epoch=host.client.epoch();
+            host.hideKeyboard();
+        }
+        long id=item.optLong("id");
+        if(!ids.remove(id))ids.add(id);
+        revision++;
+        refresh();
+        rows.notifyDataSetChanged();
+    }
+
+    private void refresh(){
+        header.setVisibility(active()?View.GONE:View.VISIBLE);
+        footer.setVisibility(active()?View.GONE:View.VISIBLE);
+        bar.setVisibility(active()?View.VISIBLE:View.GONE);
+        count.setText("Выбрано "+ids.size());
+        copy.setVisibility(allowExport?View.VISIBLE:View.GONE);
+        forward.setVisibility(allowExport?View.VISIBLE:View.GONE);
+        copy.setEnabled(token==0);
+        forward.setEnabled(token==0);
+        delete.setEnabled(token==0);
+    }
+
+    boolean clear(){
+        if(!active())return false;
+        revision++;
+        if(host.recipients!=null)host.recipients.dismiss();
+        if(prompt!=null){prompt.dismiss();prompt=null;}
+        if(token!=0 && visible())host.cmd("selection","action","cancel","chat",room.id,
+            "generation",generation,"token",token);
+        token=0;
+        ids.clear();
+        refresh();
+        rows.notifyDataSetChanged();
+        return true;
+    }
+
+    private void request(String action){
+        if(!active() || !visible() || token!=0 || ("copy".equals(action) && !allowExport))return;
+        token=TOKENS.incrementAndGet();
+        refresh();
+        host.cmd("selection","action",action,"chat",room.id,"generation",generation,
+            "token",token,"ids",new JSONArray(ids));
+    }
+
+    private void chooseRecipient(){
+        if(!active() || !visible() || token!=0 || !allowExport)return;
+        long start=++revision;
+        Recipients.show(host,"Переслать в чат",true,new LinkedHashSet<>(),new LinkedHashSet<>(),null,target->{
+            if(start!=revision || !visible() || !allowExport)return;
+            prompt=new AlertDialog.Builder(host).setTitle("Переслать выбранные сообщения?")
+                .setMessage("Получатель: "+target.optString("title")+"\nВыбрано сообщений: "+ids.size())
+                .setNegativeButton("Отмена",null)
+                .setPositiveButton("Переслать",(d,w)->{
+                    if(start!=revision || !visible() || token!=0 || !allowExport)return;
+                    prompt=null;
+                    token=TOKENS.incrementAndGet();
+                    refresh();
+                    host.cmd("selection","action","forward","chat",room.id,"generation",generation,
+                        "token",token,"ids",new JSONArray(ids),"target",target.optLong("id"));
+                }).show();
+        });
+    }
+
+    private void cancelPrompt(long request){
+        if(token!=request || !visible())return;
+        host.cmd("selection","action","cancel","chat",room.id,"generation",generation,"token",token);
+        token=0;
+        prompt=null;
+        refresh();
+    }
+
+    private AlertDialog.Builder question(String title,long request){
+        return new AlertDialog.Builder(host).setTitle(title)
+            .setOnCancelListener(d->cancelPrompt(request))
+            .setNegativeButton("Отмена",(d,w)->cancelPrompt(request));
+    }
+
+    private void deletionOptions(JSONObject event){
+        long request=token;
+        ArrayList<String> labels=new ArrayList<>();
+        if(event.optBoolean("local"))labels.add("У меня");
+        if(event.optBoolean("all"))labels.add("У всех");
+        if(labels.isEmpty()){
+            host.notice("Нет общего способа удалить выбранные сообщения");
+            cancelPrompt(request);
+            return;
+        }
+        prompt=question("Удалить выбранные сообщения",request).setItems(labels.toArray(new String[0]),(d,i)->{
+            if(!visible() || request!=token)return;
+            boolean revoke="У всех".equals(labels.get(i));
+            prompt=question(revoke?"Удалить у всех?":"Удалить у меня?",request)
+                .setMessage("Выбрано сообщений: "+ids.size())
+                .setPositiveButton("Удалить",(dialog,which)->{
+                    if(!visible() || request!=token)return;
+                    prompt=null;
+                    host.cmd("selection","action","delete","chat",room.id,"generation",generation,
+                        "token",token,"ids",new JSONArray(ids),"revoke",revoke);
+                }).show();
+        }).show();
+    }
+
+    void event(JSONObject event){
+        if(!visible() || token==0 || token!=event.optLong("token")
+                || generation!=event.optLong("generation"))return;
+        if("selectionDeleteChoices".equals(event.optString("event"))){
+            deletionOptions(event);
+            return;
+        }
+        token=0;
+        if(event.has("forwarded")){
+            int sent=event.optInt("forwarded"), total=event.optInt("total");
+            host.notice(sent==0?"Пересылка не подтверждена":"Принято к пересылке: "+sent+" из "+total);
+            if(sent>0)clear(); else refresh();
+            return;
+        }
+        if(!event.optBoolean("ok")){
+            host.notice(event.optString("error"));
+            refresh();
+            return;
+        }
+        if(allowExport && !event.isNull("text")){
+            host.getSystemService(ClipboardManager.class).setPrimaryClip(
+                ClipData.newPlainText("Rusticsgram",event.optString("text")));
+            if(android.os.Build.VERSION.SDK_INT<33)host.notice("Скопировано");
+        }
+        clear();
+    }
+}

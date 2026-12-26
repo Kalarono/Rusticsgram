@@ -236,6 +236,10 @@ impl Engine {
         let extra = &u["@extra"];
         let tag = s(&extra[0]);
         let key = n(&extra[1]);
+        if matches!(tag, "selectionCheck" | "selectionMember" | "selectionSent") {
+            self.selection_response(u);
+            return;
+        }
         if tag == "pinChat" {
             if self.auth == "Ready"
                 && self.foreground
@@ -645,6 +649,8 @@ impl Engine {
             "copyCheck" if self.foreground && key == self.generation as i64 => {
                 if let Some(row) = self.history.rows.get(&n(&extra[2])) {
                     if u["can_be_copied"] == true
+                        && self.export_allowed()
+                        && !protected_message(u)
                         && row["timed"] != true
                         && row["ephemeral"] != true
                         && row["spoiler"] != true
@@ -665,12 +671,12 @@ impl Engine {
                 let target = n(&extra[3]);
                 let allowed = self.history.rows.get(&mid).is_some_and(|row| {
                     row["timed"] != true && row["ephemeral"] != true && row["pending"] != true
-                }) && self
-                    .chats
-                    .get(&self.chat)
-                    .is_some_and(|chat| n(&chat["secret"]) == 0)
-                    && self.recipient_forward_allowed(target, mid, &extra[5]);
-                if u["can_be_forwarded"] == true && allowed {
+                }) && self.export_allowed()
+                    && !protected_message(u);
+                if self.recipient_forward_allowed(target, mid, &extra[5])
+                    && u["can_be_forwarded"] == true
+                    && allowed
+                {
                     self.send(
                         json!({"@type":"forwardMessages","chat_id":target,"from_chat_id":self.chat,
                         "message_ids":[mid],"send_copy":false,"remove_caption":false,
@@ -915,6 +921,7 @@ impl Engine {
             | "updateChatPhoto"
             | "updateChatDraftMessage"
             | "updateChatMessageAutoDeleteTime"
+            | "updateChatHasProtectedContent"
             | "updateChatPermissions" => {
                 if let Some(c) = self.chats.get_mut(&id) {
                     match kind {
@@ -952,7 +959,11 @@ impl Engine {
                             c["positions"] = u["positions"].clone();
                             c["order"] = json!(main_order(&u["positions"]));
                         }
+                        "updateChatHasProtectedContent" => {
+                            c["protected"] = json!(u["has_protected_content"] == true);
+                        }
                         "updateChatPermissions" => {
+                            c["deniedMedia"] = denied_media(&u["permissions"]);
                             c["mediaOnly"] = media_only_permissions(c, &u["permissions"]);
                             c["write"] = json!(
                                 u["permissions"]["can_send_basic_messages"] == true
@@ -968,6 +979,7 @@ impl Engine {
                             "updateChatTitle"
                                 | "updateChatReadOutbox"
                                 | "updateChatPhoto"
+                                | "updateChatHasProtectedContent"
                                 | "updateChatPermissions"
                                 | "updateChatMessageAutoDeleteTime"
                         );
