@@ -2,6 +2,7 @@ package io.rustics.gram;
 
 import android.graphics.Bitmap;
 import android.media.MediaCodecInfo;
+import android.media.MediaMetadataRetriever;
 import android.media.MediaCodecList;
 import android.net.Uri;
 import android.os.SystemClock;
@@ -13,7 +14,7 @@ import android.view.WindowManager;
 import android.widget.ImageView;
 import androidx.core.content.FileProvider;
 import java.io.File;
-import java.io.FileInputStream;
+import java.io.InputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import org.json.JSONArray;
@@ -24,13 +25,11 @@ import static io.rustics.gram.Native.obj;
 final class StoryProbe {
     private static final String TAG="RusticsStory";
     private final BenchmarkActivity host;
-    private final File external;
     private long token;
     private boolean closed;
 
     StoryProbe(BenchmarkActivity host){
         this.host=host;
-        external=host.getExternalFilesDir(null);
     }
 
     void command(String action,JSONObject request){
@@ -39,9 +38,7 @@ final class StoryProbe {
         if("close".equals(request.optString("action")))closed=true;
     }
 
-    void run(String mode){
-        if(external==null || !external.isDirectory()){Log.e(TAG,"FAIL fixture dir");return;}
-        if("prepare".equals(mode)){Log.i(TAG,"READY");return;}
+    void run(){
         host.onEvent(obj("event","auth","stage","Ready"));
         JSONObject chat=obj("id",90,"secret",4,"title","Проверка","write",true);
         host.onEvent(obj("event","history","generation",6,"chat",chat,
@@ -101,27 +98,32 @@ final class StoryProbe {
         },80);
     }
 
+    private File clip(String name) throws IOException {
+        File dir=new File(host.getCacheDir(),"album-fixtures");
+        if(!dir.isDirectory() && !dir.mkdirs())throw new IOException("input");
+        File input=new File(dir,name);
+        try(InputStream source=host.getAssets().open("story-probe/"+name);
+            FileOutputStream sink=new FileOutputStream(input)){
+            byte[] buffer=new byte[16384];
+            for(int n;(n=source.read(buffer))>0;){
+                if(input.length()+n>2097152)throw new IOException("unexpected input");
+                sink.write(buffer,0,n);
+            }
+        }
+        return input;
+    }
+
     private void fixtures(){
         try{
-            File reference=new File(external,"reference.mp4");
-            StoryVideoEncoder.Info info=StoryVideoEncoder.DEFAULT.inspect(reference);
+            StoryVideoEncoder.Info info=StoryVideoEncoder.DEFAULT.inspect(clip("reference.mp4"));
             if(!info.animation || Math.abs(info.duration-2.4)>0.1)throw new IOException("reference");
             info.preview.recycle();
             Log.i(TAG,"reference=true noAudio=true");
-            File dir=new File(host.getCacheDir(),"album-fixtures");
-            if(!dir.isDirectory() && !dir.mkdirs())throw new IOException("input");
-            File input=new File(dir,"landscape.mp4");
-            try(FileInputStream source=new FileInputStream(new File(external,"landscape.mp4"));
-                FileOutputStream sink=new FileOutputStream(input)){
-                byte[] buffer=new byte[16384];
-                for(int n;(n=source.read(buffer))>0;){
-                    if(input.length()+n>2097152)throw new IOException("unexpected input");
-                    sink.write(buffer,0,n);
-                }
-            }
+            File input=clip("landscape.mp4");
             Uri uri=FileProvider.getUriForFile(host,host.getPackageName()+".fixtures",input);
             boolean supported=hasEncoder();
-            host.main.post(()->export(uri,supported));
+            Uri matching=FileProvider.getUriForFile(host,host.getPackageName()+".fixtures",clip("with-audio.mp4"));
+            host.main.post(()->remux(matching,()->export(uri,supported)));
         }catch(Exception e){Log.e(TAG,"FAIL reference or input",e);}
     }
 
@@ -136,8 +138,33 @@ final class StoryProbe {
         return false;
     }
 
+    private void remux(Uri uri,Runnable next){
+        File output=new File(host.getCacheDir(),"story-probe-remux.mp4");
+        StoryVideoEncoder.DEFAULT.start(host,uri,output,new StoryVideoEncoder.Listener(){
+            @Override public void progress(int percent){}
+            @Override public void done(boolean success){
+                if(!success){Log.e(TAG,"FAIL remux on matching HEVC input");return;}
+                Media.DECODER.execute(()->{
+                    try{
+                        StoryVideoEncoder.Info result=StoryVideoEncoder.DEFAULT.inspect(output);
+                        if(result.animation || Math.abs(result.duration-2.4)>0.15)throw new IOException("remux");
+                        result.preview.recycle();
+                        MediaMetadataRetriever metadata=new MediaMetadataRetriever();
+                        try{
+                            metadata.setDataSource(output.getPath());
+                            if(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION)!=null)
+                                throw new IOException("location");
+                        }finally{metadata.release();}
+                        Log.i(TAG,"remux=true audio=true location=false");
+                        host.main.post(next);
+                    }catch(Exception e){Log.e(TAG,"FAIL rejected remux",e);}
+                });
+            }
+        });
+    }
+
     private void export(Uri uri,boolean supported){
-        File output=new File(external,"output.mp4");
+        File output=new File(host.getCacheDir(),"story-probe-output.mp4");
         StoryVideoEncoder.DEFAULT.start(host,uri,output,new StoryVideoEncoder.Listener(){
             @Override public void progress(int percent){}
             @Override public void done(boolean success){

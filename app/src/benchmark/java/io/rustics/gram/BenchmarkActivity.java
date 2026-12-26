@@ -54,9 +54,9 @@ public final class BenchmarkActivity extends MainActivity {
         super.onStart();
         if(began)return;
         began=true;
-        if(getIntent().hasExtra("storyProbe")){
+        if(getIntent().getBooleanExtra("storyProbe",false)){
             storyProbe=new StoryProbe(this);
-            storyProbe.run(getIntent().getStringExtra("storyProbe"));
+            storyProbe.run();
             return;
         }
         if(getIntent().getBooleanExtra("layoutProbe",false)){

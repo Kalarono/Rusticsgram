@@ -81,6 +81,7 @@ jobs:
           esac
           [[ ",$abis," == *",$abi,"* ]]
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$target"
+          bash tools/check_story_video.sh prepare
           ./gradlew --stacktrace -Dorg.gradle.jvmargs="-Xmx1536m -Dfile.encoding=UTF-8" \
             -Pabis="$abi" :app:assembleLiteBenchmark :app:assembleCallsBenchmark
           bash tools/check_profiles.sh "$abi" "$PAGE"
