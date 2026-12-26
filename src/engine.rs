@@ -2,6 +2,8 @@ use crate::model::*;
 use serde_json::{json, Value as V};
 use std::collections::HashMap;
 pub(crate) mod albums;
+mod auto_download;
+mod cache;
 pub(crate) mod cards;
 mod chat_pins;
 mod chat_search;
@@ -92,6 +94,8 @@ pub struct Engine {
     download: i64,
     media_token: u64,
     music: music::Music,
+    cache: cache::Cache,
+    auto: auto_download::AutoDownload,
     uploads: HashMap<(i64, i64), String>,
     albums: albums::Albums,
 }
@@ -123,6 +127,9 @@ impl Engine {
     }
 
     fn send(&mut self, req: V) {
+        if ty(&req) == "downloadFile" && req["@extra"][0] != "autoFile" {
+            self.auto.take_over(n(&req["file_id"]));
+        }
         self.requests.push(req);
     }
     fn folder_editor(&mut self, id: i64, folder: V) {
@@ -148,11 +155,14 @@ impl Engine {
         self.clear_panels();
     }
     fn clear_message_actions(&mut self) {
+        self.clear_auto_visible();
         self.attachment_sends.clear();
         self.polls.clear();
         self.pending_pins.clear();
     }
     fn clear_panels(&mut self) {
+        self.close_cache();
+        self.reset_auto_profile();
         self.clear_message_actions();
         self.global_reset();
         self.clear_chat_search();
@@ -162,6 +172,7 @@ impl Engine {
     }
     fn authorize(&mut self, a: &V) {
         if self.auth == "Ready" && ty(a) != "authorizationStateReady" {
+            self.me = 0;
             self.stop_music();
             self.clear_transient_views();
         }
@@ -235,6 +246,7 @@ impl Engine {
         self.send(req);
     }
     fn leave(&mut self) {
+        self.close_cache();
         self.selection = None;
         self.clear_message_actions();
         self.clear_chat_search();
@@ -492,6 +504,10 @@ impl Engine {
         let id = n(&c["id"]);
         let value = s(&c["value"]);
         let cmd = s(&c["cmd"]);
+        if cmd.starts_with("cache") {
+            self.cache_command(c);
+            return;
+        }
         if cmd.starts_with("comment") {
             if self.auth == "Ready" && self.foreground {
                 self.comment_command(c);
@@ -499,6 +515,7 @@ impl Engine {
             return;
         }
         match cmd {
+            "autoDownload" => self.set_auto_download(c),
             "recipientsSearch" if self.foreground => self.recipients_search(c),
             "recipientsClose" => self.recipients_close(n(&c["session"])),
             "globalSearch" | "globalMore" | "globalOpen" | "globalClose" => self.global_command(c),
@@ -676,6 +693,7 @@ impl Engine {
                 if let Some((&first,_))=self.history.rows.first_key_value() {self.history_page(first);}
             }
             "seen" if self.foreground && self.chat!=0 && n(&c["chat"])==self.chat => {
+                self.auto_visible(c);
                 let ids:Vec<i64>=array(&c["ids"]).iter().map(n).filter(|k|
                     self.history.rows.get(k).is_some_and(|m| m["ephemeral"]!=true && m["out"]!=true)
                     && *k>self.history.read).collect();

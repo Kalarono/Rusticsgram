@@ -166,7 +166,9 @@ final class Conversation {
         page.addView(footer,FILL,WRAP);
         footer.addView(latest,FILL,WRAP);
         reply=ui.text("",14,ui.accent,false);
-        ui.line(reply);ui.pad(reply,16,12);
+        reply.setMaxLines(2);
+        reply.setEllipsize(TextUtils.TruncateAt.END);
+        ui.pad(reply,16,12);
         reply.setContentDescription("Отменить ответ");
         reply.setVisibility(View.GONE);
         reply.setOnClickListener(v->clearReply());
@@ -349,7 +351,7 @@ final class Conversation {
                     editId=item.optLong("id");
                     beforeEdit=new SpannableString(draft.getText());
                     draft.setText(item.optString("text"));restoreCustomEmoji(item);draft.setSelection(draft.length());
-                    reply.setText("Изменение текста · формат задаётся заново     ×");
+                    reply.setText("×  Изменение текста · формат задаётся заново");
                     reply.setVisibility(View.VISIBLE);draft.requestFocus();break;
             }
         }));
@@ -484,7 +486,7 @@ final class Conversation {
     private void quote(JSONObject item){
         clearReply();
         replyId=item.optLong("id");
-        reply.setText("Ответ  ·  "+(item.optBoolean("spoiler")?"Скрытый текст":item.optString("text"))+"     ×");
+        reply.setText("×  Ответ  ·  "+(item.optBoolean("spoiler")?"Скрытый текст":item.optString("text")));
         reply.setVisibility(View.VISIBLE);
         draft.requestFocus();
     }
@@ -715,7 +717,7 @@ final class Conversation {
                     host.cmd("adSeen","id",mid,"chat",id);
             } else if(!row.optBoolean("out") && !row.optBoolean("ephemeral")) ids.put(mid);
         }
-        if(ids.length()>0)host.cmd("seen","chat",id,"ids",ids);
+        host.cmd("seen","chat",id,"generation",generation,"ids",ids);
     }
 
     void render(JSONObject e){

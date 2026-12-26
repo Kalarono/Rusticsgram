@@ -54,6 +54,10 @@ final class AppSettings {
         section("Сообщения");
         toggle("Обрабатывать Markdown","markdown");
         section("Подключение");
+        if(signedIn)row("Данные и память","Кэш и автозагрузка медиа",()->{
+            dialog.dismiss();
+            host.showCache();
+        });
         if(signedIn)row("Уведомления и звонки","Способ доставки и разрешения Android",()->{
             dialog.dismiss();
             host.toggleAlerts();
@@ -96,7 +100,7 @@ final class AppSettings {
     }
 
     private void link(LinearLayout container,String name,String description,String url){
-        LinearLayout row=addRow(container,name,description,ui.accent,()->host.openUrl(url));
+        LinearLayout row=addRow(ui,container,name,description,ui.accent,()->host.openUrl(url));
         row.setContentDescription(name+", "+description+", открыть на GitHub");
     }
 
@@ -142,10 +146,10 @@ final class AppSettings {
     }
 
     private void row(String title,String summary,Runnable action){
-        addRow(rows,title,summary,ui.ink,action);
+        addRow(ui,rows,title,summary,ui.ink,action);
     }
 
-    private LinearLayout addRow(LinearLayout container,String title,String summary,int color,Runnable action){
+    static LinearLayout addRow(Ui ui,LinearLayout container,String title,String summary,int color,Runnable action){
         LinearLayout row=ui.col();
         row.setMinimumHeight(ui.dp(56));
         ui.pad(row,12,8);

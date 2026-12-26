@@ -21,6 +21,8 @@ public class MainActivity extends Activity implements Native.Listener {
     private boolean imeVisible;
     Ui ui;
     Native client;
+    private AutoDownload downloads;
+    private MediaCache cache;
     Calls calls;
     Voice voice;
     Media media;
@@ -77,6 +79,8 @@ public class MainActivity extends Activity implements Native.Listener {
         openNotificationSettings=getIntent().hasCategory("android.intent.category.NOTIFICATION_PREFERENCES");
         ui = new Ui(this);
         client = Native.get(this);
+        downloads = new AutoDownload(this);
+        cache = new MediaCache(this,downloads);
         attachments = new Attachments(this);
         media = new Media(this,this::notice);
         voice = new Voice(this);
@@ -129,6 +133,7 @@ public class MainActivity extends Activity implements Native.Listener {
         Portrait.scrolling(false);
         StickerThumb.scrolling(false);
         connect();
+        downloads.start();
         calls.background(false);
         calls.resumeIncoming();
         if(calls.active())MusicService.pauseForOtherAudio();
@@ -139,6 +144,8 @@ public class MainActivity extends Activity implements Native.Listener {
         if(Delivery.direct(this))Delivery.start(this);
     }
     @Override protected void onStop(){
+        cache.close();
+        downloads.stop();
         if(recipients!=null)recipients.dismiss();
         if(globalSearch!=null){globalSearch.close();globalSearch=null;}
         started=false;
@@ -314,6 +321,7 @@ public class MainActivity extends Activity implements Native.Listener {
     private void auth(JSONObject e){
         String stage=e.optString("stage");
         if(stage.equals("Ready")){
+            downloads.refresh();
             if(!screen.equals("list") && conversation==null) inbox();
             showSettingsIfRequested();
             return;
@@ -375,7 +383,14 @@ public class MainActivity extends Activity implements Native.Listener {
         form.addView(ui.button("Выбрать аккаунт",false,this::accounts),FILL,WRAP);
     }
 
+    void showCache(){
+        if(started && screen.equals("list"))cache.show();
+    }
+
     private void switchTo(int selected,boolean logout){
+        cache.close();
+        downloads.account(0);
+        if(logout)AutoDownload.clear(this,client.slot());
         calls.stop();
         pauseMedia();
         hideKeyboard();
@@ -874,8 +889,11 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     @Override public void onEvent(JSONObject e){
         if(!started || isFinishing())return;
-        if("failure".equals(e.optString("event")) || ("auth".equals(e.optString("event")) &&
+        if("failure".equals(e.optString("event")) || "initFailed".equals(e.optString("event")) ||
+                ("auth".equals(e.optString("event")) &&
                 !"Ready".equals(e.optString("stage")))){
+            cache.close();
+            downloads.account(0);
             if(calls.active())calls.stop();
             voice.cancel();
         }
@@ -894,7 +912,12 @@ public class MainActivity extends Activity implements Native.Listener {
                 updateStatus();break;
             case "error": endDownload();notice(e.optString("text"));break;
             case "notice":notice(e.optString("text"));break;
-            case "me":currentName=e.optString("name");break;
+            case "me":
+                currentName=e.optString("name");
+                downloads.account(e.optLong("id"));
+                cache.refreshProfiles();
+                break;
+            case "cache":case "cacheError":cache.render(e);break;
             case "proxy":Toast.makeText(this,e.optBoolean("active")?"Прокси включён":"Прокси отключён",Toast.LENGTH_SHORT).show();break;
             case "chats":list(e);break;
             case "globalSearch":if(globalSearch!=null)globalSearch.render(e);break;

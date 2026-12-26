@@ -256,6 +256,7 @@ final class Native {
                 idleLater(15000);
             }
             if("WaitPhoneNumber".equals(e.optString("stage")) || "LoggingOut".equals(e.optString("stage"))){
+                AutoDownload.clear(app,slot);
                 Delivery.stop(app);
                 Calls.clearIncoming(app);
             }

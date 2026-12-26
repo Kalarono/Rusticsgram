@@ -2,6 +2,8 @@ package io.rustics.gram;
 
 import android.text.SpannableString;
 import android.text.Spanned;
+import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
@@ -29,10 +31,21 @@ final class ForumTopics {
         LinearLayout header=ui.row();
         header.addView(ui.icon(R.drawable.ic_back,"Назад",host::back));
         title=ui.text("",18,ui.ink,true);
-        ui.line(title);
+        boolean compact=host.getResources().getConfiguration().screenWidthDp<=400 ||
+                host.getResources().getConfiguration().fontScale>=1.3f;
+        if(compact){
+            title.setMaxLines(3);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+        }else ui.line(title);
         ui.flex(header,title);
-        header.addView(ui.button("Обновить",false,()->request(true)));
+        TextView refresh=ui.button("Обновить",false,()->request(true));
+        if(!compact)header.addView(refresh);
         page.addView(header);
+        if(compact){
+            LinearLayout.LayoutParams action=new LinearLayout.LayoutParams(Ui.WRAP,Ui.WRAP);
+            action.gravity=Gravity.END;
+            page.addView(refresh,action);
+        }
         status=ui.text("",15,ui.muted,false);
         ui.pad(status,16,12);
         page.addView(status);
