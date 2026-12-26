@@ -6,6 +6,7 @@ const LIMIT: usize = 96;
 #[derive(Default)]
 struct PendingComment {
     local_id: Option<i64>,
+    scheduled: bool,
     early_results: BTreeMap<i64, bool>,
 }
 
@@ -152,13 +153,21 @@ impl Engine {
                                 .push(json!({"event":"commentSent","token":token,"ok":false}));
                             return;
                         }
-                        t.sending = Some(PendingComment::default());
-                        let request = json!({"@type":"sendMessage","chat_id":t.chat,
+                        let mut request = json!({"@type":"sendMessage","chat_id":t.chat,
                             "topic_id":{"@type":"messageTopicThread","message_thread_id":t.root},
                             "reply_to":{"@type":"inputMessageReplyToMessage","message_id":if reply != 0 { reply } else { t.root }},
                             "input_message_content":{"@type":"inputMessageText",
                                 "text":markdown::formatted(text,c["markdown"]!=false,true),"clear_draft":false},
                             "@extra":["commentSend",self.generation,token]});
+                        if !super::schedule::apply_send_options(c, &mut request) {
+                            self.events
+                                .push(json!({"event":"commentSent","token":token,"ok":false}));
+                            return;
+                        }
+                        t.sending = Some(PendingComment {
+                            scheduled: !request["options"]["scheduling_state"].is_null(),
+                            ..PendingComment::default()
+                        });
                         self.send(request);
                     }
                     _ => {}
@@ -290,7 +299,11 @@ impl Engine {
                 // A short page with older rows can still have more history.
                 let loaded: Vec<_> = array(&u["messages"])
                     .iter()
-                    .filter(|m| t.accepts(m) && (from == 0 || n(&m["id"]) < from))
+                    .filter(|m| {
+                        m["scheduling_state"].is_null()
+                            && t.accepts(m)
+                            && (from == 0 || n(&m["id"]) < from)
+                    })
                     .map(|m| (n(&m["id"]), self.comment_row(m)))
                     .collect();
                 let t = self.comments.as_mut().unwrap();
@@ -312,7 +325,8 @@ impl Engine {
                 let accepted = ty(u) == "message"
                     && t.accepts(u)
                     && ty(&u["sending_state"]) != "messageSendingStateFailed";
-                if !accepted {
+                let scheduled = t.sending.as_ref().is_some_and(|pending| pending.scheduled);
+                if !accepted || (scheduled && u["scheduling_state"].is_null()) {
                     self.finish_comment(false);
                 } else if ty(&u["sending_state"]) == "messageSendingStatePending" {
                     let id = n(&u["id"]);
@@ -344,10 +358,11 @@ impl Engine {
 
     fn finish_comment(&mut self, ok: bool) {
         let t = self.comments.as_mut().unwrap();
+        let scheduled = t.sending.as_ref().is_some_and(|pending| pending.scheduled);
         t.sending = None;
         self.events
             .push(json!({"event":"commentSent","token":t.token,"ok":ok}));
-        if ok && t.detached {
+        if ok && !scheduled && t.detached {
             t.rows.clear();
             t.detached = false;
             self.comment_page(0);
@@ -358,7 +373,8 @@ impl Engine {
         let Some(t) = self.comments.as_ref() else {
             return;
         };
-        if !t.accepts(m)
+        if !m["scheduling_state"].is_null()
+            || !t.accepts(m)
             || (n(&m["topic_id"]["message_thread_id"]) != t.root && !t.rows.contains_key(&old))
         {
             return;
@@ -593,5 +609,72 @@ mod tests {
         engine.command(&json!({"cmd":"commentClose","token":1}));
         engine.command(&json!({"cmd":"commentSend","token":1,"text":"Поздно"}));
         assert_eq!(engine.requests.len(), requests);
+    }
+    #[test]
+    fn comment_delivery_options_keep_scheduled_messages_out_of_history() {
+        let mut engine = Engine::new(&json!({}));
+        engine.auth = "Ready".into();
+        engine.generation = 3;
+        let mut thread = Thread::new(1, 8);
+        thread.chat = -200;
+        thread.root = 20;
+        thread.permissions_ready = true;
+        thread.default_write = true;
+        thread.rows.insert(22, json!({"id":22}));
+        engine.comments = Some(thread);
+        engine.requests.clear();
+        let when = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        engine.command(&json!({"cmd":"commentSend","token":1,"text":"later","reply":22,"silent":true,"sendAt":when}));
+        let request = engine.requests.last().unwrap().clone();
+        assert_eq!(request["reply_to"]["message_id"], 22);
+        assert_eq!(request["options"]["disable_notification"], true);
+        assert_eq!(request["options"]["scheduling_state"]["send_date"], when);
+        let scheduled = json!({"@type":"message","id":101,"chat_id":-200,
+            "topic_id":{"@type":"messageTopicThread","message_thread_id":20},
+            "scheduling_state":{"@type":"messageSchedulingStateSendAtDate","send_date":when},
+            "@extra":request["@extra"]});
+        engine.update(&scheduled);
+        assert!(engine
+            .flush()
+            .iter()
+            .any(|e| e["event"] == "commentSent" && e["ok"] == true));
+        assert!(!engine.comments.as_ref().unwrap().rows.contains_key(&101));
+        engine.update(&json!({"@type":"updateNewMessage","message":scheduled}));
+        assert!(!engine.comments.as_ref().unwrap().rows.contains_key(&101));
+        engine.requests.clear();
+        engine.command(&json!({"cmd":"commentSend","token":1,"text":"offline","sendAt":when}));
+        let request = engine.requests.last().unwrap().clone();
+        let mut pending = scheduled.clone();
+        pending["id"] = json!(102);
+        pending["@extra"] = request["@extra"].clone();
+        pending["sending_state"] = json!({"@type":"messageSendingStatePending"});
+        engine.update(&pending);
+        assert!(!engine.flush().iter().any(|e| e["event"] == "commentSent"));
+        assert!(!engine.comments.as_ref().unwrap().rows.contains_key(&102));
+        pending.as_object_mut().unwrap().remove("@extra");
+        pending["sending_state"] = json!({"@type":"messageSendingStateFailed"});
+        engine.update(
+            &json!({"@type":"updateMessageSendFailed","message":pending,"old_message_id":102}),
+        );
+        assert!(engine
+            .flush()
+            .iter()
+            .any(|e| e["event"] == "commentSent" && e["ok"] == false));
+        engine.requests.clear();
+        engine.command(&json!({"cmd":"commentSend","token":1,"text":"bad","sendAt":1}));
+        assert!(engine.requests.is_empty());
+        assert!(engine
+            .flush()
+            .iter()
+            .any(|e| e["event"] == "commentSent" && e["ok"] == false));
+        engine.comments.as_mut().unwrap().default_write = false;
+        engine.command(&json!({"cmd":"commentSend","token":1,"text":"denied","silent":true}));
+        assert!(engine.requests.is_empty());
+        engine.command(&json!({"cmd":"commentSend","token":2,"text":"stale","silent":true}));
+        assert!(engine.requests.is_empty());
     }
 }

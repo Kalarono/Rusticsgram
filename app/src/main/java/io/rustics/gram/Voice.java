@@ -1,6 +1,5 @@
 package io.rustics.gram;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.media.MediaRecorder;
 import android.os.Build;
@@ -13,15 +12,9 @@ import java.io.File;
 import java.io.IOException;
 import java.util.Locale;
 
-/** Call start and cancel on the main thread. The listener owns a file after ready. */
-public final class Voice {
-    public interface Listener {
-        void ready(File file, int seconds);
-        void error(String text);
-    }
-
-    private final Activity activity;
-    private final Listener listener;
+/** Owns the recording until the conversation accepts it or the user cancels. */
+final class Voice {
+    private final MainActivity activity;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private MediaRecorder recorder;
     private File draft;
@@ -29,9 +22,8 @@ public final class Voice {
     private TextView timer;
     private long started;
 
-    public Voice(Activity activity, Listener listener) {
+    Voice(MainActivity activity) {
         this.activity = activity;
-        this.listener = listener;
     }
 
     private final Runnable tick = new Runnable() {
@@ -44,7 +36,9 @@ public final class Voice {
     };
 
     @SuppressWarnings("deprecation")
-    public void start() {
+    public void start(Conversation target) {
+        int epoch=activity.client.epoch();
+        long generation=target.attachmentGeneration(), reply=target.attachmentReply();
         if (recorder != null || dialog != null) return;
         boolean opus = Build.VERSION.SDK_INT >= 29;
         try {
@@ -68,7 +62,7 @@ public final class Voice {
             recorder.setOnErrorListener((r, what, extra) -> {
                 if (r == recorder) {
                     cancel();
-                    listener.error("Ошибка микрофона. Запись отменена.");
+                    activity.notice("Ошибка микрофона. Запись отменена.");
                 }
             });
             recorder.prepare();
@@ -79,12 +73,14 @@ public final class Voice {
             timer.setTextSize(32);
             int pad = (int) (24 * activity.getResources().getDisplayMetrics().density);
             timer.setPadding(pad, pad, pad, pad);
-            dialog = new AlertDialog.Builder(activity)
+            AlertDialog.Builder recording = new AlertDialog.Builder(activity)
                     .setTitle("Голосовое сообщение")
                     .setView(timer)
                     .setNegativeButton("Отменить", (d, w) -> cancel())
-                    .setPositiveButton("Отправить", (d, w) -> finish())
-                    .create();
+                    .setPositiveButton("Отправить", (d, w) -> finish(target,epoch,generation,reply,false));
+            if(target.attachmentOptionsAllowed())recording.setNeutralButton("Ещё",
+                (d,w)->finish(target,epoch,generation,reply,true));
+            dialog = recording.create();
             dialog.setOnDismissListener(d -> {
                 if (dialog == d) {
                     dialog = null;
@@ -95,12 +91,16 @@ public final class Voice {
             tick.run();
         } catch (Exception e) {
             cancel();
-            listener.error("Не удалось начать запись. Проверьте доступ к микрофону.");
+            activity.notice("Не удалось начать запись. Проверьте доступ к микрофону.");
         }
     }
 
-    private void finish() {
+    private void finish(Conversation target,int epoch,long generation,long reply,boolean options) {
         if (recorder == null || draft == null) return;
+        if(activity.client.epoch()!=epoch || !target.sameAttachmentContext(generation,reply) || !target.canUpload("voice")){
+            cancel();
+            return;
+        }
         int seconds = (int) Math.max(1, (SystemClock.elapsedRealtime() - started) / 1000);
         File result = draft;
         try {
@@ -108,13 +108,46 @@ public final class Voice {
             if (!result.isFile() || result.length() == 0) throw new IOException("Empty recording");
         } catch (Exception e) {
             cancel();
-            listener.error("Запись слишком короткая или повреждена. Попробуйте ещё раз.");
+            activity.notice("Запись слишком короткая или повреждена. Попробуйте ещё раз.");
             return;
         }
         release();
         draft = null;
         dismiss();
-        listener.ready(result, seconds);
+        if(options)offerRecorded(result,seconds,target,epoch,generation,reply);
+        else target.sendVoice(result,seconds,false,null);
+    }
+
+    boolean retry(File file,int seconds,Conversation target) {
+        if(recorder!=null || dialog!=null || draft!=null || !target.attachmentOptionsAllowed() || !target.canUpload("voice"))return false;
+        offerRecorded(file,seconds,target,activity.client.epoch(),target.attachmentGeneration(),target.attachmentReply());
+        return draft==file;
+    }
+
+    private void offerRecorded(File file,int seconds,Conversation target,int epoch,long generation,long reply) {
+        draft=file;
+        SchedulePicker.Guard guard=()->draft==file && activity.client.epoch()==epoch && target.canUpload("voice")
+            && target.sameAttachmentContext(generation,reply);
+        if(!guard.valid()){discard();return;}
+        AlertDialog preview=new AlertDialog.Builder(activity)
+            .setTitle("Голосовое сообщение")
+            .setMessage(target.destination()+" · "+seconds+" с")
+            .setNegativeButton("Отмена",null)
+            .setNeutralButton("Без звука",null)
+            .setPositiveButton("Позже",null).create();
+        dialog=preview;
+        preview.setOnDismissListener(d->{if(dialog==d){dialog=null;discard();}});
+        preview.show();
+        SchedulePicker.Delivery send=(silent,when)->{
+            if(!guard.valid() || !preview.isShowing())return;
+            draft=null;
+            target.sendVoice(file,seconds,silent,when);
+            preview.dismiss();
+        };
+        preview.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->send.send(true,null));
+        preview.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(guard.valid())SchedulePicker.show(activity,guard,when->send.send(false,when));
+        });
     }
 
     private void release() {

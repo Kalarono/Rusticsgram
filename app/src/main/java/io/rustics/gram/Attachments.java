@@ -41,6 +41,27 @@ final class Attachments {
     }
     void offer(Conversation target){
         if(!host.canAttach(target))return;
+        if(target.mediaOnly()){
+            java.util.ArrayList<String> labels=new java.util.ArrayList<>();
+            java.util.ArrayList<Integer> codes=new java.util.ArrayList<>();
+            if(target.canUpload("photo")){labels.add("Фото со сжатием");codes.add(PHOTO);}
+            if(target.canUpload("file")){labels.add("Файл без изменений");codes.add(FILE);}
+            if(target.canUpload("videoNote")){
+                labels.add("Выбрать видеокружок");codes.add(VIDEO);
+                labels.add("Записать видеокружок");codes.add(CAMERA);
+            }
+            if(target.canUpload("voice")){labels.add("Записать голосовое");codes.add(0);}
+            if(labels.isEmpty())return;
+            long generation=target.attachmentGeneration();
+            new AlertDialog.Builder(host).setTitle("Доступные вложения")
+                .setItems(labels.toArray(new String[0]),(d,i)->{
+                    int code=codes.get(i);
+                    String kind=code==PHOTO?"photo":code==FILE?"file":code==0?"voice":"videoNote";
+                    if(!host.canAttach(target) || generation!=target.attachmentGeneration() || !target.canUpload(kind))return;
+                    if(code==0)host.microphone(0);else choose(code,target,0);
+                }).show();
+            return;
+        }
         new AlertDialog.Builder(host).setTitle("Вложение до 32 МиБ")
                 .setItems(new String[]{"Фото со сжатием","Файл без изменений","Недавние стикеры","Выбрать видеокружок","Записать видеокружок","Наборы стикеров"},(d,i)->{
                     if(!host.canAttach(target))return;
@@ -225,7 +246,20 @@ final class Attachments {
             });
         } catch(IOException | RuntimeException e){reset();host.notice("Не удалось подготовить видеокружок");}
     }
+    boolean retry(Conversation target,JSONObject event,File file){
+        if(picker!=0 || dialog!=null || cancelVideo!=null || videoOutput!=null)return false;
+        reset();
+        room=target;
+        epoch=host.client.epoch();
+        UploadFile upload=UploadFile.restore(file,event.optString("kind"),event.optInt("width"),
+            event.optInt("height"),event.optInt("duration"));
+        confirm(generation,upload,null,Formatter.formatFileSize(app,file.length()),event.optString("caption"));
+        return true;
+    }
     private void confirm(int ticket,UploadFile upload,Bitmap preview,String size){
+        confirm(ticket,upload,preview,size,"");
+    }
+    private void confirm(int ticket,UploadFile upload,Bitmap preview,String size,String initialCaption){
         if(!valid(ticket)){
             if(ticket==generation)reset();
             discard(upload);
@@ -258,25 +292,49 @@ final class Attachments {
         if(upload.duration>0)form.addView(ui.text("Центр кадра обрезан до круга; использованы первые 60 секунд.",13,ui.muted,false));
         ui.gap(form,12);
         EditText caption=ui.field("Подпись",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,story?200:1024);
+        caption.setText(initialCaption);
         caption.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING|EditorInfo.IME_ACTION_DONE);
         form.addView(caption,FILL,WRAP);
         if(upload.duration>0)caption.setVisibility(android.view.View.GONE);
         boolean[] submitted={false};
-        dialog=new AlertDialog.Builder(host).setTitle(story?"Новая история":"Отправить вложение?")
+        Conversation target=room;
+        long openedGeneration=story?0:target.attachmentGeneration();
+        long openedReply=story?0:target.attachmentReply();
+        String kind=upload.duration>0?"videoNote":upload.width>0?"photo":"file";
+        SchedulePicker.Delivery send=(silent,when)->{
+            if(!valid(ticket) || submitted[0] || (!story && !target.sameAttachmentContext(openedGeneration,openedReply)))return;
+            if(!story && !target.canUpload(kind)){host.notice("Этот тип вложения больше недоступен");return;}
+            submitted[0]=true;
+            String text=caption.getText().toString();
+            if(story)host.cmd("postStory","owner",owner,"file",upload.file.getPath(),"caption",text);
+            else if(upload.duration>0)target.sendVideoNote(upload,silent,when);
+            else target.sendFile(upload,text,silent,when);
+        };
+        AlertDialog.Builder builder=new AlertDialog.Builder(host).setTitle(story?"Новая история":"Отправить вложение?")
                 .setView(scroll).setNegativeButton("Отмена",null)
-                .setPositiveButton(story?"Опубликовать":"Отправить",(d,w)->{
-                    if(!valid(ticket) || submitted[0])return;
-                    submitted[0]=true;
-                    String text=caption.getText().toString();
-                    if(story)host.cmd("postStory","owner",owner,"file",upload.file.getPath(),"caption",text);
-                    else if(upload.duration>0)room.sendVideoNote(upload);
-                    else room.sendFile(upload,text);
-                }).create();
+                .setPositiveButton(story?"Опубликовать":"Отправить",(d,w)->send.send(false,null));
+        if(!story && target.attachmentOptionsAllowed())builder.setNeutralButton("Ещё",null);
+        dialog=builder.create();
         dialog.setOnDismissListener(d->{
             if(!submitted[0])discard(upload);
             if(dialog==d){dialog=null;room=null;owner=0;generation++;}
         });
         if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dialog.show();
+        if(!story && target.attachmentOptionsAllowed()){
+            AlertDialog previewDialog=dialog;
+            previewDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
+                String text=caption.getText().toString();
+                SchedulePicker.Guard guard=()->valid(ticket) && !submitted[0] && dialog==previewDialog
+                    && target.canUpload(kind)
+                    && target.sameAttachmentContext(openedGeneration,openedReply)
+                    && text.contentEquals(caption.getText());
+                if(!guard.valid())return;
+                SchedulePicker.options(host,guard,(silent,when)->{
+                    send.send(silent,when);
+                    previewDialog.dismiss();
+                });
+            });
+        }
     }
 }

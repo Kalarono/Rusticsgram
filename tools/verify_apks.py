@@ -3,26 +3,103 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import sys
 import zipfile
+import zlib
 
 from engine import TARGETS, digest
 
 ROOT = Path(__file__).resolve().parents[1]
 SDK = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
-if not SDK:
-    sys.exit("Set ANDROID_HOME first")
-BUILD = Path(SDK) / "build-tools" / "36.0.0"
+BUILD = Path(SDK) / "build-tools" / "36.0.0" if SDK else None
 
 
 def run(name, *args):
+    if BUILD is None:
+        sys.exit("Set ANDROID_HOME first")
     suffix = (".bat" if name == "apksigner" else ".exe") if os.name == "nt" else ""
     proc = subprocess.run([str(BUILD / (name + suffix)), *args], stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True, errors="replace")
     if proc.returncode:
         sys.exit(proc.stdout[-1800:])
     return proc.stdout
+
+
+PAGE_SIZE = 16384
+
+
+def validate_elf(stream, size):
+    """Validate the ELF64 AArch64 load segments used on 16 KiB devices."""
+    header = stream.read(64)
+    if len(header) != 64 or header[:7] != b"\x7fELF\x02\x01\x01":
+        raise ValueError("expected a little-endian ELF64 header")
+    fields = struct.unpack("<16sHHIQQQIHHHHHH", header)
+    _, kind, machine, version, _, phoff, _, _, ehsize, phsize, phnum, *_ = fields
+    if (kind, machine, version, ehsize, phsize) != (3, 183, 1, 64, 56):
+        raise ValueError("expected an AArch64 shared object with valid program headers")
+    if not 0 < phnum < 0xffff or phoff < 64 or phoff + phnum * phsize > size:
+        raise ValueError("invalid or truncated program header table")
+    stream.seek(phoff)
+    loads = 0
+    for _ in range(phnum):
+        entry = stream.read(phsize)
+        if len(entry) != phsize:
+            raise ValueError("truncated program header")
+        kind, _, offset, address, _, filesz, memsz, align = struct.unpack("<IIQQQQQQ", entry)
+        if kind != 1:  # PT_LOAD
+            continue
+        loads += 1
+        if filesz > memsz or offset + filesz > size or address + memsz > 1 << 64:
+            raise ValueError("invalid PT_LOAD file range")
+        if align < PAGE_SIZE or align & (align - 1) or (address - offset) % align:
+            raise ValueError("PT_LOAD requires power-of-two alignment >= 16 KiB and congruent offset/address")
+    if not loads:
+        raise ValueError("no PT_LOAD segments")
+
+
+def stored_data_offset(archive, info):
+    """Read the local ZIP header, whose extra field can differ from the central one."""
+    fp = archive.fp
+    if fp is None:
+        raise ValueError("closed ZIP archive")
+    position = fp.tell()
+    try:
+        fp.seek(info.header_offset)
+        header = fp.read(30)
+        if len(header) != 30:
+            raise ValueError("truncated local ZIP header")
+        fields = struct.unpack("<4s5H3I2H", header)
+        if fields[0] != b"PK\x03\x04" or fields[3] != info.compress_type:
+            raise ValueError("invalid local ZIP header")
+        return info.header_offset + 30 + fields[9] + fields[10]
+    finally:
+        fp.seek(position)
+
+
+def verify_native_pages(archive, abi):
+    # 16 KiB page-size support applies to 64-bit libraries. Legacy packaging
+    # compresses libraries, which are extracted and need no ZIP alignment.
+    if abi != "arm64-v8a":
+        return
+    seen = set()
+    for info in archive.infolist():
+        if not (info.filename.startswith("lib/arm64-v8a/") and info.filename.endswith(".so")):
+            continue
+        try:
+            if info.filename in seen:
+                raise ValueError("duplicate library entry")
+            seen.add(info.filename)
+            if info.compress_type == zipfile.ZIP_STORED:
+                if stored_data_offset(archive, info) % PAGE_SIZE:
+                    raise ValueError("uncompressed library is not ZIP-aligned to 16 KiB")
+            elif info.compress_type != zipfile.ZIP_DEFLATED:
+                raise ValueError("unsupported ZIP compression")
+            with archive.open(info) as stream:
+                validate_elf(stream, info.file_size)
+        except (ValueError, OSError, EOFError, RuntimeError, zipfile.BadZipFile, struct.error, zlib.error) as error:
+            raise ValueError(f"{info.filename}: {error}") from error
 
 
 def verify_push_receivers(apk):
@@ -71,6 +148,10 @@ def verify(flavor, abi, build_type):
         actual = {name for name in archive.namelist() if name.startswith("lib/") and name.endswith(".so")}
         if actual != {f"lib/{abi}/{name}" for name in native}:
             sys.exit(f"Unexpected native libraries in {apk}: {actual}")
+        try:
+            verify_native_pages(archive, abi)
+        except ValueError as error:
+            sys.exit(f"{apk}: {error}")
         if digest(archive.read(f"lib/{abi}/libtdjson.so")) != TARGETS[abi][2]:
             sys.exit(f"TDLib binary differs from pinned release in {apk}")
     with apk.open("rb") as f:

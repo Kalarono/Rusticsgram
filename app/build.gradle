@@ -31,8 +31,8 @@ android {
         applicationId 'io.rustics.gram'
         minSdk 23
         targetSdk 36
-        versionCode 6
-        versionName '0.5.0-alpha.2'
+        versionCode 7
+        versionName '0.5.0-alpha.3'
         buildConfigField 'int', 'TELEGRAM_API_ID', sample ? testId : apiId
         buildConfigField 'String', 'TELEGRAM_API_HASH', '"' + (sample ? testHash : apiHash) + '"'
         buildConfigField 'boolean', 'SAMPLE_API', sample.toString()
@@ -83,13 +83,19 @@ android {
             matchingFallbacks = ['release']
         }
     }
-    sourceSets.main.jniLibs.srcDir(engine)
+    sourceSets.main.jniLibs.srcDir(engine.get().asFile)
     testOptions {
         unitTests.includeAndroidResources = true
         unitTests.all {
             maxHeapSize = '512m'
             maxParallelForks = 1
-            systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+            def runtimeDir = project.findProperty('robolectricDir')
+            if (runtimeDir) {
+                systemProperty 'robolectric.offline', 'true'
+                systemProperty 'robolectric.dependency.dir', runtimeDir
+            } else {
+                systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+            }
         }
     }
     packaging.jniLibs.useLegacyPackaging = true
@@ -106,7 +112,7 @@ dependencies {
     testImplementation 'org.robolectric:robolectric:4.14.1'
 }
 
-def ndkPath = android.ndkDirectory
+def ndkPath = androidComponents.sdkComponents.ndkDirectory
 def buildEngine = tasks.register('buildEngine', Exec) {
     inputs.files(rootProject.fileTree('src'), rootProject.file('Cargo.toml'),
             rootProject.file('Cargo.lock'), rootProject.file('tools/engine.py'))
@@ -115,8 +121,10 @@ def buildEngine = tasks.register('buildEngine', Exec) {
         ['libtdjson.so', 'librustics.so'].collect { name -> engine.get().file(abi + '/' + name) }
     })
     workingDir rootDir
-    commandLine System.getenv('PYTHON') ?: (System.getProperty('os.name').startsWith('Windows') ? 'python' : 'python3'),
-            'tools/engine.py', ndkPath, engine.get().asFile, *abis
+    doFirst {
+        commandLine System.getenv('PYTHON') ?: (System.getProperty('os.name').startsWith('Windows') ? 'python' : 'python3'),
+                'tools/engine.py', ndkPath.get().asFile, engine.get().asFile, *abis
+    }
 }
 tasks.named('preBuild').configure { dependsOn(buildEngine) }
 tasks.matching { it.name ==~ /pre(Lite|Calls)ReleaseBuild/ }.configureEach {

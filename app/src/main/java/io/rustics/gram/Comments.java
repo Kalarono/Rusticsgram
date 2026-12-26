@@ -36,6 +36,8 @@ final class Comments {
     private boolean loading=true;
     private boolean retryLatest;
     private String sentText;
+    private long sentReply;
+    private Long scheduledAt;
 
     Comments(MainActivity host,long chat,long post){
         this.host=host;
@@ -100,6 +102,7 @@ final class Comments {
         draft.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         ui.flex(compose,draft);
         send=ui.button("Отправить",true,this::submit);
+        send.setOnLongClickListener(v->sendOptions());
         compose.addView(send,WRAP,WRAP);
         compose.setVisibility(View.GONE);
         page.addView(compose,FILL,WRAP);
@@ -149,14 +152,29 @@ final class Comments {
         host.cmd(command,"token",token);
     }
 
-    private void submit(){
-        if(!canReply())return;
+    private boolean sameDraft(String text,long reply){
+        return dialog.isShowing() && canReply() && replyId==reply && text.contentEquals(draft.getText());
+    }
+    private boolean sendOptions(){
+        if(!dialog.isShowing() || !canReply())return false;
+        String text=draft.getText().toString();
+        if(text.trim().isEmpty())return false;
+        long reply=replyId;
+        SchedulePicker.options(host,()->sameDraft(text,reply),this::submit);
+        return true;
+    }
+    private void submit(){submit(false,null);}
+    private void submit(boolean silent,Long sendAt){
+        if(!dialog.isShowing() || !canReply())return;
         String text=draft.getText().toString();
         if(text.trim().isEmpty())return;
         sentText=text;
+        sentReply=replyId;
+        scheduledAt=sendAt;
         sending=true;
         send.setEnabled(false);
-        host.cmd("commentSend","token",token,"reply",replyId,"text",text,"markdown",host.markdown());
+        host.cmd("commentSend","token",token,"reply",replyId,"text",text,"markdown",host.markdown(),
+                "silent",silent,"sendAt",sendAt);
     }
 
     void close(){
@@ -186,13 +204,17 @@ final class Comments {
                 sending=false;
                 send.setEnabled(true);
                 if(event.optBoolean("ok")){
-                    if(draft.getText().toString().equals(sentText))draft.setText("");
-                    clearReply();
-                    if(rows.getCount()>0)list.setSelection(rows.getCount());
+                    if(draft.getText().toString().equals(sentText)){
+                        draft.setText("");
+                        if(replyId==sentReply)clearReply();
+                    }
+                    if(scheduledAt!=null)host.notice("Запланировано на "+SchedulePicker.label(host,scheduledAt));
+                    else if(rows.getCount()>0)list.setSelection(rows.getCount());
                 }else {
                     android.widget.Toast.makeText(host,"Не удалось отправить комментарий",android.widget.Toast.LENGTH_SHORT).show();
                 }
                 sentText=null;
+                scheduledAt=null;
                 break;
             case "commentThread":
                 render(event);

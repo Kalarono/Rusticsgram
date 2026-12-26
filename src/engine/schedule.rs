@@ -1,58 +1,134 @@
 use super::*;
 use std::time::UNIX_EPOCH;
 
-// The composer waits for Telegram to accept the schedule, not just for a local ID.
+pub(super) fn valid_date(date: i64) -> bool {
+    let now = UNIX_EPOCH.elapsed().unwrap_or_default().as_secs() as i64;
+    (now + 60..=now + 367 * 86400).contains(&date) && date <= i32::MAX as i64
+}
+
+pub(super) fn at_date(date: i64) -> V {
+    json!({"@type":"messageSchedulingStateSendAtDate","send_date":date,"repeat_period":0})
+}
+
+pub(super) fn apply_send_options(c: &V, req: &mut V) -> bool {
+    if c["silent"] == true {
+        req["options"] = json!({"@type":"messageSendOptions","disable_notification":true});
+    }
+    if let Some(date) = c.get("sendAt") {
+        if !valid_date(n(date)) {
+            return false;
+        }
+        req["options"]["@type"] = json!("messageSendOptions");
+        req["options"]["scheduling_state"] = at_date(n(date));
+    }
+    true
+}
+
+#[derive(Clone, Eq, Hash, PartialEq)]
+pub(super) enum ScheduleKey {
+    Text(i64),
+    Upload(String),
+}
+
+// Keep the draft or upload until Telegram accepts the schedule.
 #[derive(Default)]
 pub(super) struct PendingSchedule {
     chat: i64,
+    generation: u64,
     date: i64,
+    upload_draft: Option<V>,
     local_id: Option<i64>,
     early_results: HashMap<i64, bool>,
 }
 
+pub(super) fn upload_draft(c: &V) -> V {
+    json!({"event":"retryUpload","kind":c["cmd"],"path":c["file"],
+        "chat":c["chat"],"generation":c["generation"],"reply":n(&c["reply"]),
+        "duration":n(&c["duration"]),"width":n(&c["width"]).max(n(&c["length"])),
+        "height":n(&c["height"]).max(n(&c["length"])),"caption":s(&c["caption"])})
+}
+
 impl Engine {
-    pub(super) fn schedule_text(&mut self, c: &V, req: &mut V, date: i64) -> bool {
-        let now = UNIX_EPOCH.elapsed().unwrap_or_default().as_secs() as i64;
-        if c["cmd"] != "text"
-            || self
-                .chats
-                .get(&self.chat)
-                .is_none_or(|chat| n(&chat["secret"]) != 0)
+    pub(super) fn delivery_options(&mut self, c: &V, req: &mut V) -> bool {
+        let upload = matches!(s(&c["cmd"]), "photo" | "file" | "voice" | "videoNote");
+        if (!upload && c["cmd"] != "text")
+            || (upload && (!self.foreground || c["generation"] != self.generation))
+            || self.chats.get(&self.chat).is_none_or(|chat| {
+                n(&chat["secret"]) != 0
+                    || (chat["write"] == false
+                        && (!upload || chat["mediaOnly"][s(&c["cmd"])] != true))
+            })
         {
-            self.error("Отложенная отправка недоступна");
+            self.error("Этот способ отправки недоступен");
             return false;
         }
-        if !(now + 60..=now + 367 * 86400).contains(&date) || date > i32::MAX as i64 {
+        if !apply_send_options(c, req) {
             self.error("Выберите время от одной минуты до 367 дней вперёд");
             return false;
         }
-        let token = n(&c["token"]);
-        req["@extra"] = json!(["schedule", self.chat, token]);
-        req["options"]["@type"] = json!("messageSendOptions");
-        req["options"]["scheduling_state"] = json!({
-            "@type":"messageSchedulingStateSendAtDate","send_date":date,"repeat_period":0
-        });
+        let Some(date) = c.get("sendAt") else {
+            return true;
+        };
+        let key = if upload {
+            req["@extra"] = json!(["scheduleUpload", self.chat, c["file"]]);
+            ScheduleKey::Upload(s(&c["file"]).into())
+        } else {
+            req["@extra"] = json!(["schedule", self.chat, c["token"]]);
+            ScheduleKey::Text(n(&c["token"]))
+        };
         self.pending_schedules.insert(
-            token,
+            key,
             PendingSchedule {
                 chat: self.chat,
-                date,
+                generation: self.generation,
+                date: n(date),
+                upload_draft: upload.then(|| upload_draft(c)),
                 ..Default::default()
             },
         );
         true
     }
 
-    fn finish_schedule(&mut self, token: i64, ok: bool) {
-        if let Some(p) = self.pending_schedules.remove(&token) {
-            self.events
+    pub(super) fn scheduling_upload(&self) -> bool {
+        self.pending_schedules
+            .keys()
+            .any(|key| matches!(key, ScheduleKey::Upload(_)))
+    }
+
+    fn finish_schedule(&mut self, key: ScheduleKey, ok: bool) {
+        let Some(p) = self.pending_schedules.remove(&key) else {
+            return;
+        };
+        match key {
+            ScheduleKey::Text(token) => self
+                .events
                 .push(json!({"event":"sent","chat":p.chat,"token":token,
-                "sendAt":p.date,"ok":ok}));
+                "sendAt":p.date,"ok":ok})),
+            ScheduleKey::Upload(path) => {
+                let current = self.chat == p.chat && self.generation == p.generation;
+                if current && self.foreground && !ok {
+                    if let Some(draft) = p.upload_draft {
+                        self.events.push(draft);
+                        return;
+                    }
+                }
+                self.events.push(json!({"event":"cleanup","path":path}));
+                if current {
+                    self.events
+                        .push(json!({"event":"scheduledUploadResult","chat":p.chat,
+                        "generation":p.generation,"sendAt":p.date,"ok":ok,
+                        "reply":p.upload_draft.as_ref().map(|draft|n(&draft["reply"]))}));
+                }
+            }
         }
     }
 
     pub(super) fn schedule_response(&mut self, u: &V) {
-        let token = n(&u["@extra"][2]);
+        let token = if u["@extra"][0] == "scheduleUpload" {
+            ScheduleKey::Upload(s(&u["@extra"][2]).into())
+        } else {
+            ScheduleKey::Text(n(&u["@extra"][2]))
+        };
         let Some(p) = self.pending_schedules.get_mut(&token) else {
             return;
         };
@@ -79,12 +155,13 @@ impl Engine {
         }
         let chat = n(&u["message"]["chat_id"]);
         let ok = ty(u) == "updateMessageSendSucceeded";
-        for (&token, p) in &mut self.pending_schedules {
+        for (token, p) in &mut self.pending_schedules {
             if p.chat != chat {
                 continue;
             }
             if p.local_id == Some(old) {
-                self.finish_schedule(token, ok);
+                let key = token.clone();
+                self.finish_schedule(key, ok);
                 return;
             }
             if p.local_id.is_none() && p.early_results.len() < 32 {

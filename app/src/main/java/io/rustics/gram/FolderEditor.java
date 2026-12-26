@@ -45,19 +45,18 @@ final class FolderEditor {
         LinkedHashSet<Long> included=ids(folder.optJSONArray("included_chat_ids"));
         LinkedHashSet<Long> excluded=ids(folder.optJSONArray("excluded_chat_ids"));
         LinkedHashSet<Long> pinned=ids(folder.optJSONArray("pinned_chat_ids"));
-        JSONArray chats=event.optJSONArray("chats");
         Button includeButton=new Button(activity);
         includeButton.setText("Включённые чаты");
-        includeButton.setOnClickListener(v->choose(activity,"Включённые чаты",chats,pinned,included,excluded));
+        includeButton.setOnClickListener(v->choose(activity,"Включённые чаты",pinned,included,excluded));
         form.addView(includeButton);
         Button excludeButton=new Button(activity);
         excludeButton.setText("Исключённые чаты");
         excludeButton.setEnabled(!folder.optBoolean("is_shareable"));
-        excludeButton.setOnClickListener(v->choose(activity,"Исключённые чаты",chats,pinned,excluded,included));
+        excludeButton.setOnClickListener(v->choose(activity,"Исключённые чаты",pinned,excluded,included));
         form.addView(excludeButton);
         Button pinButton=new Button(activity);
         pinButton.setText("Закреплённые чаты");
-        pinButton.setOnClickListener(v->choosePinned(activity,chats,pinned,included,excluded));
+        pinButton.setOnClickListener(v->choosePinned(activity,pinned,included,excluded));
         form.addView(pinButton);
         CheckBox[] checks=new CheckBox[KEYS.length];
         for(int i=0;i<KEYS.length;i++){
@@ -119,17 +118,17 @@ final class FolderEditor {
         if(array!=null)for(int i=0;i<array.length();i++)result.add(array.optLong(i));
         return result;
     }
-    private static void choose(MainActivity activity,String title,JSONArray chats,LinkedHashSet<Long> pinned,
+    private static void choose(MainActivity activity,String title,LinkedHashSet<Long> pinned,
                                LinkedHashSet<Long> selected,LinkedHashSet<Long> opposite){
-        chooseChats(activity,title,chats,pinned,selected,(id,checked)->{
+        Recipients.show(activity,title,false,selected,pinned,(id,checked)->{
             if(checked){selected.add(id);opposite.remove(id);}
             else selected.remove(id);
-        });
+        },null);
     }
 
-    private static void choosePinned(MainActivity activity,JSONArray chats,LinkedHashSet<Long> pinned,
+    private static void choosePinned(MainActivity activity,LinkedHashSet<Long> pinned,
                                     LinkedHashSet<Long> included,LinkedHashSet<Long> excluded){
-        chooseChats(activity,"Закреплённые чаты",chats,new LinkedHashSet<>(),pinned,(id,checked)->{
+        Recipients.show(activity,"Закреплённые чаты",false,pinned,new LinkedHashSet<>(),(id,checked)->{
             if(checked){
                 pinned.add(id);
                 included.remove(id);
@@ -137,35 +136,7 @@ final class FolderEditor {
             }else if(pinned.remove(id)){
                 included.add(id);
             }
-        });
-    }
-
-    private interface CheckedChat {
-        void set(long id, boolean checked);
-    }
-
-    private static void chooseChats(MainActivity activity,String title,JSONArray chats,LinkedHashSet<Long> hidden,
-                                    LinkedHashSet<Long> selected,CheckedChat change){
-        ArrayList<Long> ids=new ArrayList<>();
-        ArrayList<String> labels=new ArrayList<>();
-        if(chats!=null)for(int i=0;i<chats.length();i++){
-            JSONObject chat=chats.optJSONObject(i);
-            if(chat==null)continue;
-            long id=chat.optLong("id");
-            if(id==0 || hidden.contains(id))continue;
-            ids.add(id);labels.add(chat.optString("title","Чат"));
-        }
-        if(ids.isEmpty()){
-            Toast.makeText(activity,"Нет загруженных чатов для выбора",Toast.LENGTH_SHORT).show();
-            return;
-        }
-        boolean[] checked=new boolean[ids.size()];
-        for(int i=0;i<ids.size();i++)checked[i]=selected.contains(ids.get(i));
-        new AlertDialog.Builder(activity).setTitle(title)
-            .setMultiChoiceItems(labels.toArray(new String[0]),checked,(d,which,value)->checked[which]=value)
-            .setPositiveButton("Готово",(d,w)->{
-                for(int i=0;i<ids.size();i++)change.set(ids.get(i),checked[i]);
-            }).setNegativeButton("Отмена",null).show();
+        },null);
     }
     private FolderEditor() {}
 }

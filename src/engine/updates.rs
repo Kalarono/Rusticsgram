@@ -42,7 +42,7 @@ impl Engine {
         }
     }
 
-    fn remember_chat(&mut self, c: &V) {
+    pub(super) fn remember_chat(&mut self, c: &V) {
         let id = n(&c["id"]);
         let mut summary = chat(c);
         if let Some(bot) = self
@@ -182,6 +182,7 @@ impl Engine {
                 .unwrap_or_default(),
             "messageDocument" => s(&c["document"]["document"]["local"]["path"]),
             "messageVoiceNote" => s(&c["voice_note"]["voice"]["local"]["path"]),
+            "messageVideoNote" => s(&c["video_note"]["video"]["local"]["path"]),
             _ => return,
         };
         if let Some((owned, _)) = self.recovering.remove_entry(path) {
@@ -235,11 +236,36 @@ impl Engine {
         let extra = &u["@extra"];
         let tag = s(&extra[0]);
         let key = n(&extra[1]);
+        if tag.starts_with("globalSearch") || tag.starts_with("globalOpen") {
+            self.global_response(u);
+            return;
+        }
+        if tag == "recipientForward" {
+            self.recipient_forward_response(u);
+            return;
+        }
+        if tag == "forwardCheck"
+            && !self.recipient_forward_matches(n(&extra[3]), n(&extra[2]), &extra[5])
+        {
+            return;
+        }
+        if matches!(tag, "recipientSearch" | "recipientChat") {
+            self.recipient_response(u);
+            return;
+        }
+        if tag == "chatSearch" {
+            self.chat_search_response(u);
+            return;
+        }
+        if tag == "sharedMedia" {
+            self.shared_media_response(u);
+            return;
+        }
         if tag.starts_with("scheduled") {
             self.scheduled_response(u);
             return;
         }
-        if tag == "schedule" {
+        if matches!(tag, "schedule" | "scheduleUpload") {
             self.schedule_response(u);
             return;
         }
@@ -335,6 +361,9 @@ impl Engine {
                     return;
                 }
                 self.history.loading = false;
+                if extra[4] == true {
+                    self.chat_search.pending_jump = false;
+                }
                 self.dirty_history = true;
             }
             "download" => self.download = 0,
@@ -370,6 +399,12 @@ impl Engine {
             return;
         }
         if ty(u) == "error" {
+            if tag == "forwardCheck" {
+                self.recipient_forward_allowed(n(&extra[3]), n(&extra[2]), &extra[5]);
+            }
+            if tag == "history" && extra[4] == true && self.history.rows.is_empty() {
+                self.history_page(0);
+            }
             if matches!(tag, "deleteChoices" | "deleteConfirm" | "deleteResult")
                 && (!self.foreground
                     || key != self.generation as i64
@@ -534,6 +569,23 @@ impl Engine {
             "history" => {
                 let from = n(&extra[3]);
                 let page = array(&u["messages"]);
+                if extra[4] == true {
+                    if !page.iter().any(|m| {
+                        n(&m["id"]) == from
+                            && n(&m["chat_id"]) == self.chat
+                            && self.matches_topic(&m["topic_id"])
+                            && !self.history.deleted.contains(&from)
+                    }) {
+                        self.error("Сообщение не найдено в истории");
+                        if self.history.rows.is_empty() {
+                            self.history_page(0);
+                        }
+                        return;
+                    }
+                    self.history.rows.clear();
+                    self.history.detached = true;
+                    self.chat_search.focus = from;
+                }
                 for m in page {
                     self.put_message(m, true);
                 }
@@ -600,9 +652,7 @@ impl Engine {
                     .chats
                     .get(&self.chat)
                     .is_some_and(|chat| n(&chat["secret"]) == 0)
-                    && self.chats.get(&target).is_some_and(|chat| {
-                        n(&chat["secret"]) == 0 && chat["write"] == true && n(&chat["order"]) > 0
-                    });
+                    && self.recipient_forward_allowed(target, mid, &extra[5]);
                 if u["can_be_forwarded"] == true && allowed {
                     self.send(
                         json!({"@type":"forwardMessages","chat_id":target,"from_chat_id":self.chat,
@@ -701,6 +751,7 @@ impl Engine {
     }
     pub fn update(&mut self, u: &V) {
         let kind = ty(u);
+        self.comment_update(u);
         if matches!(
             kind,
             "updateMessageSendSucceeded" | "updateMessageSendFailed"
@@ -712,9 +763,17 @@ impl Engine {
             "updateNewMessage" | "updateMessageSendSucceeded" | "updateMessageSendFailed"
         ) && !u["message"]["scheduling_state"].is_null()
         {
+            // After a restart a pending upload can already belong to TDLib's scheduled queue.
+            let m = &u["message"];
+            if kind == "updateNewMessage" {
+                if ty(&m["sending_state"]) == "messageSendingStatePending" {
+                    self.restore_upload(m, false);
+                }
+            } else {
+                self.done_upload(n(&m["chat_id"]), n(&u["old_message_id"]));
+            }
             return;
         }
-        self.comment_update(u);
         let id = n(&u["chat_id"]);
         if s(&u["@extra"]).starts_with("rustics-call-")
             || matches!(kind, "updateCall" | "updateNewCallSignalingData")
@@ -877,6 +936,7 @@ impl Engine {
                             c["order"] = json!(main_order(&u["positions"]));
                         }
                         "updateChatPermissions" => {
+                            c["mediaOnly"] = media_only_permissions(c, &u["permissions"]);
                             c["write"] = json!(
                                 u["permissions"]["can_send_basic_messages"] == true
                                     && c["channel"] != true
@@ -1007,6 +1067,7 @@ impl Engine {
             && !self.foreground
             && !self.network_paused
             && self.uploads.is_empty()
+            && !self.scheduling_upload()
             && self.story_uploads.is_empty()
             && !self.closed
         {
@@ -1081,6 +1142,7 @@ impl Engine {
                     chat["outbox"] = topic["outbox"].clone();
                     if self.topic_read_only(topic) {
                         chat["write"] = json!(false);
+                        chat["mediaOnly"] = V::Null;
                     }
                 }
                 let rows = self.timeline();
@@ -1093,9 +1155,11 @@ impl Engine {
                     json!({"event":"history","chat":chat,"secretState":state,"keyHash":fingerprint,
                     "items":rows,"older":self.history.older,"loading":self.history.loading,
                     "detached":self.history.detached,"generation":self.generation,"topic":self.topic_id(),
+                    "focus":self.chat_search.focus,
                     "replyKeyboard":self.reply_keyboard_snapshot()}),
                 );
             }
+            self.chat_search.focus = 0;
             self.dirty_history = false;
         }
         std::mem::take(&mut self.events)

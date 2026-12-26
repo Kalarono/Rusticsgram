@@ -46,6 +46,11 @@ final class ScheduledMessages {
     void event(JSONObject e){
         long request=e.optLong("token");
         if(!current(request) || e.optLong("generation")!=generation || !dialog.isShowing())return;
+        if(e.optString("event").equals("scheduledMoveResult")){
+            host.notice(e.optBoolean("ok")?"Время отправки изменено":"Не удалось перенести отправку. Проверьте список");
+            open(generation);
+            return;
+        }
         if(e.optString("event").equals("scheduledCancelResult")){
             host.notice(e.optBoolean("ok")?"Отправка отменена":"Не удалось отменить отправку. Проверьте список");
             open(generation);
@@ -68,14 +73,28 @@ final class ScheduledMessages {
             list.setItems(labels,(d,i)->{
                 if(!current(request))return;
                 JSONObject item=items.optJSONObject(i);
-                show(new AlertDialog.Builder(host).setTitle(time(item)).setMessage(item.optString("text"))
+                AlertDialog.Builder detail=new AlertDialog.Builder(host).setTitle(time(item)).setMessage(item.optString("text"))
                     .setNegativeButton("Назад",(back,which)->{if(current(request))open(generation);})
                     .setPositiveButton("Отменить отправку",(confirm,which)->{
                         if(!current(request))return;
                         show(base().setMessage("Отмена отправки…"));
                         host.cmd("cancelScheduled","chat",room.id,"id",item.optLong("id"),
                             "generation",generation,"token",request);
-                    }));
+                    });
+                if(item.optBoolean("movable"))detail.setNeutralButton("Перенести",null);
+                show(detail);
+                if(item.optBoolean("movable")){
+                    AlertDialog original=dialog;
+                    SchedulePicker.Guard guard=()->current(request) && dialog==original && original.isShowing();
+                    original.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
+                        if(!guard.valid())return;
+                        SchedulePicker.show(host,guard,item,seconds->{
+                            show(base().setMessage("Перенос отправки…"));
+                            host.cmd("reschedule","chat",room.id,"id",item.optLong("id"),
+                                "generation",generation,"token",request,"sendAt",seconds);
+                        });
+                    });
+                }
             });
         }
         show(list);

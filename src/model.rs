@@ -186,11 +186,34 @@ pub fn preview(m: &V) -> String {
     clip(&description(&m["content"]), 100).replace(['\n', '\r'], " ")
 }
 
+// A group may prohibit text while allowing individual attachment types.
+pub fn media_only_permissions(chat: &V, permissions: &V) -> V {
+    if permissions["can_send_basic_messages"] != false
+        || chat["channel"] == true
+        || n(&chat["secret"]) != 0
+        || n(&chat["user"]) != 0
+    {
+        return V::Null;
+    }
+    let mut allowed = V::Null;
+    for (kind, flag) in [
+        ("photo", "can_send_photos"),
+        ("file", "can_send_documents"),
+        ("voice", "can_send_voice_notes"),
+        ("videoNote", "can_send_video_notes"),
+    ] {
+        if permissions[flag] == true {
+            allowed[kind] = json!(true);
+        }
+    }
+    allowed
+}
+
 pub fn chat(c: &V) -> V {
     let t = &c["type"];
     let secret = ty(t) == "chatTypeSecret";
     let last = &c["last_message"];
-    json!({
+    let mut row = json!({
         "avatar": s(&c["photo"]["minithumbnail"]["data"]),
         "avatarFile": n(&c["photo"]["small"]["id"]),
         "outbox": n(&c["last_read_outbox_message_id"]),
@@ -202,10 +225,16 @@ pub fn chat(c: &V) -> V {
         "order": main_order(&c["positions"]), "positions": c["positions"], "date": n(&last["date"]),
         "text": if secret { "Секретный чат".into() } else { preview(last) },
         "write": c["permissions"]["can_send_basic_messages"] != false && t["is_channel"] != true
-    })
+    });
+    let allowed = media_only_permissions(&row, &c["permissions"]);
+    if !allowed.is_null() {
+        row["mediaOnly"] = allowed;
+    }
+    row
 }
 
 pub fn content(row: &mut V, c: &V) {
+    row["textMessage"] = json!(ty(c) == "messageText");
     // Ephemeral media must never go through the ordinary download/viewer path.
     if row["ephemeral"] == true || c["is_secret"] == true {
         row["animatedEmoji"] = json!(false);

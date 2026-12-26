@@ -11,7 +11,6 @@ import android.view.*;
 import android.view.inputmethod.*;
 import android.widget.*;
 import org.json.*;
-import java.io.File;
 import java.util.ArrayList;
 
 import static io.rustics.gram.Native.obj;
@@ -32,10 +31,12 @@ public class MainActivity extends Activity implements Native.Listener {
     private TextView error, connection, empty;
     private Button more;
     private EditText search;
+    private Button messageSearch;
     private Ui.Rows rows;
     private ListView chatList;
     private Conversation conversation;
     private ForumTopics forum;
+    private GlobalSearch globalSearch;
     private long roomTopic;
     private Comments comments;
     private Profile profile;
@@ -47,6 +48,7 @@ public class MainActivity extends Activity implements Native.Listener {
     private JSONObject lastList;
     private LinearLayout tabs;
     private String folderTabState="";
+    Recipients recipients;
     private final String[] categories={"Все","Непрочитанные","Личные","Группы","Каналы"};
     private String lastQuery = "";
     private final Runnable find = () -> {
@@ -74,12 +76,7 @@ public class MainActivity extends Activity implements Native.Listener {
         client = Native.get(this);
         attachments = new Attachments(this);
         media = new Media(this,this::notice);
-        voice = new Voice(this,new Voice.Listener(){
-            public void ready(File file, int seconds) {
-                if (conversation != null) conversation.sendVoice(file,seconds);
-            }
-            public void error(String text) {notice(text);}
-        });
+        voice = new Voice(this);
         calls = new Calls(this,new Calls.Sink(){
             public void send(JSONObject request) {cmd("call","request",request);}
             public void error(String text) {notice(text);}
@@ -136,6 +133,8 @@ public class MainActivity extends Activity implements Native.Listener {
         if(Delivery.direct(this))Delivery.start(this);
     }
     @Override protected void onStop(){
+        if(recipients!=null)recipients.dismiss();
+        if(globalSearch!=null){globalSearch.close();globalSearch=null;}
         started=false;
         closeComments();
         closeProfile();
@@ -197,9 +196,12 @@ public class MainActivity extends Activity implements Native.Listener {
         if(conversation!=null)conversation.imeVisibility(visible);
     }
     private void reset(String name,boolean secure){
+        if(recipients!=null)recipients.dismiss();
+        if(globalSearch!=null){globalSearch.close();globalSearch=null;}
         closeComments();
         closeProfile();
         attachments.reset();
+        if(voice!=null)voice.cancel();
         lastList=null;
         main.removeCallbacks(find);
         if (conversation!=null) conversation.pause();
@@ -479,8 +481,10 @@ public class MainActivity extends Activity implements Native.Listener {
         bar.addView(ui.icon(R.drawable.ic_search,"Найти чат",()->{
             if(search.getVisibility()==View.VISIBLE) {
                 search.setText(""); search.setVisibility(View.GONE);hideKeyboard();
+                messageSearch.setVisibility(View.GONE);
             }else{
                 search.setVisibility(View.VISIBLE);search.requestFocus();
+                messageSearch.setVisibility(View.VISIBLE);
                 getSystemService(InputMethodManager.class).showSoftInput(search,InputMethodManager.SHOW_IMPLICIT);
             }
         }));
@@ -500,9 +504,21 @@ public class MainActivity extends Activity implements Native.Listener {
         search.addTextChangedListener(new Watch(){
             @Override public void afterTextChanged(Editable s) {main.removeCallbacks(find);main.postDelayed(find,250);}
         });
+        messageSearch=new Button(this);
+        messageSearch.setText("В сообщениях");
+        messageSearch.setVisibility(lastQuery.isEmpty()?View.GONE:View.VISIBLE);
+        messageSearch.setOnClickListener(v->{
+            hideKeyboard();
+            if(globalSearch!=null)globalSearch.close();
+            globalSearch=new GlobalSearch(this);
+            globalSearch.show(search.getText().toString().trim());
+        });
+        LinearLayout searchRow=ui.col();
+        searchRow.addView(search,new LinearLayout.LayoutParams(FILL,WRAP));
+        searchRow.addView(messageSearch,new LinearLayout.LayoutParams(WRAP,WRAP));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(FILL,WRAP);
         lp.setMargins(ui.dp(14),0,ui.dp(14),ui.dp(8));
-        page.addView(search,lp);
+        page.addView(searchRow,lp);
         HorizontalScrollView strip=new HorizontalScrollView(this);
         strip.setHorizontalScrollBarEnabled(false);
         tabs=ui.row();
@@ -729,7 +745,7 @@ public class MainActivity extends Activity implements Native.Listener {
     private void beginAudio(){
         if(!started || conversation==null || calls.active())return;
         if(callTarget!=0)calls.dial(callTarget);
-        else voice.start();
+        else if(conversation.canUpload("voice"))voice.start(conversation);
     }
     @Override public void onRequestPermissionsResult(int code,String[] perms,int[] results){
         super.onRequestPermissionsResult(code,perms,results);
@@ -799,6 +815,15 @@ public class MainActivity extends Activity implements Native.Listener {
         });
         if(story>0)media.onClosed=()->{if(viewed[0])cmd("hidden","chat",chat,"story",story);};
     }
+    @Override public boolean retryUpload(JSONObject event, java.io.File file){
+        String kind=event.optString("kind");
+        if(conversation==null || conversation.id!=event.optLong("chat")
+                || !conversation.sameAttachmentContext(event.optLong("generation"),event.optLong("reply"))
+                || !conversation.attachmentOptionsAllowed() || !conversation.canUpload(kind))return false;
+        notice("Не удалось запланировать отправку вложения");
+        if("voice".equals(kind))return voice.retry(file,event.optInt("duration"),conversation);
+        return attachments.retry(conversation,event,file);
+    }
     @Override public void onEvent(JSONObject e){
         if(!started || isFinishing())return;
         if("failure".equals(e.optString("event")) || ("auth".equals(e.optString("event")) &&
@@ -824,6 +849,7 @@ public class MainActivity extends Activity implements Native.Listener {
             case "me":currentName=e.optString("name");break;
             case "proxy":Toast.makeText(this,e.optBoolean("active")?"Прокси включён":"Прокси отключён",Toast.LENGTH_SHORT).show();break;
             case "chats":list(e);break;
+            case "globalSearch":if(globalSearch!=null)globalSearch.render(e);break;
             case "forum":
                 long forumChat=e.optLong("chat");
                 if(forum==null || forum.chat!=forumChat){
@@ -841,9 +867,11 @@ public class MainActivity extends Activity implements Native.Listener {
                     conversation=new Conversation(this,page,chat);
                 }
                 conversation.render(e);break;
+            case "chatSearch":case "sharedMedia":
             case "sent":case "typing":case "stickers":case "copied":case "forwardChoices":case "forwardResult":
             case "reactionChoices":case "reactionPeople":case "deleteChoices":case "stickerSets":
-            case "emojiSets":case "emojiSet":case "scheduledList":case "scheduledCancelResult":
+            case "emojiSets":case "emojiSet":case "scheduledList":case "scheduledCancelResult":case "scheduledMoveResult":
+            case "scheduledUploadResult":
                 if(conversation!=null && conversation.id==e.optLong("chat"))conversation.event(e);
                 break;
             case "inlineAnswer":
@@ -857,6 +885,7 @@ public class MainActivity extends Activity implements Native.Listener {
             case "commentThread":case "commentError":case "commentSent":case "commentPageError":
                 if(comments!=null)comments.event(e);
                 break;
+            case "recipients":Recipients.event(this,e);break;
             case "folderEditor":
                 if(screen.equals("list"))FolderEditor.show(this,e);
                 break;

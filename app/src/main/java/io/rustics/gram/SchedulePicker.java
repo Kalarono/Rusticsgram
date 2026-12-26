@@ -8,16 +8,33 @@ import java.util.Calendar;
 import java.util.Date;
 
 final class SchedulePicker {
+    interface Guard { boolean valid(); }
     interface Selection { void send(long seconds); }
+    interface Delivery { void send(boolean silent,Long sendAt); }
 
-    static void show(MainActivity host,Conversation room,Selection selection){
+    static void options(MainActivity host,Guard guard,Delivery delivery){
+        new AlertDialog.Builder(host).setNegativeButton("Отмена",null)
+            .setItems(new String[]{"Отправить без звука","Отправить позже"},(d,i)->{
+                if(!guard.valid())return;
+                if(i==0)delivery.send(true,null);
+                else show(host,guard,seconds->delivery.send(false,seconds));
+            }).show();
+    }
+
+    static void show(MainActivity host,Guard guard,Selection selection){
+        show(host,guard,null,selection);
+    }
+
+    static void show(MainActivity host,Guard guard,org.json.JSONObject item,Selection selection){
         Calendar initial=Calendar.getInstance();
         long now=initial.getTimeInMillis();
-        initial.add(Calendar.MINUTE,10);
+        long previous=item==null?0:item.optJSONObject("state").optLong("send_date");
+        if(previous>now/1000 && previous<=now/1000+367L*86400)initial.setTimeInMillis(previous*1000);
+        else initial.add(Calendar.MINUTE,10);
         DatePickerDialog date=new DatePickerDialog(host,(picker,year,month,day)->{
-            if(!host.canAttach(room))return;
+            if(!guard.valid())return;
             new TimePickerDialog(host,(clock,hour,minute)->{
-                if(!host.canAttach(room))return;
+                if(!guard.valid())return;
                 Calendar chosen=Calendar.getInstance();
                 chosen.clear();
                 chosen.setLenient(false);
@@ -29,11 +46,14 @@ final class SchedulePicker {
                     return;
                 }
                 if(!valid(host,seconds))return;
-                new AlertDialog.Builder(host).setTitle("Отправить позже?")
-                    .setMessage(label(host,seconds))
+                String message=label(host,seconds);
+                if(item!=null && item.optBoolean("grouped"))
+                    message+="\nВремя изменится и у сообщений из того же альбома или общей пересылки.";
+                new AlertDialog.Builder(host).setTitle(item==null?"Отправить позже?":"Перенести отправку?")
+                    .setMessage(message)
                     .setNegativeButton("Отмена",null)
-                    .setPositiveButton("Запланировать",(d,i)->{
-                        if(host.canAttach(room) && valid(host,seconds))selection.send(seconds);
+                    .setPositiveButton(item==null?"Запланировать":"Перенести",(d,i)->{
+                        if(guard.valid() && valid(host,seconds))selection.send(seconds);
                     }).show();
             },initial.get(Calendar.HOUR_OF_DAY),initial.get(Calendar.MINUTE),DateFormat.is24HourFormat(host)).show();
         },initial.get(Calendar.YEAR),initial.get(Calendar.MONTH),initial.get(Calendar.DAY_OF_MONTH));

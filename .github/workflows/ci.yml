@@ -1,0 +1,70 @@
+name: Rust and Android
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain and Android targets
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal \
+            --component rustfmt,clippy --target aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Check Rust
+        run: |
+          cargo fmt --check
+          cargo test --locked --lib
+          cargo clippy --locked --tests -- -D warnings
+
+      - name: Prepare Android SDK and JDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-37.0" "build-tools;35.0.0" "build-tools;36.0.0" "ndk;29.0.14206865"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+
+      - name: Fetch and verify the Android runtimes for Robolectric 4.14.1
+        shell: bash
+        run: |
+          dir="$RUNNER_TEMP/robolectric"
+          mkdir -p "$dir"
+          fetch_runtime() {
+            local version="$1" digest="$2" jar="android-all-instrumented-$1.jar"
+            local path="org/robolectric/android-all-instrumented/$version/$jar"
+            for repo in https://repo.maven.apache.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do
+              if curl --fail --silent --show-error --location --retry 2 --retry-max-time 60 \
+                --connect-timeout 10 --max-time 180 "$repo/$path" --output "$dir/$jar"; then
+                echo "$digest  $dir/$jar" | sha256sum --check
+                return
+              fi
+            done
+            return 1
+          }
+          fetch_runtime 6.0.1_r3-robolectric-r1-i7 bc9148d548ce6875f0df9aadb0535ef2e3a5a8cf385f47a5c6c4060a7aab4e75
+          fetch_runtime 14-robolectric-10818077-i7 3fdac2d463f431c6b8d83b9d0ca739e795de75fffedee648c6761bd4bd864701
+          fetch_runtime 15-robolectric-12650502-i7 33c2d7cc4186d4605269d5d411fa1818972c5b30a9f70bfbbd3d430b076af52f
+
+      - name: Test Lite and Calls
+        run: ./gradlew --stacktrace -ProbolectricDir="$RUNNER_TEMP/robolectric" :app:testLiteDebugUnitTest :app:testCallsDebugUnitTest
+
+      - name: Build preview APKs
+        run: ./gradlew --stacktrace :app:assembleLitePreview :app:assembleCallsPreview
+
+      - name: Verify both variants and both ABIs
+        run: |
+          python3 -B tools/test_verify_apks.py
+          python3 -B tools/verify_apks.py

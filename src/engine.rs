@@ -1,14 +1,18 @@
 use crate::model::*;
 use serde_json::{json, Value as V};
 use std::collections::HashMap;
+mod chat_search;
 mod comments;
 mod forum;
+mod global_search;
 mod inline;
 mod markdown;
 mod profile;
+mod recipients;
 mod reply_keyboard;
 mod schedule;
 mod scheduled_list;
+mod shared_media;
 mod sponsored;
 #[cfg(test)]
 mod tests;
@@ -38,17 +42,22 @@ pub struct Engine {
     recovering: HashMap<String, bool>,
     chat: i64,
     forum: Option<forum::Forum>,
+    global_search: global_search::GlobalSearch,
     checking_forum: bool,
     inline_pending: Option<(u64, i64, u64)>,
     inline_serial: u64,
     reply_keyboard: Option<reply_keyboard::ReplyKeyboard>,
     reply_serial: u64,
     reply_pending: bool,
-    pending_schedules: HashMap<i64, schedule::PendingSchedule>,
+    pending_schedules: HashMap<schedule::ScheduleKey, schedule::PendingSchedule>,
     scheduled_view: scheduled_list::ScheduledView,
     reply_hidden: HashMap<i64, i64>,
     comments: Option<comments::Thread>,
     history: History,
+    chat_search: chat_search::ChatSearch,
+    recipients: recipients::Recipients,
+    recipient_forward_serial: u64,
+    shared_media: shared_media::SharedMedia,
     ads: Vec<V>,
     ad_interval: usize,
     dirty_list: bool,
@@ -100,14 +109,8 @@ impl Engine {
         self.requests.push(req);
     }
     fn folder_editor(&mut self, id: i64, folder: V) {
-        let mut chats: Vec<_> = self
-            .chats
-            .values()
-            .map(|c| json!({"id":c["id"],"title":c["title"]}))
-            .collect();
-        chats.sort_by(|a, b| s(&a["title"]).cmp(s(&b["title"])));
         self.events
-            .push(json!({"event":"folderEditor","id":id,"folder":folder,"chats":chats}));
+            .push(json!({"event":"folderEditor","id":id,"folder":folder}));
     }
     fn error(&mut self, msg: &str) {
         self.events.push(json!({"event":"error","text":msg}));
@@ -123,7 +126,17 @@ impl Engine {
             "value":{"@type":"optionValueInteger","value":count},"@extra":["quiet"]}),
         );
     }
+    fn clear_transient_views(&mut self) {
+        self.global_reset();
+        self.clear_chat_search();
+        self.clear_shared_media();
+        self.scheduled_view = Default::default();
+        self.recipients = Default::default();
+    }
     fn authorize(&mut self, a: &V) {
+        if self.auth == "Ready" && ty(a) != "authorizationStateReady" {
+            self.clear_transient_views();
+        }
         self.auth = ty(a)
             .strip_prefix("authorizationState")
             .unwrap_or_default()
@@ -194,6 +207,9 @@ impl Engine {
         self.send(req);
     }
     fn leave(&mut self) {
+        self.clear_chat_search();
+        self.clear_shared_media();
+        self.global_search.pending = None;
         self.scheduled_view = Default::default();
         self.inline_pending = None;
         self.reply_keyboard = None;
@@ -280,7 +296,17 @@ impl Engine {
 
     // Finish the matching pending action even if the request never reaches TDLib.
     fn reject_send(&mut self, c: &V) {
-        if matches!(s(&c["cmd"]), "text" | "edit") {
+        if matches!(s(&c["cmd"]), "voice" | "videoNote" | "photo" | "file")
+            && c.get("sendAt").is_some()
+            && self.auth == "Ready"
+            && self.foreground
+            && self.chat != 0
+            && n(&c["chat"]) == self.chat
+            && c["generation"] == self.generation
+            && n(&c["topic"]) == self.topic_id()
+        {
+            self.events.push(schedule::upload_draft(c));
+        } else if matches!(s(&c["cmd"]), "text" | "edit") {
             self.events
                 .push(json!({"event":"sent","chat":c["chat"],"token":c["token"],"ok":false}));
         } else if matches!(
@@ -404,14 +430,10 @@ impl Engine {
         } else {
             json!({"@type":"sendMessage","chat_id":id,"topic_id":self.topic_key(),"input_message_content":input,"@extra":extra})
         };
-        if c["cmd"] == "text" && c["silent"] == true {
-            req["options"] = json!({"@type":"messageSendOptions","disable_notification":true});
-        }
-        if let Some(date) = c.get("sendAt") {
-            if !self.schedule_text(c, &mut req, n(date)) {
-                self.reject_send(c);
-                return;
-            }
+        if (c["silent"] == true || c.get("sendAt").is_some()) && !self.delivery_options(c, &mut req)
+        {
+            self.reject_send(c);
+            return;
         }
         if n(&c["reply"]) != 0 {
             req["reply_to"] = json!({"@type":"inputMessageReplyToMessage","message_id":c["reply"]});
@@ -430,7 +452,12 @@ impl Engine {
             return;
         }
         match cmd {
-            "scheduledList" | "cancelScheduled" => self.scheduled_command(c),
+            "recipientsSearch" if self.foreground => self.recipients_search(c),
+            "recipientsClose" => self.recipients_close(n(&c["session"])),
+            "globalSearch" | "globalMore" | "globalOpen" | "globalClose" => self.global_command(c),
+            "chatSearch" | "chatSearchStep" | "chatSearchClose" => self.chat_search_command(c),
+            "sharedMedia" | "sharedMediaNext" | "sharedMediaJump" | "sharedMediaClose" => self.shared_media_command(c),
+            "scheduledList" | "cancelScheduled" | "reschedule" => self.scheduled_command(c),
             "replyKeyboardPress" => self.reply_keyboard_press(c),
             "profile" if self.auth == "Ready" && self.foreground && self.chat==n(&c["chat"]) =>
                 self.profile_open(n(&c["token"])),
@@ -443,8 +470,8 @@ impl Engine {
                     self.events.push(json!({"event":"avatar","id":id,"file":file,"token":c["token"],"path":""}));
                 }
             }
-            "close" => self.send(json!({"@type":"close"})),
-            "logout" => self.send(json!({"@type":"logOut"})),
+            "close" => { self.clear_transient_views(); self.send(json!({"@type":"close"})); },
+            "logout" => { self.clear_transient_views(); self.send(json!({"@type":"logOut"})); },
             "idle" if !self.foreground && self.auth=="Ready" => self.idle_requested=true,
             "foreground" => {
                 if c["active"]==true { self.resume_network(); }
@@ -454,7 +481,7 @@ impl Engine {
                 self.foreground = c["active"]==true;
                 if self.auth=="Ready" { self.online(); self.start_inbox(); }
                 if !self.foreground {
-                    self.scheduled_view = Default::default();
+                    self.clear_transient_views();
                     self.cancel_media();
                 }
             }
@@ -694,20 +721,16 @@ impl Engine {
             }
             "forwardList" if self.foreground && self.chat!=0 && self.chat==n(&c["chat"]) && self.history.rows.contains_key(&id) => {
                 if self.chats.get(&self.chat).is_some_and(|chat| n(&chat["secret"])!=0) { self.error("Пересылка из секретного чата недоступна"); return; }
-                let mut items: Vec<_> = self.chats.values().filter(|chat| n(&chat["order"])>0 && n(&chat["secret"])==0 && chat["write"]==true).cloned().collect();
-                items.sort_by(|a,b| n(&b["order"]).cmp(&n(&a["order"])));
-                self.events.push(json!({"event":"forwardChoices","chat":self.chat,"message":id,"generation":self.generation,"items":items}));
+                self.events.push(json!({"event":"forwardChoices","chat":self.chat,"message":id,"generation":self.generation}));
             }
             "forward" if self.foreground && self.chat!=0 && self.chat==n(&c["chat"]) && self.generation as i64==n(&c["generation"]) && self.history.rows.contains_key(&id) => {
                 let target=n(&c["target"]);
                 let source_ok=self.chats.get(&self.chat).is_some_and(|chat|n(&chat["secret"])==0);
-                let target_ok=self.chats.get(&target).is_some_and(|chat|n(&chat["secret"])==0 && chat["write"]==true && n(&chat["order"])>0);
                 let row=&self.history.rows[&id];
-                if !source_ok || !target_ok || row["timed"]==true || row["ephemeral"]==true || row["pending"]==true {
+                if !source_ok || row["timed"]==true || row["ephemeral"]==true || row["pending"]==true {
                     self.error("Пересылка недоступна"); return;
                 }
-                self.send(json!({"@type":"getMessageProperties","chat_id":self.chat,"message_id":id,
-                    "@extra":["forwardCheck",self.generation,id,target,self.chat]}));
+                self.recipient_forward(target,id);
             }
             "media" if self.foreground && self.chat != 0 => {
                 self.cancel_media();

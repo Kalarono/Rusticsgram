@@ -39,7 +39,7 @@ public class ScreenTest {
         JSONObject lastInline;
         JSONObject lastBotKey;
         JSONObject lastText;
-        JSONObject scheduledList, scheduledCancel;
+        JSONObject scheduledList, scheduledCancel, rescheduled;
         boolean noPhotoPicker;
         @Override public void startActivityForResult(android.content.Intent intent,int request){
             if(noPhotoPicker && android.provider.MediaStore.ACTION_PICK_IMAGES.equals(intent.getAction())){
@@ -48,7 +48,7 @@ public class ScreenTest {
             super.startActivityForResult(intent,request);
         }
         @Override void cmd(String command,Object... fields){
-            if(command.equals("file") || command.equals("photo") || command.equals("postStory")){
+            if(command.equals("file") || command.equals("photo") || command.equals("videoNote") || command.equals("voice") || command.equals("postStory")){
                 uploads++;
                 submitted=obj(fields);
             }else if(command.startsWith("comment")){
@@ -65,6 +65,8 @@ public class ScreenTest {
                 scheduledList=obj(fields);
             }else if(command.equals("cancelScheduled")){
                 scheduledCancel=obj(fields);
+            }else if(command.equals("reschedule")){
+                rescheduled=obj(fields);
             }else if(command.equals("text")){
                 lastText=obj(fields);
                 super.cmd(command,fields);
@@ -522,6 +524,10 @@ public class ScreenTest {
         assertTrue(send.performLongClick());
         Shadow.<ShadowAlertDialog>extract(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(1);
         ShadowLooper.idleMainLooper();
+        pickTime(when);
+    }
+
+    private void pickTime(Calendar when){
         DatePickerDialog date=(DatePickerDialog)ShadowAlertDialog.getLatestAlertDialog();
         date.getDatePicker().updateDate(when.get(Calendar.YEAR),when.get(Calendar.MONTH),when.get(Calendar.DAY_OF_MONTH));
         date.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
@@ -597,8 +603,8 @@ public class ScreenTest {
         assertEquals(7,host.scheduledList.optLong("chat"));
         assertEquals(5,host.scheduledList.optLong("generation"));
         long token=host.scheduledList.optLong("token");
-        JSONObject item=obj("id",82,"text","Напомнить про встречу","state",
-            obj("@type","messageSchedulingStateSendAtDate","send_date",1900000000));
+        JSONObject item=obj("id",82,"text","Напомнить про встречу","movable",true,"state",
+            obj("@type","messageSchedulingStateSendAtDate","send_date",System.currentTimeMillis()/1000+3600));
         host.onEvent(obj("event","scheduledList","chat",7,"token",token,"generation",5,
             "ok",true,"items",new JSONArray().put(item)));
         android.app.AlertDialog list=ShadowAlertDialog.getLatestAlertDialog();
@@ -607,6 +613,28 @@ public class ScreenTest {
         ShadowLooper.idleMainLooper();
         assertNull(host.scheduledCancel);
         return ShadowAlertDialog.getLatestAlertDialog();
+    }
+
+    @Test public void reschedulingRefreshesOnlyAfterTheServerResponds(){
+        OfflineActivity host=(OfflineActivity)activity;
+        android.app.AlertDialog detail=openScheduled(host);
+        long token=host.scheduledList.optLong("token");
+        detail.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).performClick();
+        ShadowLooper.idleMainLooper();
+        Calendar when=Calendar.getInstance();
+        when.add(Calendar.DAY_OF_MONTH,2);
+        when.set(Calendar.SECOND,0);
+        pickTime(when);
+        assertNull(host.rescheduled);
+        ShadowAlertDialog.getLatestAlertDialog().getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertEquals(82,host.rescheduled.optLong("id"));
+        assertEquals(when.getTimeInMillis()/1000,host.rescheduled.optLong("sendAt"));
+        assertEquals(token,host.rescheduled.optLong("token"));
+        assertEquals(token,host.scheduledList.optLong("token"));
+        assertNull(host.scheduledCancel);
+        host.onEvent(obj("event","scheduledMoveResult","chat",7,"generation",5,"token",token,"ok",true));
+        assertNotEquals(token,host.scheduledList.optLong("token"));
     }
 
     @Test public void cancellingScheduledMessageRequiresConfirmationAndRefreshesTheList(){
@@ -623,6 +651,23 @@ public class ScreenTest {
             "generation",5,"ok",true,"items",new JSONArray()));
         assertEquals("Нет отложенных сообщений",Shadow.<ShadowAlertDialog>extract(
             ShadowAlertDialog.getLatestAlertDialog()).getMessage().toString());
+    }
+
+    @Test public void staleTimePickerCannotRescheduleAfterChangingChats(){
+        OfflineActivity host=controller.get();
+        android.app.AlertDialog detail=openScheduled(host);
+        detail.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).performClick();
+        ShadowLooper.idleMainLooper();
+        Calendar when=Calendar.getInstance();
+        when.add(Calendar.DAY_OF_YEAR,1);
+        pickTime(when);
+        android.app.AlertDialog confirm=ShadowAlertDialog.getLatestAlertDialog();
+        host.onEvent(obj("event","history","chat",obj("id",8,"title","Другой","write",true),
+            "generation",6,"items",new JSONArray()));
+        confirm.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertNull(host.rescheduled);
+        assertNull(host.scheduledCancel);
     }
 
     @Test public void scheduledConfirmationCannotCancelInAnotherChat(){
@@ -756,6 +801,206 @@ public class ScreenTest {
         ShadowLooper.idleMainLooper();
         assertEquals(0,host.uploads);
     }
+    private android.app.AlertDialog attachmentPrompt(OfflineActivity host,Conversation room,int width,int duration){
+        Attachments files=host.attachments;
+        files.offer(room);
+        android.app.AlertDialog options=ShadowAlertDialog.getLatestAlertDialog();
+        String label=duration>0?"Выбрать видеокружок":width>0?"Фото со сжатием":"Файл без изменений";
+        ListView list=options.getListView();
+        int index=0;
+        while(index<list.getCount() && !label.equals(list.getItemAtPosition(index)))index++;
+        assertTrue(label,index<list.getCount());
+        Shadow.<ShadowAlertDialog>extract(options).clickOnItem(index);
+        files.pause();
+        int ticket=ReflectionHelpers.getField(files,"generation");
+        UploadFile upload=ReflectionHelpers.callConstructor(UploadFile.class,
+            from(java.io.File.class,new java.io.File(host.getCacheDir(),"example.txt")),from(int.class,width),from(int.class,width));
+        ReflectionHelpers.setField(upload,"duration",duration);
+        ReflectionHelpers.callInstanceMethod(files,"confirm",from(int.class,ticket),from(UploadFile.class,upload),
+            from(android.graphics.Bitmap.class,null),from(String.class,"1 KB"));
+        return ShadowAlertDialog.getLatestAlertDialog();
+    }
+
+    @Config(sdk=23, qualifiers="w320dp-h640dp-mdpi")
+    @Test public void attachmentSilentSendPreservesCaptionAndGeneration(){
+        OfflineActivity host=controller.get();
+        JSONObject chat=obj("id",7,"title","Chat","user",42,"write",true);
+        host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",7));
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        android.app.AlertDialog prompt=attachmentPrompt(host,room,100,0);
+        ViewGroup custom=prompt.findViewById(android.R.id.custom);
+        android.widget.ScrollView scroll=(android.widget.ScrollView)custom.getChildAt(0);
+        ViewGroup form=(ViewGroup)scroll.getChildAt(0);
+        EditText caption=(EditText)form.getChildAt(form.getChildCount()-1);
+        caption.setText("Caption");
+        prompt.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).performClick();
+        Shadow.<ShadowAlertDialog>extract(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(0);
+        assertEquals(1,host.uploads);
+        assertTrue(host.submitted.optBoolean("silent"));
+        assertFalse(host.submitted.has("sendAt"));
+        assertEquals("Caption",host.submitted.optString("caption"));
+        assertEquals(7,host.submitted.optLong("generation"));
+        assertFalse(prompt.isShowing());
+    }
+
+    @Test public void photoOnlyGroupShowsNoTextInputAndRespectsRevocation(){
+        OfflineActivity host=controller.get();
+        JSONObject chat=obj("id",7,"title","Group","write",false,"mediaOnly",obj("photo",true));
+        host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",7));
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        assertTrue(room.canAttach());
+        android.view.View compose=ReflectionHelpers.getField(room,"compose");
+        assertEquals(View.GONE,compose.getVisibility());
+        android.widget.Button media=ReflectionHelpers.getField(room,"mediaOnlyButton");
+        assertEquals(View.VISIBLE,media.getVisibility());
+        media.performClick();
+        android.app.AlertDialog options=ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals(1,options.getListView().getCount());
+        assertEquals("Фото со сжатием",options.getListView().getItemAtPosition(0));
+        options.dismiss();
+        android.app.AlertDialog prompt=attachmentPrompt(host,room,100,0);
+        prompt.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).performClick();
+        Shadow.<ShadowAlertDialog>extract(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(0);
+        assertEquals(1,host.uploads);
+        assertTrue(host.submitted.optBoolean("silent"));
+        chat.remove("mediaOnly");
+        host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",7));
+        assertFalse(room.canAttach());
+        assertEquals(View.GONE,media.getVisibility());
+    }
+
+    @Test public void attachmentScheduleWaitsForFinalConfirmation(){
+        OfflineActivity host=controller.get();
+        JSONObject chat=obj("id",7,"title","Chat","user",42,"write",true);
+        host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",3));
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        android.app.AlertDialog prompt=attachmentPrompt(host,room,0,0);
+        prompt.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).performClick();
+        Shadow.<ShadowAlertDialog>extract(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(1);
+        Calendar when=Calendar.getInstance();
+        when.add(Calendar.DAY_OF_YEAR,1);
+        when.set(Calendar.SECOND,0);
+        pickTime(when);
+        assertEquals(0,host.uploads);
+        ShadowAlertDialog.getLatestAlertDialog().getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertEquals(1,host.uploads);
+        assertFalse(host.submitted.optBoolean("silent"));
+        assertEquals(when.getTimeInMillis()/1000,host.submitted.optLong("sendAt"));
+        assertEquals(3,host.submitted.optLong("generation"));
+    }
+
+    @Test public void recordedVoiceCanBeSentSilentlyAndCancelled() throws Exception {
+        OfflineActivity host=controller.get();
+        JSONObject chat=obj("id",7,"title","Chat","user",42,"write",true);
+        host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",1));
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        java.io.File file=new java.io.File(UploadFile.newDirectory(host),"voice.ogg");
+        try(java.io.FileOutputStream out=new java.io.FileOutputStream(file)){out.write(1);}
+        ReflectionHelpers.callInstanceMethod(host.voice,"offerRecorded",from(java.io.File.class,file),from(int.class,3),
+            from(Conversation.class,room),from(int.class,host.client.epoch()),from(long.class,1L),from(long.class,0L));
+        android.app.AlertDialog prompt=ShadowAlertDialog.getLatestAlertDialog();
+        prompt.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).performClick();
+        assertEquals(1,host.uploads);
+        assertTrue(host.submitted.optBoolean("silent"));
+        assertEquals(1,host.submitted.optLong("generation"));
+        assertTrue(file.exists());
+        UploadFile.cleanup(host,file);
+        java.io.File cancelled=new java.io.File(UploadFile.newDirectory(host),"voice.ogg");
+        try(java.io.FileOutputStream out=new java.io.FileOutputStream(cancelled)){out.write(1);}
+        ReflectionHelpers.callInstanceMethod(host.voice,"offerRecorded",from(java.io.File.class,cancelled),from(int.class,3),
+            from(Conversation.class,room),from(int.class,host.client.epoch()),from(long.class,1L),from(long.class,0L));
+        host.voice.cancel();
+        assertFalse(cancelled.exists());
+    }
+
+    @Test public void rejectedPhotoRestoresCaptionAndReplyWithoutResending() throws Exception {
+        OfflineActivity host=controller.get();
+        JSONObject chat=obj("id",7,"title","Group","write",true);
+        host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",1));
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        ReflectionHelpers.setField(room,"replyId",42L);
+        java.io.File file=new java.io.File(UploadFile.newDirectory(host),"photo.jpg");
+        try(java.io.FileOutputStream out=new java.io.FileOutputStream(file)){out.write(1);}
+        try {
+            room.sendFile(UploadFile.restore(file,"photo",80,120,0),"Черновик",false,System.currentTimeMillis()/1000+3600);
+            assertEquals(42,room.attachmentReply());
+            assertTrue(UploadFile.mark(host,file,1));
+            assertTrue(UploadFile.reclaim(host,file,1));
+            JSONObject failure=obj("event","retryUpload","kind","photo","chat",7,"generation",1,
+                "path",file.getPath(),"reply",42,"width",80,"height",120,"caption","Черновик");
+            assertTrue(host.retryUpload(failure,file));
+            assertEquals(1,host.uploads);
+            android.app.AlertDialog prompt=ShadowAlertDialog.getLatestAlertDialog();
+            prompt.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            ShadowLooper.idleMainLooper();
+            assertEquals(2,host.uploads);
+            assertEquals(file.getPath(),host.submitted.optString("file"));
+            assertEquals("Черновик",host.submitted.optString("caption"));
+            assertEquals(42,host.submitted.optLong("reply"));
+            assertEquals(80,host.submitted.optLong("width"));
+            assertEquals(120,host.submitted.optLong("height"));
+            assertEquals(0,room.attachmentReply());
+        } finally {UploadFile.cleanup(host,file);}
+    }
+
+    @Test public void failedScheduledVoiceCanBeRetriedOnlyAfterConfirmation() throws Exception {
+        OfflineActivity host=controller.get();
+        JSONObject chat=obj("id",7,"title","Chat","user",42,"write",true);
+        host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",1));
+        java.io.File file=new java.io.File(UploadFile.newDirectory(host),"voice.ogg");
+        try(java.io.FileOutputStream out=new java.io.FileOutputStream(file)){out.write(1);}
+        try {
+            assertTrue(UploadFile.mark(host,file,1));
+            assertFalse(UploadFile.reclaim(host,file,2));
+            JSONObject failure=obj("event","retryUpload","kind","voice","chat",7,"generation",1,"path",file.getPath(),"duration",3,"reply",0);
+            assertFalse(host.retryUpload(obj("chat",7,"generation",2),file));
+            assertFalse(host.retryUpload(obj("chat",8,"generation",1),file));
+            assertTrue(UploadFile.reclaim(host,file,1));
+            assertTrue(host.retryUpload(failure,file));
+            assertEquals(0,host.uploads);
+            assertFalse("released marker",new java.io.File(file.getParentFile(),".pending-1").exists());
+            assertEquals(file,ReflectionHelpers.getField(host.voice,"draft"));
+            assertTrue(file.exists());
+            android.app.AlertDialog prompt=ShadowAlertDialog.getLatestAlertDialog();
+            assertTrue(prompt.isShowing());
+            prompt.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).performClick();
+            assertEquals(1,host.uploads);
+            assertEquals(file.getPath(),host.submitted.optString("file"));
+            assertTrue(UploadFile.mark(host,file,1));
+        } finally {UploadFile.cleanup(host,file);}
+    }
+
+    @Test public void recordedVoiceOptionsRejectChangedGeneration(){
+        OfflineActivity host=controller.get();
+        JSONObject chat=obj("id",7,"title","Chat","user",42,"write",true);
+        host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",1));
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        java.io.File file=new java.io.File(host.getCacheDir(),"voice.ogg");
+        ReflectionHelpers.callInstanceMethod(host.voice,"offerRecorded",from(java.io.File.class,file),from(int.class,3),
+            from(Conversation.class,room),from(int.class,host.client.epoch()),from(long.class,1L),from(long.class,0L));
+        android.app.AlertDialog prompt=ShadowAlertDialog.getLatestAlertDialog();
+        host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",2));
+        prompt.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).performClick();
+        assertTrue(prompt.isShowing());
+        assertEquals(0,host.uploads);
+        host.voice.cancel();
+        assertFalse(prompt.isShowing());
+    }
+
+    @Test public void attachmentSilentOptionRejectsChangedGeneration(){
+        OfflineActivity host=controller.get();
+        JSONObject chat=obj("id",7,"title","Test chat","user",42,"write",true);
+        host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",1));
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        android.app.AlertDialog prompt=attachmentPrompt(host,room,0,0);
+        prompt.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).performClick();
+        android.app.AlertDialog options=ShadowAlertDialog.getLatestAlertDialog();
+        host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",2));
+        Shadow.<ShadowAlertDialog>extract(options).clickOnItem(0);
+        assertEquals(0,host.uploads);
+        assertTrue(prompt.isShowing());
+    }
     @Test public void storyRequiresCurrentEligibilityAndPositiveConfirmation(){
         OfflineActivity host=controller.get();
         host.onEvent(obj("event","auth","stage","Ready"));
@@ -814,4 +1059,56 @@ public class ScreenTest {
         assertTrue(label("Получить код").getHeight()>=48);
         assertTrue(first(EditText.class).getWidth()<=320);
     }
+    @Test public void scheduledCommentPreservesNewerDraftAndWaitsForConfirmation(){
+        OfflineActivity host=controller.get();
+        host.onEvent(obj("event","auth","stage","Ready"));
+        Comments comments=new Comments(host,-100,88);
+        long token=host.lastComment.optLong("token");
+        comments.event(obj("event","commentThread","token",token,"items",new JSONArray(),"write",true));
+        EditText draft=ReflectionHelpers.getField(comments,"draft");
+        Button send=ReflectionHelpers.getField(comments,"send");
+        draft.setText("Встречаемся завтра");
+        host.lastComment=null;
+        assertTrue(send.performLongClick());
+        Shadow.<ShadowAlertDialog>extract(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(1);
+        Calendar when=Calendar.getInstance();
+        when.add(Calendar.DAY_OF_YEAR,1);
+        when.set(Calendar.SECOND,0);
+        pickTime(when);
+        assertNull(host.lastComment);
+        ShadowAlertDialog.getLatestAlertDialog().getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertEquals(when.getTimeInMillis()/1000,host.lastComment.optLong("sendAt"));
+        assertFalse(send.isEnabled());
+        draft.setText("Другой комментарий");
+        comments.event(obj("event","commentSent","token",token,"ok",true));
+        assertEquals("Другой комментарий",draft.getText().toString());
+        assertTrue(send.isEnabled());
+        comments.close();
+    }
+
+    @Test public void commentSendOptionsKeepDraftOnFailureAndIgnoreStaleChoice(){
+        OfflineActivity host=controller.get();
+        host.onEvent(obj("event","auth","stage","Ready"));
+        Comments comments=new Comments(host,-100,88);
+        long token=host.lastComment.optLong("token");
+        comments.event(obj("event","commentThread","token",token,"items",new JSONArray(),"write",true));
+        EditText draft=ReflectionHelpers.getField(comments,"draft");
+        Button send=ReflectionHelpers.getField(comments,"send");
+        draft.setText("reply");
+        assertTrue(send.performLongClick());
+        android.app.AlertDialog options=ShadowAlertDialog.getLatestAlertDialog();
+        Shadow.<ShadowAlertDialog>extract(options).clickOnItem(0);
+        assertTrue(host.lastComment.optBoolean("silent"));
+        comments.event(obj("event","commentSent","token",token,"ok",false));
+        assertEquals("reply",draft.getText().toString());
+        assertTrue(send.performLongClick());
+        options=ShadowAlertDialog.getLatestAlertDialog();
+        draft.setText("changed");
+        host.lastComment=null;
+        Shadow.<ShadowAlertDialog>extract(options).clickOnItem(0);
+        assertNull(host.lastComment);
+        comments.close();
+    }
+
 }

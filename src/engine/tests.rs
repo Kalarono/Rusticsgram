@@ -691,12 +691,104 @@ fn scheduled(chat: i64, id: i64, date: i64) -> V {
     m
 }
 
-fn select_scheduled(e: &mut Engine, item: &V) {
+fn load_scheduled(e: &mut Engine, item: &V) {
     e.command(&json!({"cmd":"scheduledList","chat":77,"generation":e.generation,"token":9}));
     let request = e.requests.pop().unwrap();
     e.update(&json!({"@type":"messages","@extra":request["@extra"],"messages":[item]}));
+}
+
+fn select_scheduled(e: &mut Engine, item: &V) {
+    load_scheduled(e, item);
     e.command(&json!({"cmd":"cancelScheduled","chat":77,"generation":e.generation,"token":9,"id":item["id"]}));
     assert_eq!(ty(e.requests.last().unwrap()), "getMessageProperties");
+}
+
+#[test]
+fn reschedule_waits_for_permission_recheck_and_server_confirmation() {
+    let mut e = active();
+    open(&mut e, 77);
+    let date = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() + 3600;
+    let item = scheduled(77, 12, 300);
+    load_scheduled(&mut e, &item);
+    e.events.clear();
+    e.requests.clear();
+    e.command(&json!({"cmd":"reschedule","chat":77,"generation":e.generation,"token":9,"id":12,"sendAt":date}));
+    let check = e.requests.pop().unwrap();
+    assert_eq!(ty(&check), "getMessageProperties");
+    assert_eq!(check["message_id"], 12);
+    e.update(&json!({"@type":"messageProperties","@extra":check["@extra"],"can_edit_scheduling_state":true}));
+    let list = e.requests.pop().unwrap();
+    assert_eq!(ty(&list), "getChatScheduledMessages");
+    e.update(&json!({"@type":"messages","@extra":list["@extra"],"messages":[item]}));
+    let edit = e.requests.pop().unwrap();
+    assert_eq!(ty(&edit), "editMessageSchedulingState");
+    assert_eq!(edit["chat_id"], 77);
+    assert_eq!(edit["message_id"], 12);
+    assert_eq!(
+        edit["scheduling_state"],
+        json!({"@type":"messageSchedulingStateSendAtDate","send_date":date,"repeat_period":0})
+    );
+    assert!(e.events.is_empty());
+    e.update(&json!({"@type":"ok","@extra":edit["@extra"]}));
+    let result = e.events.last().unwrap();
+    assert_eq!(result["event"], "scheduledMoveResult");
+    assert_eq!(result["token"], 9);
+    assert_eq!(result["ok"], true);
+}
+
+#[test]
+fn reschedule_never_sends_immediately_or_overwrites_a_changed_message() {
+    let date = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() + 3600;
+    for case in [
+        "expired", "repeat", "video", "denied", "changed", "offline", "stale",
+    ] {
+        let mut e = active();
+        open(&mut e, 77);
+        let mut item = scheduled(77, 12, 300);
+        if case == "repeat" {
+            item["scheduling_state"]["repeat_period"] = json!(86400);
+        } else if case == "video" {
+            item["scheduling_state"]["@type"] =
+                json!("messageSchedulingStateSendWhenVideoProcessed");
+        }
+        load_scheduled(&mut e, &item);
+        e.requests.clear();
+        e.events.clear();
+        e.command(
+            &json!({"cmd":"reschedule","chat":77,"generation":e.generation,"token":9,
+            "id":12,"sendAt":if case=="expired" {0} else {date}}),
+        );
+        if !matches!(case, "expired" | "repeat" | "video") {
+            let check = e.requests.pop().unwrap();
+            assert_eq!(ty(&check), "getMessageProperties");
+            e.update(
+                &json!({"@type":"messageProperties","@extra":check["@extra"],
+                "can_be_deleted_for_all_users":true,"can_edit_scheduling_state":case!="denied"}),
+            );
+            if case != "denied" {
+                let list = e.requests.pop().unwrap();
+                if case == "changed" {
+                    item["scheduling_state"]["send_date"] = json!(301);
+                }
+                e.update(&json!({"@type":"messages","@extra":list["@extra"],"messages":[item]}));
+                if matches!(case, "offline" | "stale") {
+                    let edit = e.requests.pop().unwrap();
+                    assert_eq!(ty(&edit), "editMessageSchedulingState");
+                    if case == "stale" {
+                        open(&mut e, 55);
+                        e.update(&json!({"@type":"ok","@extra":edit["@extra"]}));
+                        assert!(!e.events.iter().any(|v| v["event"] == "scheduledMoveResult"));
+                        continue;
+                    }
+                    e.update(&json!({"@type":"error","code":500,"@extra":edit["@extra"]}));
+                }
+            }
+        }
+        assert!(e.requests.is_empty(), "{case}");
+        let result = e.events.last().unwrap();
+        assert_eq!(result["event"], "scheduledMoveResult");
+        assert_eq!(result["ok"], false, "{case}");
+    }
 }
 
 #[test]
@@ -873,6 +965,151 @@ fn failed_schedule_matches_the_local_message_even_if_updates_arrive_first() {
         .iter()
         .any(|v| v["event"] == "sent" && v["token"] == 73 && v["ok"] == false));
     assert!(e.history.rows.is_empty());
+}
+
+#[test]
+fn scheduled_uploads_keep_the_file_until_the_server_decides() {
+    let date = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() + 3600;
+    for (kind, ok, early) in [
+        ("photo", true, false),
+        ("file", false, false),
+        ("voice", true, true),
+        ("videoNote", false, true),
+    ] {
+        let mut e = active();
+        open(&mut e, 77);
+        e.requests.clear();
+        e.events.clear();
+        e.command(&json!({"cmd":kind,"chat":77,"generation":e.generation,"reply":14,
+            "file":"copy","duration":5,"length":240,"caption":"caption","silent":true,"sendAt":date}));
+        let req = e.requests.pop().expect("upload request");
+        assert_eq!(ty(&req), "sendMessage");
+        assert_eq!(req["reply_to"]["message_id"], 14);
+        assert_eq!(req["options"]["disable_notification"], true);
+        assert_eq!(req["options"]["scheduling_state"]["send_date"], date);
+        let mut pending = scheduled(77, 50, date as i64);
+        pending["@extra"] = req["@extra"].clone();
+        pending["sending_state"] = json!({"@type":"messageSendingStatePending"});
+        let result = json!({"@type":if ok {"updateMessageSendSucceeded"}else{"updateMessageSendFailed"},
+            "old_message_id":50,"message":scheduled(77,51,date as i64)});
+        if early {
+            e.update(&result);
+        } else {
+            e.update(&pending);
+        }
+        assert!(!e.events.iter().any(|v| v["event"] == "cleanup"));
+        if early {
+            e.update(&pending);
+        } else {
+            e.update(&result);
+        }
+        let mut actions = e.events.iter().filter(|v| v["path"] == "copy");
+        let action = actions.next().unwrap();
+        assert_eq!(action["event"], if ok { "cleanup" } else { "retryUpload" });
+        if !ok {
+            assert_eq!(action["kind"], kind);
+            assert_eq!(action["reply"], 14);
+            assert_eq!(action["caption"], "caption");
+        }
+        assert!(actions.next().is_none());
+        assert!(e.history.rows.is_empty());
+        assert!(e.uploads.is_empty() && e.pending_schedules.is_empty());
+    }
+}
+
+#[test]
+fn media_only_group_can_schedule_photos_but_cannot_send_text_or_revoked_media() {
+    let mut e = active();
+    open(&mut e, 77);
+    e.requests.clear();
+    let perms = json!({"can_send_basic_messages":false,"can_send_photos":true});
+    let row = chat(&json!({"id":77,"type":{"@type":"chatTypeBasicGroup"},"permissions":perms}));
+    assert_eq!(row["write"], false);
+    assert_eq!(row["mediaOnly"]["photo"], true);
+    e.chats.insert(77, row);
+    let channel = chat(
+        &json!({"id":77,"type":{"@type":"chatTypeSupergroup","is_channel":true},"permissions":perms}),
+    );
+    assert!(channel["mediaOnly"].is_null());
+    e.update(&json!({"@type":"updateChatPermissions","chat_id":77,"permissions":perms}));
+    let date = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() + 3600;
+    let photo = json!({"cmd":"photo","chat":77,"generation":e.generation,"file":"photo",
+        "width":10,"height":10,"silent":true,"sendAt":date});
+    e.command(&photo);
+    let req = e.requests.pop().unwrap();
+    assert_eq!(req["options"]["disable_notification"], true);
+    assert_eq!(req["options"]["scheduling_state"]["send_date"], date);
+    e.command(&json!({"cmd":"text","chat":77,"text":"no","silent":true}));
+    e.command(
+        &json!({"cmd":"file","chat":77,"generation":e.generation,"file":"doc","silent":true}),
+    );
+    assert!(e.requests.is_empty());
+    e.update(&json!({"@type":"updateChatPermissions","chat_id":77,"permissions":{"can_send_basic_messages":false}}));
+    assert!(e.chats[&77]["mediaOnly"].is_null());
+    e.command(
+        &json!({"cmd":"photo","chat":77,"generation":e.generation,"file":"second","silent":true}),
+    );
+    assert!(e.requests.is_empty());
+}
+
+#[test]
+fn failed_scheduled_voice_returns_to_the_same_conversation_only() {
+    let date = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() + 3600;
+    for changed in [false, true] {
+        let mut e = active();
+        open(&mut e, 77);
+        e.command(&json!({"cmd":"voice","chat":77,"generation":e.generation,
+            "file":"voice.ogg","duration":5,"reply":14,"sendAt":date}));
+        let req = e.requests.pop().unwrap();
+        if changed {
+            open(&mut e, 55);
+        }
+        e.events.clear();
+        e.update(&json!({"@type":"error","code":400,"@extra":req["@extra"]}));
+        assert_eq!(e.events.iter().any(|e| e["event"] == "cleanup"), changed);
+        let retry = e.events.iter().find(|e| e["event"] == "retryUpload");
+        assert_eq!(retry.is_some(), !changed);
+        if let Some(event) = retry {
+            assert_eq!(event["path"], "voice.ogg");
+            assert_eq!(event["duration"], 5);
+            assert_eq!(event["reply"], 14);
+        }
+    }
+}
+
+#[test]
+fn upload_options_reject_stale_secret_and_invalid_requests_without_fallback() {
+    let mut e = active();
+    open(&mut e, 77);
+    e.requests.clear();
+    let date = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() + 3600;
+    let c = json!({"cmd":"file","chat":77,"generation":e.generation,"file":"copy","silent":true});
+    e.command(&c);
+    let req = e.requests.pop().unwrap();
+    assert_eq!(req["options"]["disable_notification"], true);
+    assert!(req["options"].get("scheduling_state").is_none());
+    assert_eq!(req["@extra"][0], "upload");
+    for field in ["generation", "sendAt", "topic", "secret"] {
+        let mut bad = c.clone();
+        match field {
+            "generation" => bad["generation"] = json!(e.generation + 1),
+            "sendAt" => bad["sendAt"] = json!(date + 368 * 86400),
+            "topic" => bad["topic"] = json!(7),
+            _ => e.chats.get_mut(&77).unwrap()["secret"] = json!(1),
+        }
+        e.events.clear();
+        e.command(&bad);
+        assert!(e.requests.is_empty());
+        let expected = if field == "sendAt" {
+            "retryUpload"
+        } else {
+            "cleanup"
+        };
+        assert!(e
+            .events
+            .iter()
+            .any(|v| v["event"] == expected && v["path"] == "copy"));
+    }
 }
 
 #[test]
