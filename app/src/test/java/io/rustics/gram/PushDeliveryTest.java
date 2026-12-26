@@ -109,7 +109,9 @@ public class PushDeliveryTest {
         seed();
         prefs.edit().putString("push.app",Push.EMBEDDED).apply();
         ReflectionHelpers.callStaticMethod(Push.class,"checkFailed",
-                from(Context.class,app),from(String.class,"old-revision"),from(String.class,"Timeout"));
+                from(Context.class,app),from(String.class,"old-revision"),
+                from(Push.Status.class,Push.Status.TEST_TIMEOUT));
+        assertEquals(Push.Status.TEST_TIMEOUT.text(),Push.statusText(app,""));
         assertFalse(prefs.contains("push.endpoint"));
         receiver.onReceive(app,new Intent(Push.CONNECTOR+"REGISTRATION_FAILED")
                 .putExtra("token","old-token").putExtra("reason","NETWORK"));
