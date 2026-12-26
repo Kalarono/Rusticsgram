@@ -1039,10 +1039,18 @@ public class ScreenTest {
         files.checkStory();
         long token=ReflectionHelpers.getField(files,"checkToken");
         ShadowActivity shadow=Shadow.extract(host);
+        android.app.AlertDialog previous=ShadowAlertDialog.getLatestAlertDialog();
         host.onEvent(obj("event","pickStory","token",token+1,"owner",42));
+        assertSame(previous,ShadowAlertDialog.getLatestAlertDialog());
         assertNull(shadow.getNextStartedActivityForResult());
         host.onEvent(obj("event","pickStory","token",token,"owner",42));
+        android.app.AlertDialog choices=ShadowAlertDialog.getLatestAlertDialog();
+        assertNotSame(previous,choices);
+        assertEquals("Фото",choices.getListView().getItemAtPosition(0));
+        assertNull(shadow.getNextStartedActivityForResult());
+        Shadow.<ShadowAlertDialog>extract(choices).clickOnItem(0);
         ShadowActivity.IntentForResult picker=shadow.getNextStartedActivityForResult();
+        assertNotNull(picker);
         assertEquals("image/*",picker.intent.getType());
         files.pause();
         int ticket=ReflectionHelpers.getField(files,"generation");

@@ -473,6 +473,9 @@ pub fn content(row: &mut V, c: &V) {
     });
     // Ephemeral media must never go through the ordinary download/viewer path.
     if row["ephemeral"] == true || c["is_secret"] == true {
+        row["ephemeral"] = json!(true);
+        row["secretMedia"] = V::Null;
+        row["inlineKeyboard"] = V::Null;
         row["reply"] = V::Null;
         row["animatedEmoji"] = json!(false);
         row["text"] = json!("Исчезающее сообщение · просмотр пока недоступен");

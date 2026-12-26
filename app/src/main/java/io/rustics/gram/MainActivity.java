@@ -27,6 +27,7 @@ public class MainActivity extends Activity implements Native.Listener {
     Calls calls;
     Voice voice;
     Media media;
+    private JSONObject displayedSource;
     Attachments attachments;
     final MessageCards.Picker cardPicker=new MessageCards.Picker();
     final Handler main = new Handler(Looper.getMainLooper());
@@ -156,6 +157,10 @@ public class MainActivity extends Activity implements Native.Listener {
     void connect(){
         client.attach(this);
         if(Delivery.direct(this))Delivery.start(this);
+    }
+    @Override protected void onPause(){
+        if(conversation!=null)conversation.closeSecret();
+        super.onPause();
     }
     @Override protected void onStop(){
         cache.close();
@@ -552,7 +557,7 @@ public class MainActivity extends Activity implements Native.Listener {
         bar.addView(ui.icon(R.drawable.ic_bell,"Уведомления и звонки",this::toggleAlerts));
         bar.addView(ui.icon(R.drawable.ic_story,"Истории",()->
                 new AlertDialog.Builder(this).setTitle("Истории")
-                    .setItems(new String[]{"Посмотреть истории","Добавить фото"},(d,i)->{
+                    .setItems(new String[]{"Посмотреть истории","Добавить историю"},(d,i)->{
                         if(i==0){wantStories=true;cmd("stories");}else attachments.checkStory();
                     }).show()));
         bar.addView(ui.icon(R.drawable.ic_search,"Найти чат",()->{
@@ -894,9 +899,20 @@ public class MainActivity extends Activity implements Native.Listener {
     private void endDownload(){
         if(downloading!=null){downloading.dismiss();downloading=null;}
     }
+    private boolean ordinarySource(Conversation room,JSONObject source){
+        if(room==null || !showsConversation(room) || room.id!=source.optLong("chat")
+                || room.attachmentGeneration()!=source.optLong("generation")
+                || room.attachmentTopic()!=source.optLong("topic"))return false;
+        JSONObject row=room.currentItem(source.optLong("message"));
+        return row!=null && !row.optBoolean("ephemeral") && !row.optBoolean("timed");
+    }
+    void checkMedia(Conversation room){
+        if(displayedSource!=null && !ordinarySource(room,displayedSource))media.close();
+    }
     private void viewMedia(JSONObject e){
         endDownload();
         JSONObject src=e.optJSONObject("source");
+        if(src==null || (src.optLong("story")==0 && !ordinarySource(conversation,src)))return;
         if(e.optString("kind").equals("document")){
             if(conversation!=null && conversation.id==src.optLong("chat"))
                 attachments.save(e,conversation);
@@ -910,6 +926,10 @@ public class MainActivity extends Activity implements Native.Listener {
             cmd("shown","chat",chat,"message",src.optLong("message"),"story",story);
         });
         if(story>0)media.onClosed=()->{if(viewed[0])cmd("hidden","chat",chat,"story",story);};
+        else{
+            displayedSource=src;
+            media.onClosed=()->displayedSource=null;
+        }
     }
     @Override public boolean retryUpload(JSONObject event, java.io.File file){
         String kind=event.optString("kind");
@@ -973,7 +993,7 @@ public class MainActivity extends Activity implements Native.Listener {
                     conversation=new Conversation(this,page,chat);
                 }
                 conversation.render(e);break;
-            case "chatSearch":case "sharedMedia":case "selectionResult":case "selectionDeleteChoices":
+            case "secretMedia":case "chatSearch":case "sharedMedia":case "selectionResult":case "selectionDeleteChoices":
             case "sent":case "typing":case "stickers":case "copied":case "forwardChoices":case "forwardResult":
             case "reactionChoices":case "reactionPeople":case "deleteChoices":case "stickerSets":
             case "emojiSets":case "emojiSet":case "scheduledList":case "scheduledCancelResult":case "scheduledMoveResult":
@@ -1000,6 +1020,7 @@ public class MainActivity extends Activity implements Native.Listener {
                 break;
             case "call":
                 calls.update(e.optJSONObject("value"));
+                if(calls.active() && conversation!=null)conversation.closeSecret();
                 if(calls.active())MusicService.pauseForOtherAudio();
                 break;
             case "pickStory":attachments.storyAllowed(e);break;

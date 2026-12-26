@@ -166,6 +166,12 @@ impl Engine {
                         .filter(|id| self.music.files.contains_key(id)),
                 );
             }
+            "updateMessageEphemeralContent" if !u["ephemeral_content"].is_null() => {
+                let id = n(&u["message_id"]);
+                if self.music.files.contains_key(&id) {
+                    removed.push(id);
+                }
+            }
             "updateMessageContent" => {
                 let id = n(&u["message_id"]);
                 let content = &u["new_content"];
@@ -192,6 +198,10 @@ impl Engine {
             _ => return,
         }
         if removed.contains(&self.music.current) {
+            self.events.retain(|e| {
+                e["session"] != session
+                    || !matches!(s(&e["event"]), "musicQueue" | "musicFile" | "musicCaption")
+            });
             self.stop_music();
             self.events
                 .push(json!({"event":"musicStopped","session":session}));
@@ -445,6 +455,8 @@ mod tests {
     fn music_stops_when_protected_or_deleted_even_while_visiting_another_chat() {
         for update in [
             json!({"@type":"updateChatHasProtectedContent","chat_id":77,"has_protected_content":true}),
+            json!({"@type":"updateMessageEphemeralContent","chat_id":77,"message_id":2,
+                "ephemeral_content":{"can_be_saved":false}}),
             json!({"@type":"updateDeleteMessages","chat_id":77,"message_ids":[3,2],"is_permanent":true}),
             json!({"@type":"updateMessageContent","chat_id":77,"message_id":2,
                 "new_content":{"@type":"messageAudio","audio":{"audio":{"id":1000}}}}),

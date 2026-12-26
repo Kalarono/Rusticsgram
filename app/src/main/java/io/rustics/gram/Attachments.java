@@ -22,24 +22,33 @@ import static io.rustics.gram.Ui.*;
 
 /** A selection belongs to one screen and account. A picker result never sends anything. */
 final class Attachments {
-    private static final int PHOTO=101, FILE=102, STORY=103, SAVE=104, VIDEO=105, CAMERA=106;
+    private static final int PHOTO=101, FILE=102, STORY=103, SAVE=104, VIDEO=105, CAMERA=106, STORY_VIDEO=107;
     private final MainActivity host;
     private final Context app;
     private final Ui ui;
+    private final StoryVideoEncoder.Backend storyEncoder;
     private Conversation room;
     private int generation, epoch, picker;
     private long owner, checkToken;
+    private int checkEpoch;
     private AlertDialog dialog;
     private JSONObject document;
     private Uri destination;
     private long exportTicket;
     private Runnable cancelVideo;
     private File videoInput, videoOutput;
+    private StoryVideoEncoder.Export storyJob;
+    private File storyOutput;
+    private AlertDialog storyPlayer;
     private AlbumPicker album;
     Attachments(MainActivity host){
+        this(host,StoryVideoEncoder.DEFAULT);
+    }
+    Attachments(MainActivity host,StoryVideoEncoder.Backend storyEncoder){
         this.host=host;
         app=host.getApplicationContext();
         ui=host.ui;
+        this.storyEncoder=storyEncoder;
     }
     void offer(Conversation target){
         if(!host.canAttach(target))return;
@@ -83,12 +92,21 @@ final class Attachments {
     void checkStory(){
         if(!host.canAttach(null))return;
         checkToken=SystemClock.elapsedRealtimeNanos();
+        checkEpoch=host.client.epoch();
         host.cmd("checkStory","token",checkToken);
     }
     void storyAllowed(JSONObject e){
-        if(checkToken==0 || e.optLong("token")!=checkToken || !host.canAttach(null))return;
+        if(checkToken==0 || e.optLong("token")!=checkToken || checkEpoch!=host.client.epoch() || !host.canAttach(null))return;
         checkToken=0;
-        if(e.optLong("owner")>0)choose(STORY,null,e.optLong("owner"));
+        long author=e.optLong("owner");
+        if(author<=0)return;
+        int account=checkEpoch;
+        dialog=new AlertDialog.Builder(host).setTitle("Новая история")
+                .setItems(new String[]{"Фото","Видео"},(d,i)->{
+                    if(account==host.client.epoch() && host.canAttach(null))choose(i==0?STORY:STORY_VIDEO,null,author);
+                }).create();
+        dialog.setOnDismissListener(d->{if(dialog==d)dialog=null;});
+        dialog.show();
     }
     private void choose(int code,Conversation target,long author){
         reset();
@@ -100,7 +118,7 @@ final class Attachments {
                 .putExtra(android.provider.MediaStore.EXTRA_DURATION_LIMIT,60)
                 .putExtra(android.provider.MediaStore.EXTRA_SIZE_LIMIT,32L*1024*1024)
                 : new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType(code==FILE?"*/*":code==VIDEO?"video/*":"image/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                .setType(code==FILE?"*/*":code==VIDEO || code==STORY_VIDEO?"video/*":"image/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         if(code==PHOTO || code==STORY){
             Intent photoPicker=new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType("image/*")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -122,6 +140,9 @@ final class Attachments {
         generation++;
         if(album!=null){album.cancel();album=null;}
         if(cancelVideo!=null){cancelVideo.run();cancelVideo=null;}
+        if(storyJob!=null){storyJob.cancel();storyJob=null;}
+        if(storyOutput!=null){discardFile(storyOutput);storyOutput=null;}
+        if(storyPlayer!=null){storyPlayer.dismiss();storyPlayer=null;}
         if(videoInput!=null){discardFile(videoInput);videoInput=null;}
         if(videoOutput!=null){discardFile(videoOutput);videoOutput=null;}
         room=null;
@@ -155,6 +176,7 @@ final class Attachments {
             if(camera)host.notice("Запись отменена или камера не вернула видео");
             return;
         }
+        if(code==STORY_VIDEO){prepareStoryVideo(ticket,uri);return;}
         dialog=new AlertDialog.Builder(host).setMessage("Подготовка вложения…")
                 .setNegativeButton("Отмена",(d,w)->reset()).setOnCancelListener(d->reset()).show();
         Media.DECODER.execute(()->{
@@ -226,9 +248,84 @@ final class Attachments {
         });
     }
     private void discard(UploadFile upload){
-        Media.DECODER.execute(()->UploadFile.cleanup(app,upload.file));
+        discardFile(upload.file);
     }
-    private void discardFile(File file){ Media.DECODER.execute(()->UploadFile.cleanup(app,file)); }
+    private void discardFile(File file){ Media.DECODER.execute(()->UploadFile.discardDraft(app,file)); }
+
+    private void prepareStoryVideo(int ticket,Uri uri){
+        if(!"content".equals(uri.getScheme())){reset();host.notice("Видео недоступно");return;}
+        ProgressBar progress=new ProgressBar(host,null,android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(100);progress.setIndeterminate(true);
+        dialog=new AlertDialog.Builder(host).setTitle("Подготовка видеоистории")
+                .setView(progress).setNegativeButton("Отмена",(d,w)->reset())
+                .setOnCancelListener(d->reset()).show();
+        // The document is read directly through its URI, without copying the source.
+        Media.DECODER.execute(()->{
+            boolean sizeAllowed=true;
+            try(android.database.Cursor cursor=app.getContentResolver().query(uri,
+                    new String[]{android.provider.OpenableColumns.SIZE},null,null,null)){
+                if(cursor!=null && cursor.moveToFirst() && !cursor.isNull(0))
+                    sizeAllowed=cursor.getLong(0)<=512L*1024*1024;
+            }catch(RuntimeException ignored){}
+            boolean allowed=sizeAllowed;
+            host.main.post(()->{
+                if(!valid(ticket))return;
+                if(!allowed){reset();host.notice("Исходное видео больше 512 МиБ");return;}
+                try{
+                    File output=new File(UploadFile.newDirectory(app),"story.mp4");
+                    storyOutput=output;
+                    if(output.getParentFile().getUsableSpace()<StoryVideoSpec.MAX_BYTES+4L*1024*1024)
+                        throw new IOException("Недостаточно места");
+                    storyJob=storyEncoder.start(app,uri,output,new StoryVideoEncoder.Listener(){
+                        @Override public void progress(int percent){
+                            if(ticket==generation && storyOutput==output){progress.setIndeterminate(false);progress.setProgress(percent);}
+                        }
+                        @Override public void done(boolean success){
+                            if(ticket!=generation || storyOutput!=output)return;
+                            storyJob=null;
+                            if(!success || !valid(ticket)){
+                                reset();host.notice("Не удалось подготовить видео в HEVC 720×1280 до 60 секунд и 32 МиБ");return;
+                            }
+                            verifyStoryVideo(ticket,output);
+                        }
+                    });
+                }catch(IOException | RuntimeException e){
+                    reset();host.notice("Не удалось подготовить видео. Проверьте свободное место и поддержку HEVC");
+                }
+            });
+        });
+    }
+
+    private void verifyStoryVideo(int ticket,File output){
+        Media.DECODER.execute(()->{
+            StoryVideoEncoder.Info info=null;
+            try{info=storyEncoder.inspect(output);}catch(IOException | RuntimeException | OutOfMemoryError ignored){}
+            StoryVideoEncoder.Info checked=info;
+            host.main.post(()->{
+                if(storyOutput==output)storyOutput=null;
+                if(!valid(ticket)){if(ticket==generation)reset();discardFile(output);return;}
+                if(checked==null){discardFile(output);reset();host.notice("Видео не соответствует формату истории");return;}
+                UploadFile upload=UploadFile.restore(output,"file",StoryVideoSpec.WIDTH,StoryVideoSpec.HEIGHT,0);
+                confirm(ticket,upload,checked.preview,Formatter.formatFileSize(app,output.length()),"",checked);
+            });
+        });
+    }
+
+    private void playStory(File file){
+        if(storyPlayer!=null)return;
+        VideoView video=new VideoView(host);
+        MediaController controls=new MediaController(host);
+        controls.setAnchorView(video);video.setMediaController(controls);
+        video.setVideoPath(file.getAbsolutePath());
+        video.setOnErrorListener((mp,what,extra)->{host.notice("Не удалось воспроизвести видео");return true;});
+        AlertDialog player=new AlertDialog.Builder(host).setTitle("Предпросмотр видео")
+                .setView(video).setPositiveButton("Закрыть",null).create();
+        storyPlayer=player;
+        player.setOnDismissListener(d->{video.stopPlayback();if(storyPlayer==d)storyPlayer=null;});
+        player.show();
+        if(player.getWindow()!=null)player.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        video.start();
+    }
     private void encodeVideo(int ticket,UploadFile input){
         if(!valid(ticket)){discard(input);return;}
         try {
@@ -273,6 +370,10 @@ final class Attachments {
         confirm(ticket,upload,preview,size,"");
     }
     private void confirm(int ticket,UploadFile upload,Bitmap preview,String size,String initialCaption){
+        confirm(ticket,upload,preview,size,initialCaption,null);
+    }
+    private void confirm(int ticket,UploadFile upload,Bitmap preview,String size,String initialCaption,
+                         StoryVideoEncoder.Info storyVideo){
         if(!valid(ticket)){
             if(ticket==generation)reset();
             discard(upload);
@@ -301,7 +402,14 @@ final class Attachments {
                 form.addView(image,circle);
             } else form.addView(image,FILL,ui.dp(story?260:180));
         }
-        form.addView(ui.text((upload.duration>0?"Видеокружок · "+upload.duration+" с":preview==null?upload.file.getName():"Фото")+" · "+size,14,ui.muted,false));
+        if(storyVideo!=null){
+            form.addView(ui.text("До 60 секунд · кадрирование по центру",13,ui.muted,false));
+            Button play=ui.button("Воспроизвести видео",false,()->playStory(upload.file));
+            form.addView(play,FILL,WRAP);
+        }
+        String description=storyVideo!=null?"Видео · "+String.format(java.util.Locale.getDefault(),"%.2f",storyVideo.duration)+" с":
+                upload.duration>0?"Видеокружок · "+upload.duration+" с":preview==null?upload.file.getName():"Фото";
+        form.addView(ui.text(description+" · "+size,14,ui.muted,false));
         if(upload.duration>0)form.addView(ui.text("Центр кадра обрезан до круга; использованы первые 60 секунд.",13,ui.muted,false));
         ui.gap(form,12);
         EditText caption=ui.field("Подпись",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,story?200:1024);
@@ -319,7 +427,9 @@ final class Attachments {
             if(!story && !target.canUpload(kind)){host.notice("Этот тип вложения больше недоступен");return;}
             submitted[0]=true;
             String text=caption.getText().toString();
-            if(story)host.cmd("postStory","owner",owner,"file",upload.file.getPath(),"caption",text);
+            if(storyVideo!=null)host.cmd("postStory","owner",owner,"file",upload.file.getPath(),"caption",text,
+                    "storyKind","video","duration",storyVideo.duration,"animation",storyVideo.animation);
+            else if(story)host.cmd("postStory","owner",owner,"file",upload.file.getPath(),"caption",text);
             else if(upload.duration>0)target.sendVideoNote(upload,silent,when);
             else target.sendFile(upload,text,silent,when);
         };

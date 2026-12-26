@@ -197,6 +197,7 @@ impl Engine {
             _ => "",
         };
         let mut row = message(m, name);
+        self.mark_secret_media(&mut row, m);
         if !row["media"].is_null()
             && m["can_be_saved"] == true
             && m["auto_delete_in"].as_f64().unwrap_or_default() == 0.0
@@ -232,6 +233,7 @@ impl Engine {
                 .unwrap_or_default(),
             "messageDocument" => s(&c["document"]["document"]["local"]["path"]),
             "messageVideo" => s(&c["video"]["video"]["local"]["path"]),
+            "storyContentVideo" => s(&c["video"]["video"]["local"]["path"]),
             "messageVoiceNote" => s(&c["voice_note"]["voice"]["local"]["path"]),
             "messageVideoNote" => s(&c["video_note"]["video"]["local"]["path"]),
             _ => return,
@@ -250,6 +252,26 @@ impl Engine {
         self.albums.finished(chat, id);
         if let Some(path) = self.uploads.remove(&(chat, id)) {
             self.events.push(json!({"event":"cleanup","path":path}));
+        }
+    }
+    fn finish_story_post(&mut self, owner: i64, path: String, ok: bool) {
+        self.events.push(json!({"event":"cleanup","path":path}));
+        if self.auth == "Ready" && self.me == owner {
+            if ok {
+                self.events.push(json!({"event":"storyPosted"}));
+            } else {
+                self.error("Telegram не смог опубликовать историю");
+            }
+        }
+    }
+    fn clear_early_story_results(&mut self, owner: i64) {
+        if !self
+            .story_requests
+            .values()
+            .any(|&pending| pending == owner)
+        {
+            self.early_story_results
+                .retain(|&(poster, _), _| poster != owner);
         }
     }
     fn td_error(&mut self, u: &V, tag: &str) {
@@ -290,6 +312,35 @@ impl Engine {
         }
         let extra = &u["@extra"];
         let tag = s(&extra[0]);
+        if tag == "posted" {
+            if self.story_requests.get(s(&extra[2])) != Some(&n(&extra[1])) {
+                return;
+            }
+            self.story_requests.remove(s(&extra[2]));
+            if ty(u) == "error" {
+                self.clear_early_story_results(n(&extra[1]));
+            }
+        }
+        if matches!(tag, "storySelf" | "canPost")
+            && (!self.foreground
+                || self.auth != "Ready"
+                || self.chat != 0
+                || self.me <= 0
+                || extra[1] != self.generation)
+        {
+            return;
+        }
+        // A failed post no longer belongs to the account currently shown. Its
+        // local draft can be released without surfacing an error in the new account.
+        if tag == "posted" && ty(u) == "error" && (self.auth != "Ready" || self.me != n(&extra[1]))
+        {
+            self.events.push(json!({"event":"cleanup","path":extra[2]}));
+            return;
+        }
+        if tag == "secretMedia" {
+            self.secret_media_result(u);
+            return;
+        }
         if matches!(tag, "proxy" | "noProxy") && ty(u) == "error" {
             self.diagnostics_proxy_error(u);
             return;
@@ -700,13 +751,16 @@ impl Engine {
                 _ => self.error("Сейчас Telegram не разрешает публиковать новые истории"),
             },
             "posted" => {
-                if u["is_being_posted"] == true {
-                    self.story_uploads
-                        .insert((key, n(&u["id"])), s(&extra[2]).into());
+                let id = n(&u["id"]);
+                let path = s(&extra[2]).to_owned();
+                if let Some(ok) = self.early_story_results.remove(&(key, id)) {
+                    self.finish_story_post(key, path, ok);
+                } else if u["is_being_posted"] == true && id > 0 {
+                    self.story_uploads.insert((key, id), path);
                 } else {
-                    self.events.push(json!({"event":"cleanup","path":extra[2]}));
-                    self.events.push(json!({"event":"storyPosted"}));
+                    self.finish_story_post(key, path, id > 0);
                 }
+                self.clear_early_story_results(key);
             }
             "public" => {
                 self.results = vec![n(&u["id"])];
@@ -845,10 +899,7 @@ impl Engine {
             "saveCheck" => {
                 let mid = n(&extra[2]);
                 let info = self.history.rows.get(&mid).map(|row| &row["media"]);
-                if !self.foreground
-                    || u["can_be_saved"] != true
-                    || !info.is_some_and(|v| v["kind"] == "document" && v["file"] == extra[3])
-                {
+                if u["can_be_saved"] != true || !self.can_export_document(mid, &extra[3]) {
                     self.error("Сохранение этого файла недоступно");
                 } else if extra[4].is_null() {
                     let file = info.unwrap();
@@ -870,7 +921,18 @@ impl Engine {
                 }
                 let mid = n(&src["message"]);
                 let row = self.history.rows.get(&mid);
-                if mid != 0 && (src["chat"] != self.chat || row.is_none()) {
+                if info["kind"] == "document"
+                    && (src["generation"] != self.generation
+                        || n(&src["chat"]) != self.chat
+                        || n(&src["topic"]) != self.topic_id()
+                        || !self.can_export_document(mid, &info["file"])
+                        || ty(u) != "file"
+                        || u["id"] != info["file"])
+                {
+                    self.events.push(json!({"event":"mediaCancelled"}));
+                    return;
+                }
+                if !self.ordinary_source_allowed(src) {
                     self.events.push(json!({"event":"mediaCancelled"}));
                     return;
                 }
@@ -936,7 +998,7 @@ impl Engine {
                     .push(json!({"event":if tag=="emojiSet" {"emojiSet"} else {"stickers"},"items":list,"chat":self.chat,"generation":self.generation}));
             }
             "openCustomEmoji" => {
-                if !self.foreground || !self.history.rows.contains_key(&n(&extra[2])) {
+                if !self.foreground || !self.ordinary_media_allowed(n(&extra[2])) {
                     return;
                 }
                 let sticker = array(&u["stickers"])
@@ -988,9 +1050,13 @@ impl Engine {
             return;
         }
         let id = n(&u["chat_id"]);
+        self.secret_media_update(u);
         if matches!(
             kind,
-            "updateDeleteMessages" | "updateMessageContent" | "updateChatHasProtectedContent"
+            "updateDeleteMessages"
+                | "updateMessageContent"
+                | "updateMessageEphemeralContent"
+                | "updateChatHasProtectedContent"
         ) {
             self.music_update(u);
         }
@@ -1221,23 +1287,30 @@ impl Engine {
             "updateStory" if u["story"]["is_being_posted"] == true => {
                 self.restore_upload(&u["story"], true)
             }
-            "updateStoryPostSucceeded" | "updateStoryPostFailed" => {
+            "updateStoryPostSucceeded" | "updateStoryPostFailed" | "updateStoryDeleted" => {
                 let ok = kind == "updateStoryPostSucceeded";
-                let old = if ok {
-                    n(&u["old_story_id"])
+                // TDLib reports a cancelled post as a deletion of its temporary ID.
+                let (owner, old) = if kind == "updateStoryDeleted" {
+                    (n(&u["story_poster_chat_id"]), n(&u["story_id"]))
                 } else {
-                    n(&u["story"]["id"])
-                };
-                if let Some(path) = self
-                    .story_uploads
-                    .remove(&(n(&u["story"]["poster_chat_id"]), old))
-                {
-                    self.events.push(json!({"event":"cleanup","path":path}));
-                    if ok {
-                        self.events.push(json!({"event":"storyPosted"}));
+                    let id = if ok {
+                        n(&u["old_story_id"])
                     } else {
-                        self.error("Telegram не смог опубликовать историю");
-                    }
+                        n(&u["story"]["id"])
+                    };
+                    (n(&u["story"]["poster_chat_id"]), id)
+                };
+                if let Some(path) = self.story_uploads.remove(&(owner, old)) {
+                    self.finish_story_post(owner, path, ok);
+                } else if old > 0
+                    && self.early_story_results.len() < 128
+                    && self
+                        .story_requests
+                        .values()
+                        .any(|&pending| pending == owner)
+                {
+                    // Updates may arrive before the response identifies the temporary story.
+                    self.early_story_results.entry((owner, old)).or_insert(ok);
                 }
             }
             "updateChatActiveStories" => {
@@ -1299,6 +1372,15 @@ impl Engine {
                     self.dirty_history = true;
                 }
             }
+            "updateMessageEphemeralContent"
+                if id == self.chat && !u["ephemeral_content"].is_null() =>
+            {
+                if let Some(row) = self.history.rows.get_mut(&n(&u["message_id"])) {
+                    row["ephemeral"] = json!(true);
+                    content(row, &V::Null);
+                    self.dirty_history = true;
+                }
+            }
             "updateMessageContent" | "updateMessageEdited" if id == self.chat => {
                 if let Some(row) = self.history.rows.get_mut(&n(&u["message_id"])) {
                     if kind == "updateMessageContent" {
@@ -1333,6 +1415,7 @@ impl Engine {
                 kind,
                 "updateDeleteMessages"
                     | "updateMessageContent"
+                    | "updateMessageEphemeralContent"
                     | "updateChatHasProtectedContent"
                     | "updateChatMessageAutoDeleteTime"
             )
@@ -1342,6 +1425,7 @@ impl Engine {
     }
 
     pub fn flush(&mut self) -> Vec<V> {
+        self.guard_secret_media();
         if self.idle_requested
             && !self.foreground
             && !self.network_paused
@@ -1349,6 +1433,7 @@ impl Engine {
             && self.uploads.is_empty()
             && !self.albums.waiting()
             && !self.scheduling_upload()
+            && self.story_requests.is_empty()
             && self.story_uploads.is_empty()
             && !self.closed
         {

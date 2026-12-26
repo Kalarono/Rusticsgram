@@ -535,6 +535,7 @@ fn add(e: &mut Engine, id: i64, order: i64) {
 }
 mod auto_download;
 mod cache;
+mod secret_media;
 
 fn active() -> Engine {
     let mut e = Engine::new(&json!({"dir":"account-1","api":42,"hash":"private","key":"key"}));
@@ -1808,7 +1809,7 @@ fn document_export_requires_fresh_permission_for_same_file() {
     assert_eq!(ty(get), "downloadFile");
     assert_eq!(get["file_id"], 12);
     assert_eq!(get["limit"], 33554432);
-    e.update(&json!({"@type":"file","@extra":get["@extra"],"local":{"is_downloading_completed":true,"path":"/tmp/test"}}));
+    e.update(&json!({"@type":"file","id":12,"@extra":get["@extra"],"local":{"is_downloading_completed":true,"path":"/tmp/test"}}));
     let event = e.flush().pop().unwrap();
     assert_eq!(event["source"]["name"], "report.pdf");
     e.command(&json!({"cmd":"export","id":8,"file":12,"chat":77,"ticket":567}));
