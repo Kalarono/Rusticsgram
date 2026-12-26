@@ -129,9 +129,15 @@ pub fn media(c: &V) -> V {
 }
 
 pub fn description(c: &V) -> String {
+    display_text(c).0
+}
+
+// Keep the byte offset of the author's text in the displayed string. A generated
+// label (including a file name) can itself contain a newline.
+fn display_text(c: &V) -> (String, Option<usize>) {
     let label = match ty(c) {
-        "messageText" => return clip(s(&c["text"]["text"]), 8192),
-        "messageAnimatedEmoji" => return clip(s(&c["emoji"]), 32),
+        "messageText" => return (clip(s(&c["text"]["text"]), 8192), Some(0)),
+        "messageAnimatedEmoji" => return (clip(s(&c["emoji"]), 32), Some(0)),
         "messagePhoto" => "Фото".into(),
         "messageVideo" => "Видео".into(),
         "messageAnimation" => "GIF".into(),
@@ -158,14 +164,15 @@ pub fn description(c: &V) -> String {
         | "messageExpiredVideo"
         | "messageExpiredVoiceNote"
         | "messageExpiredVideoNote" => "Срок просмотра истёк".into(),
-        "" => return String::new(),
+        "" => return (String::new(), None),
         _ => "Сообщение другого типа".into(),
     };
     let caption = s(&c["caption"]["text"]);
     if caption.is_empty() {
-        label
+        (label, None)
     } else {
-        format!("{}\n{}", label, clip(caption, 4096))
+        let start = label.len() + 1;
+        (format!("{}\n{}", label, clip(caption, 4096)), Some(start))
     }
 }
 
@@ -267,13 +274,16 @@ pub fn content(row: &mut V, c: &V) {
     if row["ephemeral"] == true || c["is_secret"] == true {
         row["animatedEmoji"] = json!(false);
         row["text"] = json!("Исчезающее сообщение · просмотр пока недоступен");
+        row["textStart"] = V::Null;
         row["media"] = V::Null;
         row["thumb"] = json!("");
         row["spoiler"] = json!(false);
         row["entities"] = json!([]);
     } else {
         row["animatedEmoji"] = json!(ty(c) == "messageAnimatedEmoji");
-        row["text"] = json!(description(c));
+        let (display, start) = display_text(c);
+        row["text"] = V::String(display);
+        row["textStart"] = json!(start);
         row["media"] = media(c);
         let formatted = if ty(c) == "messageText" {
             &c["text"]
@@ -295,18 +305,8 @@ pub fn content(row: &mut V, c: &V) {
         row["thumb"] = json!(thumb);
         let source = s(&formatted["text"]);
         let rendered = s(&row["text"]);
-        let prefix = if ty(c) == "messageText" {
-            Some(0)
-        } else {
-            rendered
-                .find('\n')
-                .map(|i| rendered[..i + 1].encode_utf16().count())
-        };
-        let visible = if ty(c) == "messageText" {
-            rendered
-        } else {
-            rendered.split_once('\n').map_or("", |(_, t)| t)
-        };
+        let prefix = start.map(|i| rendered[..i].encode_utf16().count());
+        let visible = start.map_or("", |i| &rendered[i..]);
         let visible_len = visible.encode_utf16().count();
         let source_len = source.encode_utf16().count();
         row["entities"] = json!(array(&formatted["entities"])

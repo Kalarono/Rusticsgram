@@ -40,8 +40,15 @@ impl Engine {
         // Keep both the JNI event and the Android clipboard transaction bounded.
         let mut text = String::new();
         for id in &batch.ids {
-            let part = s(&self.history.rows[id]["text"]);
-            if text.len() + part.len() + 1 > 192 * 1024 {
+            let row = &self.history.rows[id];
+            let Some(start) = row["textStart"].as_u64() else {
+                continue;
+            };
+            let part = s(&row["text"]).get(start as usize..).unwrap_or_default();
+            if part.is_empty() {
+                continue;
+            }
+            if text.len() + part.len() + usize::from(!text.is_empty()) > 192 * 1024 {
                 self.selection_result(
                     batch.token,
                     "Слишком много текста. Выберите меньше сообщений",
@@ -54,7 +61,11 @@ impl Engine {
             }
             text.push_str(part);
         }
-        self.selection_result(batch.token, "", Some(text));
+        if text.is_empty() {
+            self.selection_result(batch.token, "В выбранных сообщениях нет текста", None);
+        } else {
+            self.selection_result(batch.token, "", Some(text));
+        }
     }
 
     fn selection_result(&mut self, token: i64, error: &str, text: Option<String>) {
@@ -668,8 +679,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn forwarding_rechecks_permissions_for_a_destination_found_only_by_search() {
+    fn search_group(can_send_photos: bool) -> Engine {
         let mut e = engine();
         e.command(
             &json!({"cmd":"recipientsSearch","forward":true,"session":9,"serial":1,"query":"Test"}),
@@ -680,9 +690,40 @@ mod tests {
         let req = e.requests.pop().unwrap();
         assert_eq!(ty(&req), "getChat");
         e.update(&json!({"@type":"chat","id":55,"title":"Test","type":{"@type":"chatTypeBasicGroup","basic_group_id":7},
-            "permissions":{"can_send_basic_messages":true},"@extra":req["@extra"]}));
+            "permissions":{"can_send_basic_messages":true,"can_send_photos":can_send_photos},"@extra":req["@extra"]}));
         e.command(&json!({"cmd":"recipientsClose","session":9}));
         assert!(!e.chats.contains_key(&55));
+        e
+    }
+
+    #[test]
+    fn search_results_respect_initial_media_permissions_without_waiting_for_updates() {
+        for photo_allowed in [false, true] {
+            let mut e = search_group(photo_allowed);
+            content(
+                e.history.rows.get_mut(&12).unwrap(),
+                &json!({"@type":"messagePhoto"}),
+            );
+            command(&mut e, "forward", 8);
+            for check in std::mem::take(&mut e.requests) {
+                props(&mut e, &check, json!({"can_be_forwarded":true}));
+            }
+            let check = e.requests.pop().unwrap();
+            assert_eq!(ty(&check), "getChatMember");
+            e.update(
+                &json!({"@type":"chatMember","member_id":{"@type":"messageSenderUser","user_id":42},
+                "status":{"@type":"chatMemberStatusMember"},"@extra":check["@extra"]}),
+            );
+            assert_eq!(
+                e.requests.iter().any(|r| ty(r) == "forwardMessages"),
+                photo_allowed
+            );
+        }
+    }
+
+    #[test]
+    fn forwarding_rechecks_permissions_for_a_destination_found_only_by_search() {
+        let mut e = search_group(true);
         command(&mut e, "forward", 8);
         for check in std::mem::take(&mut e.requests) {
             props(&mut e, &check, json!({"can_be_forwarded":true}));
@@ -747,6 +788,37 @@ mod tests {
             command(&mut e, "copy", 10);
             assert_eq!(e.requests.len(), 2);
         }
+    }
+
+    #[test]
+    fn copying_uses_authored_text_and_captions_without_attachment_labels() {
+        let mut e = engine();
+        for (token, photo, expected) in [
+            (1, "Лето\nна даче", "Первое\nЛето\nна даче"),
+            (2, "", "Первое"),
+        ] {
+            content(
+                e.history.rows.get_mut(&23).unwrap(),
+                &json!({"@type":"messagePhoto","caption":{"text":photo}}),
+            );
+            command(&mut e, "copy", token);
+            for req in std::mem::take(&mut e.requests) {
+                props(&mut e, &req, json!({"can_be_copied":true}));
+            }
+            let result = e.events.pop().unwrap();
+            assert_eq!(result["text"], expected);
+        }
+        content(
+            e.history.rows.get_mut(&12).unwrap(),
+            &json!({"@type":"messageDocument","document":{"file_name":"private\nfile.txt"}}),
+        );
+        command(&mut e, "copy", 3);
+        for req in std::mem::take(&mut e.requests) {
+            props(&mut e, &req, json!({"can_be_copied":true}));
+        }
+        let empty = e.events.pop().unwrap();
+        assert_eq!(empty["ok"], false);
+        assert!(empty["text"].is_null());
     }
 
     #[test]

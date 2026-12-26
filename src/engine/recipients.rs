@@ -285,12 +285,7 @@ impl Engine {
                 if let Some(row) = self.chats.get(&id) {
                     self.recipients.add(row);
                 } else {
-                    let kind = &u["type"];
-                    let row = json!({"id":id,"title":clip(s(&u["title"]),128),
-                        "secret":n(&kind["secret_chat_id"]), "user":n(&kind["user_id"]),
-                        "channel":kind["is_channel"] == true, "supergroup":n(&kind["supergroup_id"]),
-                        "write":u["permissions"]["can_send_basic_messages"] != false && kind["is_channel"] != true});
-                    self.recipients.add(&row);
+                    self.recipients.add(&chat(u));
                 }
             } else {
                 self.recipients.error = true;
