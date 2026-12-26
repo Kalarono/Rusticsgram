@@ -217,7 +217,7 @@ final class Native {
                     && prefs.getString("push.revision","").equals(e.optString("revision",""))){
                 if(e.optBoolean("ok")){
                     boolean changed=!Push.active(app);
-                    Push.finishRegistration(prefs).putBoolean("push.registered",true).remove("push.server.retry").apply();
+                    Push.finishRegistration(app).putBoolean("push.registered",true).remove("push.server.retry").apply();
                     if(Delivery.direct(app))Delivery.stop(app);
                     if(changed)Push.status(app,Push.web(app)?"microG / Google Play подключены":"UnifiedPush подключён");
                     idleLater(15000);

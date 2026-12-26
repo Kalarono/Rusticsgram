@@ -1,6 +1,10 @@
 package io.rustics.gram;
 
 import android.app.*;
+import android.app.job.JobInfo;
+import android.app.job.JobParameters;
+import android.app.job.JobScheduler;
+import android.app.job.JobService;
 import android.content.*;
 import android.content.pm.ResolveInfo;
 import android.os.*;
@@ -28,6 +32,7 @@ public final class Push extends BroadcastReceiver {
     private static String probingRevision="";
     private static String retryingRevision="";
     private static Runnable registrationRetry;
+    private static final int RETRY_JOB=0x525550;
     static boolean web(Context c){
         String provider=prefs(c).getString("push.app","");
         return EMBEDDED.equals(provider) || WebPush.PROVIDER.equals(provider);
@@ -106,7 +111,7 @@ public final class Push extends BroadcastReceiver {
         Native.get(c).submit(Native.obj("cmd","push","value","","token","","web",web(c)));
     }
     private static void forget(Context c){
-        clearRetry(prefs(c).edit()).remove("push.token").remove("push.app").remove("push.endpoint").remove("push.status")
+        clearRetry(c).remove("push.token").remove("push.app").remove("push.endpoint").remove("push.status")
             .remove("push.public").remove("push.auth").remove("push.check").remove("push.verified")
             .remove("push.registered").remove("push.revision").remove("push.unavailable")
             .remove("push.retry").remove("push.blocked").remove("push.server.retry")
@@ -127,30 +132,32 @@ public final class Push extends BroadcastReceiver {
                 .putInt("push.retry",attempt).putBoolean("push.blocked",blocked)
                 .putString("push.status",message).apply();
         if(retry){
-            Context app=c.getApplicationContext();
             long delay=Math.min(900000L,("NETWORK".equals(reason)?30000L:2000L) << (attempt-1));
-            main.postDelayed(()->{
-                if(replacement.equals(token(app)) && !prefs(app).contains("push.endpoint"))refresh(app);
-            },delay);
+            scheduleRetry(c,"",delay);
         }
     }
-    private static void cancelRetry(){
+    private static void cancelRetry(Context c){
         if(registrationRetry!=null)main.removeCallbacks(registrationRetry);
         registrationRetry=null;
         retryingRevision="";
+        SharedPreferences p=prefs(c);
+        if(!p.contains("push.wake.ticket"))return;
+        p.edit().remove("push.wake.ticket").remove("push.wake.slot").remove("push.wake.revision").apply();
+        JobScheduler scheduler=c.getSystemService(JobScheduler.class);
+        if(scheduler!=null)scheduler.cancel(RETRY_JOB);
     }
 
-    static SharedPreferences.Editor clearRetry(SharedPreferences.Editor editor){
-        cancelRetry();
-        return editor.remove("push.server.since").remove("push.server.delay").remove("push.server.retryAt");
+    private static SharedPreferences.Editor clearRetry(Context c){
+        cancelRetry(c);
+        return prefs(c).edit().remove("push.server.since").remove("push.server.delay").remove("push.server.retryAt");
     }
 
-    static SharedPreferences.Editor finishRegistration(SharedPreferences prefs){
+    static SharedPreferences.Editor finishRegistration(Context c){
         // A concurrent request can finish after Telegram imposed a wait.
         // Stop this callback but retain the deadline for the next endpoint.
-        if(remaining(prefs)<=0)return clearRetry(prefs.edit());
-        cancelRetry();
-        return prefs.edit();
+        if(remaining(prefs(c))<=0)return clearRetry(c);
+        cancelRetry(c);
+        return prefs(c).edit();
     }
 
     private static long remaining(SharedPreferences p){
@@ -168,25 +175,60 @@ public final class Push extends BroadcastReceiver {
         if(wait<=0)return false;
         String key=token(c), revision=p.getString("push.revision","");
         if(key.isEmpty() || revision.isEmpty() || revision.equals(retryingRevision))return true;
-        cancelRetry();
-        retryingRevision=revision;
-        Context app=c.getApplicationContext();
-        registrationRetry=()->{
-            cancelRetry();
-            SharedPreferences current=prefs(app);
-            if(key.equals(token(app)) && revision.equals(current.getString("push.revision",""))
-                    && !active(app) && !current.getBoolean("push.server.blocked",false)
-                    && !current.getBoolean("push.unavailable",false)
-                    && !waitingForRetry(app,current))refresh(app);
-        };
-        main.postDelayed(registrationRetry,wait);
+        scheduleRetry(c,revision,wait);
         return true;
+    }
+
+    private static void scheduleRetry(Context c,String revision,long wait){
+        Context app=c.getApplicationContext();
+        cancelRetry(app);
+        SharedPreferences p=prefs(app);
+        String ticket=UUID.randomUUID().toString();
+        p.edit().putString("push.wake.ticket",ticket).putInt("push.wake.slot",p.getInt("slot",1))
+                .putString("push.wake.revision",revision).apply();
+        retryingRevision=revision;
+        registrationRetry=()->runRetry(app,ticket);
+        main.postDelayed(registrationRetry,wait);
+        // The system can wake a cold process. The job carries no endpoint,
+        // user ID or push token, and shares one ticket with the live timer.
+        JobScheduler scheduler=app.getSystemService(JobScheduler.class);
+        if(scheduler==null)return;
+        PersistableBundle extras=new PersistableBundle();
+        extras.putString("ticket",ticket);
+        try {
+            scheduler.schedule(new JobInfo.Builder(RETRY_JOB,new ComponentName(app,Retry.class))
+                    .setMinimumLatency(wait).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .setPersisted(true).setExtras(extras).build());
+        } catch(IllegalStateException|SecurityException ignored){
+            // Restricted devices still have the in-process timer and resume path.
+        }
+    }
+
+    private static void runRetry(Context c,String ticket){
+        SharedPreferences p=prefs(c);
+        if(ticket.isEmpty() || !ticket.equals(p.getString("push.wake.ticket","")))return;
+        String revision=p.getString("push.wake.revision","");
+        int slot=p.getInt("push.wake.slot",0);
+        cancelRetry(c);
+        if(slot!=p.getInt("slot",1) || token(c).isEmpty() || active(c)
+                || p.getBoolean("push.server.blocked",false) || p.getBoolean("push.unavailable",false))return;
+        if(revision.isEmpty()){
+            if(!p.contains("push.endpoint"))refresh(c);
+        }else if(revision.equals(p.getString("push.revision","")) && !waitingForRetry(c,p))refresh(c);
+    }
+
+    public static final class Retry extends JobService {
+        @Override public boolean onStartJob(JobParameters params){
+            runRetry(this,params.getExtras().getString("ticket",""));
+            return false;
+        }
+        @Override public boolean onStopJob(JobParameters params){return false;}
     }
 
     static void registrationRejected(Context c,boolean retryable,long retryAfterSeconds){
         SharedPreferences p=prefs(c);
         if(!retryable){
-            finishRegistration(p).remove("push.registered").putBoolean("push.server.blocked",true).apply();
+            finishRegistration(c).remove("push.registered").putBoolean("push.server.blocked",true).apply();
             return;
         }
         String key=token(c), revision=p.getString("push.revision","");
@@ -271,6 +313,7 @@ public final class Push extends BroadcastReceiver {
                     return;
                 }
                 Native.get(c).pushWake();
+                cancelRetry(c);
                 String revision=UUID.randomUUID().toString();
                 prefs(c).edit().putString("push.endpoint",url).putString("push.revision",revision)
                         .remove("push.check").remove("push.verified").remove("push.registered").remove("push.unavailable")
@@ -318,6 +361,7 @@ public final class Push extends BroadcastReceiver {
                 return;
             case "TEMP_UNAVAILABLE":
                 SharedPreferences p=prefs(c);
+                cancelRetry(c);
                 // Invalidate outstanding Telegram replies until the distributor re-announces the endpoint.
                 if(p.contains("push.revision")){
                     p.edit().putString("push.revision",UUID.randomUUID().toString()).apply();

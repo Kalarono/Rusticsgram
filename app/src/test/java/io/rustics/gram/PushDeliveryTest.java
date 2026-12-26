@@ -1,6 +1,10 @@
 package io.rustics.gram;
 
 import android.app.Application;
+import android.app.job.JobInfo;
+import android.app.job.JobScheduler;
+import android.content.Context;
+import android.os.Handler;
 import android.Manifest;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -50,6 +54,99 @@ public class PushDeliveryTest {
     private void seed(){
         prefs.edit().putString("push.app",PROVIDER).putString("push.token","old-token")
                 .putString("push.endpoint",ENDPOINT).putString("push.revision","old-revision").apply();
+    }
+
+    private JobInfo pendingRetry(){
+        JobScheduler scheduler=app.getSystemService(JobScheduler.class);
+        assertEquals(1,scheduler.getAllPendingJobs().size());
+        JobInfo job=scheduler.getAllPendingJobs().get(0);
+        assertEquals(Push.class.getName()+"$Retry",job.getService().getClassName());
+        assertTrue(job.isPersisted());
+        assertEquals(JobInfo.NETWORK_TYPE_ANY,job.getNetworkType());
+        assertEquals(1,job.getExtras().size());
+        assertFalse(job.getExtras().getString("ticket","").isEmpty());
+        return job;
+    }
+
+    private void runJob(JobInfo job){
+        ReflectionHelpers.callStaticMethod(Push.class,"runRetry",
+                from(Context.class,app),from(String.class,job.getExtras().getString("ticket")));
+    }
+
+    private void loseProcessTimer(){
+        Runnable task=ReflectionHelpers.getStaticField(Push.class,"registrationRetry");
+        Handler timer=ReflectionHelpers.getStaticField(Push.class,"main");
+        if(task!=null)timer.removeCallbacks(task);
+        ReflectionHelpers.setStaticField(Push.class,"registrationRetry",null);
+        ReflectionHelpers.setStaticField(Push.class,"retryingRevision","");
+    }
+
+    private long registrations(){
+        ShadowApplication shadow=Shadow.extract(app);
+        return shadow.getBroadcastIntents().stream().filter(
+                i->(Push.DISTRIBUTOR+"REGISTER").equals(i.getAction())).count();
+    }
+
+    @Test public void systemRetrySurvivesProcessLossAndConsumesOnlyOneTicket(){
+        seed();
+        Push.registrationRejected(app,true,90);
+        JobInfo job=pendingRetry();
+        assertEquals(90000,job.getMinLatencyMillis());
+        loseProcessTimer();
+        ShadowLooper clock=Shadow.extract(Looper.getMainLooper());
+        clock.idleFor(Duration.ofSeconds(91));
+        assertEquals(0,registrations());
+        runJob(job);
+        runJob(job);
+        assertEquals(1,registrations());
+        assertTrue(app.getSystemService(JobScheduler.class).getAllPendingJobs().isEmpty());
+    }
+
+    @Test public void retryJobCannotShortenExtendedDeadlineOrEscapeTheProfile(){
+        seed();
+        Push.registrationRejected(app,true,10);
+        JobInfo old=pendingRetry();
+        Push.registrationRejected(app,true,90);
+        loseProcessTimer();
+        ShadowLooper clock=Shadow.extract(Looper.getMainLooper());
+        clock.idleFor(Duration.ofSeconds(12));
+        runJob(old);
+        assertEquals(0,registrations());
+        JobInfo next=pendingRetry();
+        assertTrue(next.getMinLatencyMillis()>=77000);
+        Push.pauseForProfile(app);
+        assertTrue(app.getSystemService(JobScheduler.class).getAllPendingJobs().isEmpty());
+        seed();
+        runJob(next);
+        clock.idleFor(Duration.ofSeconds(91));
+        assertEquals(0,registrations());
+    }
+
+    @Test public void distributorRetrySurvivesProcessLossWithoutLeakingTheToken(){
+        seed();
+        prefs.edit().remove("push.endpoint").apply();
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+"REGISTRATION_FAILED")
+                .putExtra("token","old-token").putExtra("reason","NETWORK"));
+        JobInfo job=pendingRetry();
+        assertEquals(30000,job.getMinLatencyMillis());
+        assertNotEquals(Push.token(app),job.getExtras().getString("ticket"));
+        loseProcessTimer();
+        ShadowLooper clock=Shadow.extract(Looper.getMainLooper());
+        clock.idleFor(Duration.ofSeconds(31));
+        assertEquals(0,registrations());
+        runJob(job);
+        assertEquals(1,registrations());
+    }
+
+    @Test public void aLiveTimerAndTheSameScheduledJobCannotBothRegister(){
+        seed();
+        Push.registrationRejected(app,true,10);
+        JobInfo job=pendingRetry();
+        ShadowLooper clock=Shadow.extract(Looper.getMainLooper());
+        clock.idleFor(Duration.ofSeconds(11));
+        runJob(job);
+        assertEquals(1,registrations());
+        assertTrue(app.getSystemService(JobScheduler.class).getAllPendingJobs().isEmpty());
     }
 
     @After public void disconnectOfflineClient(){
