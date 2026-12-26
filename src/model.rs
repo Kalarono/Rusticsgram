@@ -62,6 +62,15 @@ pub fn file_info(kind: &str, file: &V) -> V {
     json!({"kind":kind,"file":n(&file["id"]),"size":size})
 }
 
+fn audio_metadata(audio: &V) -> (String, String) {
+    let field = |key| clip(s(&audio[key]).trim(), 128).replace(['\n', '\r'], " ");
+    let mut title = field("title");
+    if title.is_empty() {
+        title = field("file_name");
+    }
+    (title, field("performer"))
+}
+
 pub fn media(c: &V) -> V {
     let sticker = if ty(c) == "messageAnimatedEmoji" {
         &c["animated_emoji"]["sticker"]
@@ -76,6 +85,14 @@ pub fn media(c: &V) -> V {
             info
         }
         "messageVoiceNote" => file_info("voice", &c["voice_note"]["voice"]),
+        "messageAudio" => {
+            let audio = &c["audio"];
+            let mut info = file_info("audio", &audio["audio"]);
+            let (title, performer) = audio_metadata(audio);
+            info["title"] = json!(title);
+            info["performer"] = json!(performer);
+            info
+        }
         "messageVideoNote" => file_info("videoNote", &c["video_note"]["video"]),
         "storyContentVideo" | "messageVideo" => file_info("video", &c["video"]["video"]),
         "messageSticker" | "messageAnimatedEmoji" => {
@@ -122,7 +139,15 @@ pub fn description(c: &V) -> String {
         "messageVoiceNote" => format!("Голосовое · {} с", n(&c["voice_note"]["duration"])),
         "messageSticker" => format!("{} Стикер", s(&c["sticker"]["emoji"])),
         "messageDocument" => format!("Файл · {}", s(&c["document"]["file_name"])),
-        "messageAudio" => format!("Аудио · {}", s(&c["audio"]["title"])),
+        "messageAudio" => {
+            let (title, performer) = audio_metadata(&c["audio"]);
+            match (title.is_empty(), performer.is_empty()) {
+                (true, true) => "Аудио".into(),
+                (true, false) => format!("Аудио · {performer}"),
+                (false, true) => format!("Аудио · {title}"),
+                (false, false) => format!("Аудио · {performer} — {title}"),
+            }
+        }
         "messagePoll" => format!("Опрос · {}", s(&c["poll"]["question"]["text"])),
         "messageCall" => "Звонок".into(),
         "messageContact" => "Контакт".into(),

@@ -1,6 +1,13 @@
 package io.rustics.gram;
 
 import android.app.AlertDialog;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.BaseAdapter;
+import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.ArrayList;
@@ -20,16 +27,45 @@ final class Reactions {
         if(a==null || b==null || !a.optString("@type").equals(b.optString("@type")))return false;
         return a.optString("emoji").equals(b.optString("emoji")) && a.optString("custom_emoji_id").equals(b.optString("custom_emoji_id"));
     }
-    static String summary(JSONArray reactions) {
-        StringBuilder text=new StringBuilder();
-        if(reactions!=null)for(int i=0;i<reactions.length();i++) {
+    private static void appendEmoji(SpannableStringBuilder text,TextView view,JSONObject type) {
+        int start=text.length();
+        text.append(label(type));
+        if(type==null || !"reactionTypeCustomEmoji".equals(type.optString("@type")))return;
+        String id=type.optString("custom_emoji_id");
+        if(!id.isEmpty() && !"0".equals(id))text.setSpan(new RichText.EmojiImage(view,id),start,text.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+    static CharSequence summary(TextView view,JSONArray reactions) {
+        if(reactions==null || reactions.length()==0)return "";
+        SpannableStringBuilder text=new SpannableStringBuilder();
+        for(int i=0;i<reactions.length();i++) {
             JSONObject r=reactions.optJSONObject(i); if(r==null)continue;
-            String emoji=label(r.optJSONObject("type")); if(emoji.isEmpty())continue;
+            JSONObject type=r.optJSONObject("type"); if(label(type).isEmpty())continue;
             if(text.length()>0)text.append("  ");
-            text.append(emoji).append(' ').append(r.optInt("total_count"));
+            appendEmoji(text,view,type);
+            text.append(' ').append(String.valueOf(r.optInt("total_count")));
             if(r.optBoolean("is_chosen"))text.append(" ✓");
         }
-        return text.toString();
+        return text;
+    }
+    static BaseAdapter rows(MainActivity host,ArrayList<JSONObject> types,String[] suffixes) {
+        return new BaseAdapter() {
+            public int getCount(){return types.size();}
+            public JSONObject getItem(int position){return types.get(position);}
+            public long getItemId(int position){return position;}
+            public View getView(int position,View convertView,ViewGroup parent){
+                TextView view=(TextView)convertView;
+                if(view==null){
+                    view=host.ui.text("",18,host.ui.ink,false);
+                    host.ui.pad(view,22,10);
+                    view.setGravity(Gravity.CENTER_VERTICAL);
+                    view.setMinHeight(host.ui.dp(48));
+                }
+                SpannableStringBuilder text=new SpannableStringBuilder();
+                appendEmoji(text,view,getItem(position));
+                view.setText(text.append(suffixes[position]));
+                return view;
+            }
+        };
     }
     static void show(MainActivity host, JSONObject available, JSONArray current, Choice choice) {
         ArrayList<JSONObject> types=new ArrayList<>();
@@ -49,8 +85,9 @@ final class Reactions {
             }
         }
         if(types.isEmpty()){host.notice("Нет доступных реакций");return;}
-        String[] labels=new String[types.size()];
-        for(int i=0;i<labels.length;i++)labels[i]=label(types.get(i))+(selected.get(i)?"  ✓":"");
-        new AlertDialog.Builder(host).setTitle("Реакция").setItems(labels,(d,i)->choice.choose(types.get(i),selected.get(i))).setNegativeButton("Отмена",null).show();
+        String[] suffixes=new String[types.size()];
+        for(int i=0;i<suffixes.length;i++)suffixes[i]=selected.get(i)?"  ✓":"";
+        new AlertDialog.Builder(host).setTitle("Реакция").setAdapter(rows(host,types,suffixes),
+                (d,i)->choice.choose(types.get(i),selected.get(i))).setNegativeButton("Отмена",null).show();
     }
 }

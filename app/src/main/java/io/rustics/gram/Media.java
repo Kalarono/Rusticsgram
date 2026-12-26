@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.AudioAttributes;
 import android.media.MediaPlayer;
 import android.os.Handler;
 import android.os.Looper;
@@ -19,6 +20,7 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.VideoView;
 import com.airbnb.lottie.LottieAnimationView;
@@ -28,6 +30,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -44,6 +47,7 @@ public final class Media {
     private final Handler main = new Handler(Looper.getMainLooper());
     private AlertDialog dialog;
     private MediaPlayer player;
+    private MusicControls music;
     private VideoView video;
     private LottieAnimationView animation;
     private ImageView image;
@@ -61,6 +65,9 @@ public final class Media {
     }
 
     public void show(String kind, String path, String caption, Runnable displayed) {
+        show(kind, path, caption, "", "", displayed);
+    }
+    public void show(String kind, String path, String caption, String title, String performer, Runnable displayed) {
         close();
         File file = path == null ? null : new File(path);
         if (file == null || !file.isFile() || !file.canRead()) {
@@ -73,11 +80,12 @@ public final class Media {
         boolean note = "videoNote".equals(kind);
         boolean movie = "video".equals(kind) || webm || note;
         boolean voice = "voice".equals(kind);
+        boolean audio = "audio".equals(kind);
         boolean sticker = "sticker".equals(kind);
         boolean tgs = "tgs".equals(kind) || sticker && name.endsWith(".tgs");
         boolean webp = "webp".equals(kind) || sticker && name.endsWith(".webp");
         long limit = (tgs || webm) ? TGS_LIMIT : (photo || webp) ? IMAGE_LIMIT : (voice?24L:64L) * 1024 * 1024;
-        if ((!photo && !movie && !voice && !tgs && !webp) || file.length() > limit) {
+        if ((!photo && !movie && !voice && !audio && !tgs && !webp) || file.length() > limit) {
             errors.error("Неподдерживаемый формат или слишком большой файл.");
             return;
         }
@@ -95,7 +103,16 @@ public final class Media {
         body.setPadding(dp(16), dp(12), dp(16), dp(12));
         FrameLayout frame = new FrameLayout(activity);
         int height = Math.min(dp(320), activity.getResources().getDisplayMetrics().heightPixels / 2);
-        body.addView(frame, new LinearLayout.LayoutParams(-1, height));
+        if (audio) {
+            if (!performer.isEmpty()) {
+                TextView artist = new TextView(activity);
+                artist.setText(performer);
+                body.addView(artist);
+            }
+            music = new MusicControls(body, token, count);
+        } else {
+            body.addView(frame, new LinearLayout.LayoutParams(-1, height));
+        }
         if (caption != null && !caption.trim().isEmpty()) {
             TextView label = new TextView(activity);
             label.setText(caption);
@@ -143,7 +160,7 @@ public final class Media {
         } else if (movie) {
             video = new VideoView(activity);
             frame.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
-        } else {
+        } else if (voice) {
             Button toggle = new Button(activity);
             toggle.setText("Пауза");
             frame.addView(toggle, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
@@ -161,7 +178,8 @@ public final class Media {
             });
         }
         dialog = new AlertDialog.Builder(activity)
-                .setTitle(photo ? "Фото" : movie && !webm ? "Видео" : voice ? "Голосовое сообщение" : "Стикер")
+                .setTitle(audio ? (title.isEmpty() ? "Аудио" : title)
+                        : photo ? "Фото" : movie && !webm ? "Видео" : voice ? "Голосовое сообщение" : "Стикер")
                 .setView(body)
                 .setPositiveButton("Закрыть", (d, w) -> close())
                 .create();
@@ -216,6 +234,8 @@ public final class Media {
                 video.setOnErrorListener((mp, what, extra) -> { fail(token); return true; });
                 video.setVideoPath(file.getAbsolutePath());
                 video.start();
+            } else if (audio) {
+                music.prepare(file);
             } else {
                 player = new MediaPlayer();
                 player.setOnPreparedListener(mp -> {
@@ -228,6 +248,128 @@ public final class Media {
                 player.prepareAsync();
             }
         } catch (Exception e) { fail(token); }
+    }
+    private final class MusicControls {
+        private final int token;
+        private final Runnable count;
+        private final Button toggle;
+        private final SeekBar position;
+        private final TextView time;
+        private final Runnable refresh = this::refresh;
+        private boolean dragging;
+
+        MusicControls(LinearLayout body, int token, Runnable count) {
+            this.token = token;
+            this.count = count;
+            toggle = new Button(activity);
+            toggle.setText("Подготовка…");
+            toggle.setEnabled(false);
+            toggle.setOnClickListener(v -> {
+                if (token != generation || player == null) return;
+                try {
+                    if (player.isPlaying()) {
+                        player.pause();
+                        stopped();
+                    } else {
+                        start();
+                    }
+                } catch (RuntimeException e) {
+                    fail(token);
+                }
+            });
+            body.addView(toggle);
+
+            position = new SeekBar(activity);
+            position.setContentDescription("Позиция воспроизведения");
+            position.setEnabled(false);
+            position.setMax(0);
+            position.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override public void onStartTrackingTouch(SeekBar bar) { dragging = true; }
+                @Override public void onStopTrackingTouch(SeekBar bar) {
+                    dragging = false;
+                    seek(bar.getProgress());
+                }
+                @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                    time.setText(playbackTime(progress) + " / " + playbackTime(bar.getMax()));
+                    if (fromUser && !dragging) seek(progress);
+                }
+            });
+            body.addView(position, new LinearLayout.LayoutParams(-1, -2));
+            time = new TextView(activity);
+            body.addView(time);
+        }
+
+        void prepare(File file) throws IOException {
+            player = new MediaPlayer();
+            player.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build());
+            player.setOnPreparedListener(mp -> {
+                if (token != generation) return;
+                try {
+                    int duration = Math.max(0, mp.getDuration());
+                    position.setMax(duration);
+                    position.setEnabled(duration > 0);
+                    toggle.setEnabled(true);
+                    start();
+                } catch (RuntimeException e) {
+                    fail(token);
+                }
+            });
+            player.setOnCompletionListener(mp -> {
+                if (token != generation) return;
+                stopped();
+                if (!dragging) position.setProgress(position.getMax());
+            });
+            player.setOnSeekCompleteListener(mp -> {
+                if (token == generation) refresh();
+            });
+            player.setOnErrorListener((mp, what, extra) -> { fail(token); return true; });
+            player.setDataSource(file.getAbsolutePath());
+            player.prepareAsync();
+        }
+
+        private void start() {
+            player.start();
+            toggle.setText("Пауза");
+            count.run();
+            refresh();
+        }
+
+        private void stopped() {
+            main.removeCallbacks(refresh);
+            toggle.setText("Воспроизвести");
+        }
+
+        private void seek(int millis) {
+            if (token != generation || !position.isEnabled()) return;
+            try {
+                player.seekTo(millis);
+            } catch (RuntimeException e) {
+                fail(token);
+            }
+        }
+
+        private void refresh() {
+            main.removeCallbacks(refresh);
+            if (token != generation) return;
+            try {
+                if (!dragging && position.isEnabled()) {
+                    int progress = player.getCurrentPosition();
+                    position.setProgress(progress);
+                    time.setText(playbackTime(progress) + " / " + playbackTime(position.getMax()));
+                }
+                if (player.isPlaying() && position.isEnabled()) main.postDelayed(refresh, 500);
+            } catch (RuntimeException e) {
+                fail(token);
+            }
+        }
+    }
+
+    private static String playbackTime(int millis) {
+        int seconds = millis / 1000;
+        return String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60);
     }
 
     private static Bitmap decodeImage(File file) throws IOException {
@@ -296,10 +438,16 @@ public final class Media {
     public Runnable onClosed;
     public void close() {
         generation++;
+        if (music != null) {
+            main.removeCallbacks(music.refresh);
+            music = null;
+        }
         if (loading != null) { loading.cancel(true); loading = null; }
         if (player != null) {
             player.setOnPreparedListener(null);
             player.setOnErrorListener(null);
+            player.setOnCompletionListener(null);
+            player.setOnSeekCompleteListener(null);
             player.release();
             player = null;
         }

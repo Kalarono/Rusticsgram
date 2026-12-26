@@ -792,7 +792,8 @@ public class MainActivity extends Activity implements Native.Listener {
         }
         long chat=src.optLong("chat"), story=src.optLong("story");
         boolean[] viewed={false};
-        media.show(e.optString("kind"),e.optString("path"),src.optString("caption"),()->{
+        media.show(e.optString("kind"),e.optString("path"),src.optString("caption"),
+                src.optString("title"),src.optString("performer"),()->{
             viewed[0]=true;
             cmd("shown","chat",chat,"message",src.optLong("message"),"story",story);
         });

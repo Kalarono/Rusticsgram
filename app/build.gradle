@@ -31,8 +31,8 @@ android {
         applicationId 'io.rustics.gram'
         minSdk 23
         targetSdk 36
-        versionCode 5
-        versionName '0.5.0-alpha.1'
+        versionCode 6
+        versionName '0.5.0-alpha.2'
         buildConfigField 'int', 'TELEGRAM_API_ID', sample ? testId : apiId
         buildConfigField 'String', 'TELEGRAM_API_HASH', '"' + (sample ? testHash : apiHash) + '"'
         buildConfigField 'boolean', 'SAMPLE_API', sample.toString()

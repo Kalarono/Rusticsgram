@@ -9,6 +9,7 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.*;
 import org.json.*;
 import java.io.File;
+import java.util.ArrayList;
 import java.util.HashSet;
 
 import static io.rustics.gram.Ui.*;
@@ -344,14 +345,16 @@ final class Conversation {
             host.notice("Нет доступных реакций");
             return;
         }
-        String[] labels=new String[people.length()];
+        ArrayList<JSONObject> types=new ArrayList<>(people.length());
+        String[] names=new String[people.length()];
         for(int i=0;i<people.length();i++){
             JSONObject item=people.optJSONObject(i);
-            labels[i]=Reactions.label(item.optJSONObject("type"))+"  "+item.optString("name");
+            types.add(item.optJSONObject("type"));
+            names[i]="  "+item.optString("name");
         }
         String next=event.optString("next");
         AlertDialog.Builder list=new AlertDialog.Builder(host).setTitle("Кто отреагировал")
-                .setItems(labels,null).setNegativeButton("Закрыть",null);
+                .setAdapter(Reactions.rows(host,types,names),null).setNegativeButton("Закрыть",null);
         if(!next.isEmpty())list.setPositiveButton("Ещё",(dialog,choice)->reactionPeople(message,next));
         list.show();
     }

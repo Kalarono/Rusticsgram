@@ -914,6 +914,49 @@ fn send_reply_and_ack_replace_local_id() {
     assert_eq!(e.history.rows[&34]["pending"], false);
 }
 #[test]
+fn audio_download_propagates_metadata_and_honors_limits_and_spoilers() {
+    let mut e = active();
+    open(&mut e, 77);
+    let mut track = msg(77, 8);
+    track["content"] = json!({
+        "@type":"messageAudio",
+        "audio":{"audio":{"id":12,"size":150},"title":"Трек","performer":"Артист"},
+        "caption":{"text":"Описание"}
+    });
+    post(&mut e, track.clone());
+    assert_eq!(
+        e.history.rows[&8]["text"],
+        "Аудио · Артист — Трек\nОписание"
+    );
+    e.command(&json!({"cmd":"media","id":8}));
+    let request = e.requests.last().unwrap();
+    assert_eq!(ty(request), "downloadFile");
+    assert_eq!(request["limit"], 64 * 1024 * 1024);
+    let info = &request["@extra"][2];
+    assert_eq!(info["kind"], "audio");
+    assert_eq!(info["source"]["title"], "Трек");
+    assert_eq!(info["source"]["performer"], "Артист");
+    assert_eq!(info["source"]["caption"], "Описание");
+
+    track["id"] = json!(9);
+    track["content"]["caption"]["entities"] = json!([
+        {"offset":0,"length":8,"type":{"@type":"textEntityTypeSpoiler"}}
+    ]);
+    post(&mut e, track.clone());
+    e.command(&json!({"cmd":"media","id":9}));
+    let request = e.requests.last().unwrap();
+    assert_eq!(ty(request), "downloadFile");
+    assert_eq!(request["@extra"][2]["source"]["caption"], "");
+
+    track["id"] = json!(10);
+    track["content"]["audio"]["audio"]["size"] = json!(64 * 1024 * 1024 + 1);
+    post(&mut e, track);
+    e.requests.clear();
+    e.command(&json!({"cmd":"media","id":10}));
+    assert!(!e.requests.iter().any(|v| ty(v) == "downloadFile"));
+}
+
+#[test]
 fn document_export_requires_fresh_permission_for_same_file() {
     let mut e = active();
     open(&mut e, 77);

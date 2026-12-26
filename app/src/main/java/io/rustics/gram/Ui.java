@@ -197,10 +197,13 @@ class Ui {
                     preview.setMaxWidth(width);
                     title.setMaxWidth(width);
                     preview.setLineSpacing(0,1.05f);
-                    body.addView(title);
+                    // A wrap-content column measures its width from non-MATCH_PARENT children.
+                    // Let the message and its metadata size the bubble alongside the timestamp.
+                    body.addView(title,WRAP,WRAP);
                     body.addView(portrait,Math.min(width,dp(218)),dp(138));
-                    body.addView(preview);
-                    body.addView(reactionText);
+                    body.addView(preview,WRAP,WRAP);
+                    reactionText.setMaxWidth(width);
+                    body.addView(reactionText,WRAP,WRAP);
                     time.setGravity(Gravity.END);
                     LinearLayout.LayoutParams timeParams=new LinearLayout.LayoutParams(WRAP,WRAP);
                     timeParams.gravity=Gravity.END;
@@ -210,7 +213,8 @@ class Ui {
                     commentLink.setMinimumHeight(dp(44));
                     commentLink.setFocusable(false);
                     touch(commentLink,Color.TRANSPARENT,12);
-                    body.addView(commentLink,FILL,WRAP);
+                    commentLink.setMaxWidth(width);
+                    body.addView(commentLink,WRAP,WRAP);
                     outer.addView(body,WRAP,WRAP);
                 }else{
                     reactionText=null;
@@ -327,10 +331,10 @@ class Ui {
                     h.commentLink.setText(count>0?"Комментарии · "+count:"Комментарии");
                     h.commentLink.setOnClickListener(v->openComments.accept(item.optLong("id")));
                 }else h.commentLink.setOnClickListener(null);
-                String reactions=Reactions.summary(item.optJSONArray("reactions"));
+                CharSequence reactions=Reactions.summary(h.reactionText,item.optJSONArray("reactions"));
                 h.reactionText.setText(reactions);
-                h.reactionText.setVisibility(reactions.isEmpty()?View.GONE:View.VISIBLE);
-                h.reactionText.setOnClickListener(openReactions==null || reactions.isEmpty()?null:
+                h.reactionText.setVisibility(reactions.length()==0?View.GONE:View.VISIBLE);
+                h.reactionText.setOnClickListener(openReactions==null || reactions.length()==0?null:
                         v->openReactions.accept(item.optLong("id")));
                 h.reactionText.setMinimumHeight(openReactions==null?0:dp(44));
                 JSONArray keyboard=item.optBoolean("ephemeral") || item.optBoolean("timed")

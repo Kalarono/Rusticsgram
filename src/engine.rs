@@ -709,12 +709,20 @@ impl Engine {
                 self.send(json!({"@type":"getMessageProperties","chat_id":self.chat,"message_id":id,
                     "@extra":["forwardCheck",self.generation,id,target,self.chat]}));
             }
-            "media" => {
+            "media" if self.foreground && self.chat != 0 => {
                 self.cancel_media();
                 if let Some(row)=self.history.rows.get(&id) {
                     if row["media"]["kind"]=="document" {
                         self.send(json!({"@type":"getMessageProperties","chat_id":self.chat,"message_id":id,
                             "@extra":["saveCheck",self.media_token,id,row["media"]["file"]]}));
+                    } else if row["media"]["kind"]=="audio" {
+                        let caption = if row["spoiler"] == true {
+                            ""
+                        } else {
+                            s(&row["text"]).split_once('\n').map_or("", |(_, caption)| caption)
+                        };
+                        self.download(row["media"].clone(),json!({"chat":self.chat,"message":id,
+                            "title":row["media"]["title"],"performer":row["media"]["performer"],"caption":caption}));
                     } else {
                         self.download(row["media"].clone(),json!({"chat":self.chat,"message":id,"caption":row["text"]}));
                     }

@@ -21,6 +21,8 @@ import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowActivity;
 import org.robolectric.shadows.ShadowAlertDialog;
 import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.shadows.ShadowMediaPlayer;
+import org.robolectric.shadows.util.DataSource;
 import static org.robolectric.util.ReflectionHelpers.ClassParameter.from;
 import static org.junit.Assert.*;
 import static io.rustics.gram.Native.obj;
@@ -122,6 +124,99 @@ public class ScreenTest {
         assertTrue(title.getMeasuredWidth()>90);
         assertTrue(preview.getMeasuredWidth()>90);
         assertTrue(label("Все").getPaddingLeft()>0);
+    }
+
+    @Test @Config(qualifiers="w320dp-h568dp-mdpi")
+    public void messageBubblesMeasureTheWholeTextBeforePositioningTheTimestamp(){
+        Ui.Rows rows=activity.ui.new Rows(true);
+        ListView parent=new ListView(activity);
+        View row=null;
+        String text="Проверяем, что сообщение переносится по ширине пузыря. ".repeat(6)+"\nПоследняя строка";
+        for(boolean outgoing:new boolean[]{false,true}){
+            for(String value:new String[]{"Да",text}){
+                JSONObject message=obj("id",9,"text",value,"out",outgoing,"date",1000);
+                rows.set(new JSONArray().put(message));
+                row=rows.getView(0,row,parent);
+                row.measure(View.MeasureSpec.makeMeasureSpec(320,View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+                row.layout(0,0,row.getMeasuredWidth(),row.getMeasuredHeight());
+                TextView preview=ReflectionHelpers.getField(row.getTag(),"preview");
+                LinearLayout bubble=ReflectionHelpers.getField(row.getTag(),"body");
+                assertTrue(bubble.getLeft()>=0 && bubble.getRight()<=320);
+                if(value.equals(text)){
+                    assertTrue("Long message width: "+preview.getWidth(),preview.getWidth()>=220);
+                    assertTrue(preview.getLineCount()>1);
+                }else assertTrue("Short message should stay compact",bubble.getWidth()<180);
+                assertEquals(value.length(),preview.getLayout().getLineEnd(preview.getLineCount()-1));
+                assertTrue(preview.getHeight()>=preview.getLayout().getHeight());
+                assertTrue(preview.getBottom()<=bubble.getHeight()-bubble.getPaddingBottom());
+            }
+        }
+    }
+
+    @Test public void audioPlaybackCanPauseResumeAndClose() throws Exception {
+        java.io.File file=java.io.File.createTempFile("track",".ogg",activity.getCacheDir());
+        ShadowMediaPlayer.addMediaInfo(DataSource.toDataSource(file.getAbsolutePath()),
+                new ShadowMediaPlayer.MediaInfo(60000,0));
+        Media media=new Media(activity,Assert::fail);
+        int[] displayed={0};
+        try {
+            media.show("audio",file.getAbsolutePath(),"Подпись","Запись","Автор",()->displayed[0]++);
+            ShadowLooper.idleMainLooper();
+            android.media.MediaPlayer player=ReflectionHelpers.getField(media,"player");
+            Object controls=ReflectionHelpers.getField(media,"music");
+            Button toggle=ReflectionHelpers.getField(controls,"toggle");
+            SeekBar progress=ReflectionHelpers.getField(controls,"position");
+            assertTrue(player.isPlaying());
+            assertTrue(progress.isEnabled());
+            assertEquals(60000,progress.getMax());
+            toggle.performClick();
+            assertFalse(player.isPlaying());
+            toggle.performClick();
+            assertTrue(player.isPlaying());
+            assertEquals(1,displayed[0]);
+        } finally {
+            media.close();
+            file.delete();
+        }
+        ShadowLooper.idleMainLooper();
+        assertNull(ReflectionHelpers.getField(media,"player"));
+        assertNull(ReflectionHelpers.getField(media,"music"));
+    }
+
+    @Test public void customReactionImagesKeepTheirIdsAndClearOnReuse(){
+        String first="5700000000000000001",second="5700000000000000002";
+        JSONObject custom=obj("@type","reactionTypeCustomEmoji","custom_emoji_id",first);
+        JSONObject other=obj("@type","reactionTypeCustomEmoji","custom_emoji_id",second);
+        JSONObject plain=obj("@type","reactionTypeEmoji","emoji","👍");
+        JSONArray reactions=new JSONArray().put(obj("type",custom,"total_count",12,"is_chosen",true))
+                .put(obj("type",other,"total_count",1)).put(obj("type",plain,"total_count",4));
+        Ui.Rows rows=activity.ui.new Rows(true);
+        rows.set(new JSONArray().put(obj("id",1,"text","Hi","reactions",reactions)).put(obj("id",2,"text","Ok")));
+        ListView parent=new ListView(activity);
+        View row=rows.getView(0,null,parent);
+        TextView summary=ReflectionHelpers.getField(row.getTag(),"reactionText");
+        assertTrue(RichText.hasEmoji(summary,first));
+        assertTrue(RichText.hasEmoji(summary,second));
+        assertTrue(summary.getText().toString().contains("12 ✓"));
+        assertTrue(summary.getText().toString().contains("👍 4"));
+        rows.getView(1,row,parent);
+        assertEquals(View.GONE,summary.getVisibility());
+        assertFalse(RichText.hasEmoji(summary,first));
+        assertFalse(RichText.hasEmoji(summary,second));
+
+        Reactions.show(activity,obj("top_reactions",reactions),reactions,(type,remove)->{});
+        ListAdapter choices=ShadowAlertDialog.getLatestAlertDialog().getListView().getAdapter();
+        assertEquals(3,choices.getCount());
+        TextView item=(TextView)choices.getView(0,null,parent);
+        assertTrue(RichText.hasEmoji(item,first));
+        assertTrue(item.getText().toString().endsWith("✓"));
+        choices.getView(1,item,parent);
+        assertFalse(RichText.hasEmoji(item,first));
+        assertTrue(RichText.hasEmoji(item,second));
+        choices.getView(2,item,parent);
+        assertFalse(RichText.hasEmoji(item,second));
+        assertEquals("👍",item.getText().toString());
     }
 
     @Test public void channelCommentButtonUsesPostAndIgnoresUnrelatedThread(){
