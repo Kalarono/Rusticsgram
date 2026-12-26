@@ -438,6 +438,36 @@ public class ScreenTest {
     private boolean secure(){
         return (activity.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE)!=0;
     }
+    private TextView dialogLabel(String text){
+        View root=ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView();
+        ArrayList<View> matches=new ArrayList<>();
+        root.findViewsWithText(matches,text,View.FIND_VIEWS_WITH_TEXT);
+        for(View match:matches)if(match instanceof TextView && text.contentEquals(((TextView)match).getText()))return (TextView)match;
+        throw new AssertionError("Missing dialog label "+text);
+    }
+
+    @Test public void aboutShowsContributorsAndOpensTheirGitHubProfiles(){
+        for(boolean signedIn:new boolean[]{false,true}){
+            new AppSettings(activity).show(signedIn);
+            android.app.AlertDialog settings=ShadowAlertDialog.getLatestAlertDialog();
+            dialogLabel("Rusticsgram "+BuildConfig.VERSION_NAME);
+            assertTrue(((View)dialogLabel("О приложении").getParent()).performClick());
+            dialogLabel("Участники проекта");
+            dialogLabel((Calls.available()?"Calls":"Lite")+" · "+BuildConfig.VERSION_NAME);
+            dialogLabel("Автор проекта");
+            for(String name:new String[]{"Kalarono","artkovalsky"}){
+                assertTrue(((View)dialogLabel(name).getParent()).performClick());
+                android.content.Intent intent=Shadow.<ShadowActivity>extract(activity).getNextStartedActivity();
+                assertEquals(android.content.Intent.ACTION_VIEW,intent.getAction());
+                assertEquals("https://github.com/"+name,intent.getDataString());
+                assertTrue(intent.hasCategory(android.content.Intent.CATEGORY_BROWSABLE));
+            }
+            ShadowAlertDialog.getLatestAlertDialog().dismiss();
+            assertTrue(settings.isShowing());
+            settings.dismiss();
+        }
+    }
+
     @Test public void chatPreferencesControlRenderedTextSize(){
         AppSettings.preferences(activity).edit().putInt("chat.textSize",2).apply();
         Ui.Rows rows=activity.ui.new Rows(true);

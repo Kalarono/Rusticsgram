@@ -17,10 +17,38 @@ public final class BenchmarkActivity extends MainActivity {
     private Window.OnFrameMetricsAvailableListener metrics;
     private boolean began;
     @Override void connect() { /* No production transport in the benchmark process. */ }
+    @Override void cmd(String command,Object... fields){
+        // Never post UI commands to a live account from a synthetic history.
+        if(getIntent().getBooleanExtra("actionsProbe",false))Log.i(TAG,"actionsProbe request="+command);
+    }
+
+    @Override public void startActivityForResult(android.content.Intent intent,int request){
+        if(getIntent().getBooleanExtra("actionsProbe",false)){
+            if(intent.hasExtra(android.provider.MediaStore.EXTRA_PICK_IMAGES_MAX)
+                    || intent.getBooleanExtra(android.content.Intent.EXTRA_ALLOW_MULTIPLE,false)){
+                ActionsProbe.pickAlbum(this,request);
+            }else main.post(()->onActivityResult(request,RESULT_CANCELED,null));
+            return;
+        }
+        super.startActivityForResult(intent,request);
+    }
+
     @Override public void onStart(){
         super.onStart();
         if(began || Build.VERSION.SDK_INT<24)return;
         began=true;
+        if(getIntent().getBooleanExtra("actionsProbe",false)){
+            ActionsProbe.run(this);
+            return;
+        }
+        if(getIntent().getBooleanExtra("mediaProbe",false)){
+            MediaProbe.run(this);
+            return;
+        }
+        if(getIntent().getBooleanExtra("aboutProbe",false)){
+            new AppSettings(this).show(false);
+            return;
+        }
         if(getIntent().getBooleanExtra("videoNote",false)){
             probeVideoNote();
             return;

@@ -3,5 +3,10 @@
     <application android:label="Rusticsgram Bench" tools:replace="android:label">
         <activity android:name=".MainActivity" tools:node="remove"/>
         <activity android:name=".BenchmarkActivity" android:exported="true"/>
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fixtures" android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/fixture_paths"/>
+        </provider>
     </application>
 </manifest>
