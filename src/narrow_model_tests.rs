@@ -90,12 +90,12 @@ fn rich_reply_quote_keeps_nested_spoilers() {
             "@type": "messageReplyToMessage", "message_id": 42,
             "quote": {
                 "@type": "textQuote", "text": {"text": "", "entities": []},
-                "rich_texts": [
+                "rich_texts": [{"@type":"richTexts","texts":[
                     {"@type": "richTextPlain", "text": "😀 "},
                     {"@type": "richTextSpoiler", "text":
                         {"@type": "richTextBold", "text":
                             {"@type": "richTextPlain", "text": "тайна"}}}
-                ]
+                ]}]
             }
         }
     });
@@ -112,6 +112,20 @@ fn rich_reply_quote_keeps_nested_spoilers() {
         .any(|e| ty(&e["type"]) == "textEntityTypeBold"
             && n(&e["offset"]) == 3
             && n(&e["length"]) == 5));
+}
+
+#[test]
+fn rich_quote_blocks_keep_line_breaks_and_utf16_spoiler_positions() {
+    let m = json!({"id":8,"content":{"@type":"messageText","text":{"text":"Ответ"}},
+        "reply_to":{"@type":"messageReplyToMessage","message_id":4,"quote":{
+        "rich_texts":[{"@type":"richTextPlain","text":"😀"},
+            {"@type":"richTexts","texts":[{"@type":"richTextPlain","text":"А"},
+             {"@type":"richTextSpoiler","text":{"@type":"richTextPlain","text":"Б"}}]}]}}});
+    let row = message(&m, "");
+    let quote = &row["reply"]["quote"];
+    assert_eq!(quote["text"], "😀\nАБ");
+    assert_eq!(quote["entities"][0]["offset"], 4);
+    assert_eq!(quote["entities"][0]["length"], 1);
 }
 
 #[test]

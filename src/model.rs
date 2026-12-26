@@ -354,6 +354,7 @@ fn display_entities(formatted: &V, visible: &str, prefix: usize) -> V {
 
 // The pinned TDLib defaults message_reply_quote_length_max to 1024.
 const QUOTE_LIMIT: usize = 1024;
+const MAX_QUOTE_BLOCKS: usize = 32;
 
 // TDLib can provide a quote from a rich message with an empty formattedText.
 // Flatten its supported inline nodes while retaining UTF-16 entity offsets.
@@ -431,8 +432,18 @@ fn rich_quote(nodes: &V) -> V {
     let mut entities = Vec::new();
     // One extra character lets clip() mark a truncated quote.
     let mut remaining = QUOTE_LIMIT + 1;
-    for node in array(nodes) {
+    // Each top-level element quotes a separate block. Inline richTexts above
+    // concatenate their children. Count the inserted LF in subsequent offsets.
+    for node in array(nodes).iter().take(MAX_QUOTE_BLOCKS) {
+        let before = text.len();
+        if before > 0 {
+            text.push('\n');
+        }
+        let start = text.len();
         append(node, &mut text, &mut entities, &mut remaining, 0);
+        if text.len() == start {
+            text.truncate(before);
+        }
         if remaining == 0 {
             break;
         }
@@ -576,14 +587,17 @@ pub fn message(m: &V, sender: &str) -> V {
         row["reply"] = json!({"id": n(&reply["message_id"])});
         let quote = &reply["quote"];
         let rich;
+        let mut limit = QUOTE_LIMIT;
         let formatted =
             if s(&quote["text"]["text"]).is_empty() && !array(&quote["rich_texts"]).is_empty() {
+                // TDLib counts the quoted characters without the block separators.
+                limit += array(&quote["rich_texts"]).len().min(MAX_QUOTE_BLOCKS) - 1;
                 rich = rich_quote(&quote["rich_texts"]);
                 &rich
             } else {
                 &quote["text"]
             };
-        let text = clip(s(&formatted["text"]), QUOTE_LIMIT);
+        let text = clip(s(&formatted["text"]), limit);
         if !text.is_empty() {
             row["reply"]["quote"] = json!({
                 "manual": quote["is_manual"] == true,
