@@ -146,7 +146,7 @@ public final class Push extends BroadcastReceiver {
         if(!p.contains("push.wake.ticket"))return;
         p.edit().remove("push.wake.ticket").remove("push.wake.slot").remove("push.wake.revision")
                 .remove("push.wake.since").remove("push.wake.delay").remove("push.wake.retryAt")
-                .remove("push.wake.scheduled").apply();
+                .remove("push.wake.boot").remove("push.wake.scheduled").apply();
         JobScheduler scheduler=c.getSystemService(JobScheduler.class);
         if(scheduler!=null)scheduler.cancel(RETRY_JOB);
     }
@@ -162,34 +162,58 @@ public final class Push extends BroadcastReceiver {
     private static SharedPreferences.Editor clearRetry(Context c){
         cancelRetry(c);
         String prefix=retryPrefix(prefs(c));
-        return prefs(c).edit().remove(prefix+"since").remove(prefix+"delay").remove(prefix+"retryAt");
+        return prefs(c).edit().remove(prefix+"since").remove(prefix+"delay").remove(prefix+"retryAt")
+                .remove(prefix+"boot");
     }
 
     static SharedPreferences.Editor finishRegistration(Context c){
         // A concurrent request can finish after Telegram imposed a wait.
         // Stop this callback but retain this profile's deadline even if it is
         // temporarily inactive, or another distributor supplies an endpoint.
-        if(remaining(prefs(c))<=0)return clearRetry(c);
+        if(remaining(c,retryPrefix(prefs(c)))<=0)return clearRetry(c);
         cancelRetry(c);
         return prefs(c).edit();
     }
 
-    private static long remaining(SharedPreferences p){
-        return remaining(p,retryPrefix(p));
+    private static long bootId(Context c){
+        if(Build.VERSION.SDK_INT>=24){
+            try{
+                int count=android.provider.Settings.Global.getInt(c.getContentResolver(),
+                        android.provider.Settings.Global.BOOT_COUNT,-1);
+                if(count>=0)return count;
+            }catch(SecurityException ignored){}
+        }
+        return -1-prefs(c).getLong("push.boot",0);
     }
-
-    private static long remaining(SharedPreferences p,String prefix){
+    static void booted(Context c){
+        // API 23 has no BOOT_COUNT. A package upgrade isn't a boot.
+        SharedPreferences p=prefs(c);
+        if(bootId(c)<0)p.edit().putLong("push.boot",p.getLong("push.boot",0)+1).apply();
+        for(int slot=1;slot<=3;slot++)remaining(c,"push.server."+slot+".");
+    }
+    private static SharedPreferences.Editor deadline(Context c,String prefix,long delay){
+        return prefs(c).edit().putLong(prefix+"boot",bootId(c))
+                .putLong(prefix+"since",SystemClock.elapsedRealtime())
+                .putLong(prefix+"delay",delay)
+                .putLong(prefix+"retryAt",System.currentTimeMillis()+delay);
+    }
+    private static long remaining(Context c,String prefix){
+        SharedPreferences p=prefs(c);
         long delay=p.getLong(prefix+"delay",0);
         if(delay<=0)return 0;
-        // elapsedRealtime survives process restarts and wall-clock changes.
-        // If the device restarted, bound the wall-clock fallback by the original delay.
+        // Uptime can already be greater than the previous boot's saved value.
+        // Use the wall clock only across boots, then restore a monotonic timer.
         long elapsed=SystemClock.elapsedRealtime()-p.getLong(prefix+"since",0);
+        long boot=bootId(c);
+        if(elapsed>=0 && p.getLong(prefix+"boot",boot)==boot)return Math.max(0,delay-elapsed);
         long wall=p.getLong(prefix+"retryAt",0)-System.currentTimeMillis();
-        return Math.max(0,elapsed>=0?delay-elapsed:Math.min(delay,wall));
+        long left=Math.max(0,Math.min(delay,wall));
+        deadline(c,prefix,left).apply();
+        return left;
     }
 
     private static boolean waitingForRetry(Context c,SharedPreferences p){
-        long wait=remaining(p);
+        long wait=remaining(c,retryPrefix(p));
         if(wait<=0)return false;
         String key=token(c), revision=p.getString("push.revision","");
         if(key.isEmpty() || revision.isEmpty() || revision.equals(retryingRevision))return true;
@@ -202,10 +226,8 @@ public final class Push extends BroadcastReceiver {
         cancelRetry(app);
         SharedPreferences p=prefs(app);
         String ticket=UUID.randomUUID().toString();
-        p.edit().putString("push.wake.ticket",ticket).putInt("push.wake.slot",p.getInt("slot",1))
-                .putString("push.wake.revision",revision)
-                .putLong("push.wake.since",SystemClock.elapsedRealtime()).putLong("push.wake.delay",wait)
-                .putLong("push.wake.retryAt",System.currentTimeMillis()+wait).apply();
+        deadline(app,"push.wake.",wait).putString("push.wake.ticket",ticket)
+                .putInt("push.wake.slot",p.getInt("slot",1)).putString("push.wake.revision",revision).apply();
         armTimer(app,ticket,revision,wait);
         scheduleWake(app,ticket,wait);
     }
@@ -230,9 +252,11 @@ public final class Push extends BroadcastReceiver {
             cancelRetry(app);
             return false;
         }
-        long wait=remaining(p,"push.wake.");
+        long wait=remaining(app,"push.wake.");
+        // Rebase the server deadline at the same time as the wake ticket.
+        if(!revision.isEmpty())wait=Math.max(wait,remaining(app,retryPrefix(p)));
         if(wait<=0){runRetry(app,ticket);return true;}
-        if(registrationRetry==null || !revision.equals(retryingRevision))armTimer(app,ticket,revision,wait);
+        armTimer(app,ticket,revision,wait);
         if(!p.getBoolean("push.wake.scheduled",false))scheduleWake(app,ticket,wait);
         return true;
     }
@@ -283,15 +307,12 @@ public final class Push extends BroadcastReceiver {
         }
         String key=token(c), revision=p.getString("push.revision","");
         if(key.isEmpty() || revision.isEmpty() || p.getBoolean("push.server.blocked",false))return;
-        long previous=remaining(p);
+        long previous=remaining(c,retryPrefix(p));
         int attempt=Math.max(1,Math.min(p.getInt("push.server.retry",0)+(previous==0?1:0),10));
         long backoff=Math.min(900000L,2000L << (attempt-1));
         long delay=Math.max(previous>0?previous:backoff,1000L*Math.min(0xffffffffL,Math.max(0L,retryAfterSeconds)));
         String prefix=retryPrefix(p);
-        p.edit().remove("push.registered").putInt("push.server.retry",attempt)
-                .putLong(prefix+"since",SystemClock.elapsedRealtime())
-                .putLong(prefix+"delay",delay)
-                .putLong(prefix+"retryAt",System.currentTimeMillis()+delay).apply();
+        deadline(c,prefix,delay).remove("push.registered").putInt("push.server.retry",attempt).apply();
         waitingForRetry(c,p);
     }
     static void registerEndpoint(Context c){
