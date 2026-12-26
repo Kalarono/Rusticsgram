@@ -560,12 +560,27 @@ impl Engine {
         }
         if matches!(tag, "text" | "upload" | "sent") {
             let generation_index = if tag == "sent" { 2 } else { 3 };
-            if !self.foreground
-                || self.auth != "Ready"
-                || key != self.chat
-                || extra[generation_index] != self.generation
-                || n(&extra[generation_index + 1]) != self.topic_id()
+            let current = self.auth == "Ready"
+                && key == self.chat
+                && extra[generation_index] == self.generation
+                && n(&extra[generation_index + 1]) == self.topic_id();
+            // The composer can outlive a pause. Acknowledge queue acceptance even
+            // when timeline updates are suspended until the next visible frame.
+            if current
+                && tag == "sent"
+                && ty(u) == "message"
+                && n(&u["id"]) != 0
+                && n(&u["chat_id"]) == key
+                && ty(&u["sending_state"]) != "messageSendingStateFailed"
+                && n(&extra[4]) != 0
+                && n(&extra[5]) != 0
             {
+                self.events.push(
+                    json!({"event":"stickerSent","chat":key,"generation":extra[2],
+                        "topic":extra[3],"reply":extra[4],"replyToken":extra[5],"origin":extra[6]}),
+                );
+            }
+            if !self.foreground || !current {
                 // An upload still belongs to TDLib after leaving the screen.
                 // Keep its file until the terminal update, even when its reply is stale.
                 if tag == "upload" {
@@ -826,19 +841,6 @@ impl Engine {
             }
             "sent" | "text" | "upload" => {
                 let id = n(&u["id"]);
-                if tag == "sent"
-                    && ty(u) == "message"
-                    && id != 0
-                    && n(&u["chat_id"]) == key
-                    && ty(&u["sending_state"]) != "messageSendingStateFailed"
-                    && n(&extra[4]) != 0
-                    && n(&extra[5]) != 0
-                {
-                    self.events.push(
-                        json!({"event":"stickerSent","chat":key,"generation":extra[2],
-                        "topic":extra[3],"reply":extra[4],"replyToken":extra[5],"origin":extra[6]}),
-                    );
-                }
                 if tag == "upload" {
                     self.uploads.insert((key, id), s(&extra[2]).into());
                     if ty(&u["sending_state"]) != "messageSendingStatePending" {

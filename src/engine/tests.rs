@@ -2923,3 +2923,24 @@ fn mixed_alerts_keep_per_notification_sound_flags_outside_chat_content() {
     assert_eq!(alert["silent"], true);
     assert_eq!(alert["audibleIds"], json!([]));
 }
+
+#[test]
+fn sticker_quote_acceptance_survives_backgrounding_before_tdlib_answers() {
+    let (mut e, generation) = search_result_for_composition();
+    e.command(
+        &json!({"cmd":"sticker","chat":77,"generation":generation,"latest":true,"file":56,
+        "width":200,"height":200,"emoji":"🙂","reply":42,"replyToken":11}),
+    );
+    let mut m = msg(77, 62);
+    m["@extra"] = e.requests.last().unwrap()["@extra"].clone();
+    m["sending_state"] = json!({"@type":"messageSendingStatePending"});
+    e.command(&json!({"cmd":"foreground","active":false}));
+    e.flush();
+    e.update(&m);
+    let events = e.flush();
+    let receipt = events.iter().find(|r| r["event"] == "stickerSent").unwrap();
+    assert_eq!(receipt["replyToken"], 11);
+    assert_eq!(receipt["reply"], 42);
+    assert_eq!(receipt["chat"], 77);
+    assert!(events.iter().all(|r| r["event"] != "history"));
+}

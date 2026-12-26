@@ -43,7 +43,7 @@ final class Native {
     private WeakReference<Calls> backgroundCall = new WeakReference<>(null);
     private JSONObject auth, screen, connection, profile;
     // Keep the result while the Activity is stopped. Never retain the message text here.
-    private JSONObject deferredSent, deferredSelection;
+    private JSONObject deferredSent, deferredSticker, deferredSelection;
     private int epoch;
     private int slot;
     private boolean started, switching, retriedClose;
@@ -145,6 +145,10 @@ final class Native {
                 target.onEvent(deferredSent);
                 deferredSent = null;
             }
+            if (deferredSticker != null) {
+                target.onEvent(deferredSticker);
+                deferredSticker = null;
+            }
             if (deferredSelection != null) {
                 target.onEvent(deferredSelection);
                 deferredSelection = null;
@@ -167,7 +171,7 @@ final class Native {
     private void start() {
         started = true;
         epoch++;
-        deferredSent = deferredSelection = null;
+        deferredSent = deferredSticker = deferredSelection = null;
         prefs.edit().putInt("slot",slot).apply();
         submit(obj("cmd","begin","slot",slot,"epoch",epoch,"background",listener==null));
     }
@@ -185,7 +189,7 @@ final class Native {
         alerts.clear();
         slot = selected;
         retriedClose = false;
-        deferredSent = deferredSelection = null;
+        deferredSent = deferredSticker = deferredSelection = null;
         screen = auth = connection = profile = null;
         if (started) {
             switching = true;
@@ -246,7 +250,7 @@ final class Native {
         Calls calls = backgroundCall.get();
         if (type.equals("failure") || (type.equals("auth") && !"Ready".equals(e.optString("stage")))) {
             MusicService.stopAll();
-            deferredSent = deferredSelection = null;
+            deferredSent = deferredSticker = deferredSelection = null;
             Portrait.reset();
             EmojiThumb.reset();
             StickerThumb.reset();
@@ -308,6 +312,8 @@ final class Native {
         // Replies from previously open rooms may complete in reverse order.
         else if (type.equals("sent") && (deferredSent==null ||
                 e.optLong("token")>deferredSent.optLong("token"))) deferredSent=e;
+        else if (type.equals("stickerSent") && (deferredSticker==null ||
+                e.optLong("replyToken")>deferredSticker.optLong("replyToken"))) deferredSticker=e;
         else if (type.equals("selectionResult") && e.optBoolean("receipt") && e.isNull("text"))
             deferredSelection=e;
         else if (type.equals("call")) {
