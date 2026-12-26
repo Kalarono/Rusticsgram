@@ -30,6 +30,7 @@ import org.robolectric.shadows.util.DataSource;
 import org.robolectric.util.ReflectionHelpers;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -218,7 +219,12 @@ public class ReactionAnimationTest {
 
     @Test public void videoEmojiUsesDifferentFramesAndKeepsAVisiblePoster() throws Exception {
         File file=files.newFile("custom.webm");
-        try(FileOutputStream output=new FileOutputStream(file)){output.write(1);}
+        // The extracted companion is itself an ordinary WebM without alpha.
+        WebmAlpha mask=WebmAlpha.open(alphaVideo(false));
+        byte[] bytes=new byte[(int)mask.getSize()];
+        assertEquals(bytes.length,mask.readAt(0,bytes,0,bytes.length));
+        try(FileOutputStream output=new FileOutputStream(file)){output.write(bytes);}
+        assertNull(WebmAlpha.open(file));
         DataSource source=DataSource.toDataSource(file.getAbsolutePath());
         ShadowMediaMetadataRetriever.addMetadata(source,MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH,"100");
         ShadowMediaMetadataRetriever.addMetadata(source,MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT,"100");
@@ -259,6 +265,77 @@ public class ReactionAnimationTest {
         ShadowLooper.idleMainLooper(300,TimeUnit.MILLISECONDS);
         assertNotSame(resumed,image(view,ID));
         assertNull(request());
+    }
+
+    // Synthetic lossless VP9. The colour is constant. The opaque area grows
+    // from 8 to 24 columns in the second frame, stored in BlockAdditional.
+    private File alphaVideo(boolean maskAvailable) throws Exception {
+        File file=files.newFile("alpha.webm");
+        try(InputStream input=getClass().getResourceAsStream("alpha.webm");
+            FileOutputStream output=new FileOutputStream(file)){
+            assertNotNull(input);
+            output.write(input.readAllBytes());
+        }
+        DataSource source=DataSource.toDataSource(file.getAbsolutePath());
+        DataSource mask=DataSource.toDataSource(WebmAlpha.open(file));
+        ShadowMediaMetadataRetriever.addMetadata(source,MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH,"32");
+        ShadowMediaMetadataRetriever.addMetadata(source,MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT,"32");
+        ShadowMediaMetadataRetriever.addMetadata(source,MediaMetadataRetriever.METADATA_KEY_DURATION,"500");
+        for(int i=0;i<6;i++){
+            Bitmap colour=Bitmap.createBitmap(32,32,Bitmap.Config.ARGB_8888);
+            colour.eraseColor(Color.RED);
+            long us=i*500000L/6;
+            ShadowMediaMetadataRetriever.addScaledFrame(source,us,64,64,colour);
+            if(maskAvailable){
+                Bitmap alpha=Bitmap.createBitmap(32,32,Bitmap.Config.ARGB_8888);
+                alpha.eraseColor(Color.BLACK);
+                Paint white=new Paint();
+                white.setColor(Color.WHITE);
+                new Canvas(alpha).drawRect(0,0,i<3?8:24,32,white);
+                ShadowMediaMetadataRetriever.addScaledFrame(mask,us,64,64,alpha);
+            }
+        }
+        return file;
+    }
+
+    @Test public void separateWebmAlphaAnimatesAndStaysTransparentInBatterySaver() throws Exception {
+        File file=alphaVideo(true);
+        assertNull(image(view,ID));
+        deliver(file,"stickerFormatWebm");
+        Bitmap first=image(view,ID);
+        assertEquals(Color.RED,first.getPixel(3,3));
+        assertEquals(0,Color.alpha(first.getPixel(16,3)));
+        ShadowLooper.idleMainLooper(250,TimeUnit.MILLISECONDS);
+        assertEquals(Color.RED,image(view,ID).getPixel(16,3));
+        saver(true);
+        assertEquals(0,Color.alpha(image(view,ID).getPixel(30,3)));
+    }
+
+    @Test public void missingWebmAlphaNeverCachesTheOpaqueColourPlane() throws Exception {
+        File file=alphaVideo(false);
+        assertNull(image(view,ID));
+        deliver(file,"stickerFormatWebm");
+        saver(true);
+        assertNull(image(view,ID));
+        assertFalse(ReflectionHelpers.getField(request(),"animate"));
+    }
+
+    @Test public void webmMaskRejectsMissingBlocksAndTruncatedInput() throws Exception {
+        File file=alphaVideo(true);
+        byte[] source;
+        try(InputStream input=new java.io.FileInputStream(file)){source=input.readAllBytes();}
+        int index=0;
+        // Change the first BlockAddID from 1 (alpha) to an unsupported ID.
+        while(index+2<source.length && !(source[index]==(byte)0xee
+                && source[index+1]==(byte)0x81 && source[index+2]==1))index++;
+        assertTrue(index+2<source.length);
+        source[index+2]=2;
+        try(FileOutputStream output=new FileOutputStream(file)){output.write(source);}
+        assertThrows(java.io.IOException.class,()->WebmAlpha.open(file));
+        assertNull(ReactionFrames.load(file.getPath(),"stickerFormatWebm",true,()->false));
+        source[index+2]=1;
+        try(FileOutputStream output=new FileOutputStream(file)){output.write(source,0,source.length-16);}
+        assertThrows(java.io.IOException.class,()->WebmAlpha.open(file));
     }
 
     private Bitmap drawCounter(){

@@ -147,9 +147,12 @@ final class EmojiThumb {
             Bitmap result=null;
             ReactionFrames strip=null;
             try{
-                if(r.animate)strip=ReactionFrames.load(path,format,()->r.cancelled);
+                boolean webm="stickerFormatWebm".equals(format);
+                if(r.animate || webm)strip=ReactionFrames.load(path,format,r.animate,()->r.cancelled);
                 if(!r.cancelled){
-                    result=strip!=null?strip.poster():decode(path,format);
+                    // The plain video poster lacks the separate WebM alpha channel.
+                    // On failure let the next static request try Telegram's thumbnail.
+                    result=strip!=null?strip.poster():webm?null:decode(path,format);
                     if(strip!=null && (result==null || !strip.animated()))strip=null;
                 }
             }catch(RuntimeException | OutOfMemoryError ignored){}

@@ -8,6 +8,7 @@ import android.os.SystemClock;
 import com.airbnb.lottie.LottieComposition;
 import com.airbnb.lottie.LottieDrawable;
 import java.io.File;
+import java.io.IOException;
 
 /** Small, shared frame strips keep decoding out of TextView.draw and off the UI thread. */
 final class ReactionFrames {
@@ -44,10 +45,10 @@ final class ReactionFrames {
 
     interface Cancelled {boolean get();}
 
-    static ReactionFrames load(String path,String format,Cancelled cancelled){
+    static ReactionFrames load(String path,String format,boolean animate,Cancelled cancelled){
         File file=new File(path);
         if(!file.isFile() || file.length()<=0 || file.length()>131072 || cancelled.get())return null;
-        if("stickerFormatWebm".equals(format))return video(path,cancelled);
+        if("stickerFormatWebm".equals(format))return video(file,animate,cancelled);
         if(!"stickerFormatTgs".equals(format))return null;
         LottieComposition composition=StickerMotion.readTgs(path);
         if(composition==null)return null;
@@ -66,32 +67,58 @@ final class ReactionFrames {
         return new ReactionFrames(frames,duration);
     }
 
-    private static ReactionFrames video(String path,Cancelled cancelled){
+    private static ReactionFrames video(File file,boolean animate,Cancelled cancelled){
         MediaMetadataRetriever video=new MediaMetadataRetriever();
+        MediaMetadataRetriever mask=null;
         try{
-            video.setDataSource(path);
+            WebmAlpha alpha=WebmAlpha.open(file);
+            video.setDataSource(file.getAbsolutePath());
             int width=Integer.parseInt(video.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
             int height=Integer.parseInt(video.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
             long duration=Long.parseLong(video.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION));
             if(width<=0 || height<=0 || width>512 || height>512 || duration<=0 || duration>30000)return null;
-            Bitmap[] frames=new Bitmap[count(duration)];
+            if(alpha!=null){
+                if(cancelled.get())return null;
+                mask=new MediaMetadataRetriever();
+                mask.setDataSource(alpha);
+            }
+            int[] rgb=mask==null?null:new int[SIDE*SIDE];
+            int[] opacity=mask==null?null:new int[SIDE*SIDE];
+            Bitmap[] frames=new Bitmap[animate?count(duration):1];
             for(int i=0;i<frames.length;i++){
                 if(cancelled.get())return null;
                 long us=i*duration*1000L/frames.length;
-                Bitmap frame=Build.VERSION.SDK_INT>=27
-                        ?video.getScaledFrameAtTime(us,MediaMetadataRetriever.OPTION_CLOSEST,SIDE,SIDE)
-                        :video.getFrameAtTime(us,MediaMetadataRetriever.OPTION_CLOSEST);
+                Bitmap frame=frameAt(video,us);
                 if(frame==null)return null;
-                if(frame.getWidth()>SIDE || frame.getHeight()>SIDE){
-                    Bitmap small=Bitmap.createScaledBitmap(frame,SIDE,SIDE,true);
-                    if(small!=frame)frame.recycle();
-                    frame=small;
+                if(mask!=null){
+                    if(cancelled.get())return null;
+                    Bitmap channel=frameAt(mask,us);
+                    int w=frame.getWidth(),h=frame.getHeight();
+                    if(channel==null || channel.getWidth()!=w || channel.getHeight()!=h)return null;
+                    frame.getPixels(rgb,0,w,0,0,w,h);
+                    channel.getPixels(opacity,0,w,0,0,w,h);
+                    // The mask is greyscale. Green retains six bits even on RGB_565.
+                    for(int j=0;j<w*h;j++)rgb[j]=(rgb[j]&0xffffff)|((opacity[j]&0xff00)<<16);
+                    frame=Bitmap.createBitmap(rgb,w,h,Bitmap.Config.ARGB_8888);
                 }
                 frames[i]=frame;
             }
             return new ReactionFrames(frames,duration);
-        }catch(RuntimeException ignored){return null;}
-        finally{try{video.release();}catch(Exception ignored){}}
+        }catch(IOException | RuntimeException ignored){return null;}
+        finally{
+            try{video.release();}catch(Exception ignored){}
+            if(mask!=null)try{mask.release();}catch(Exception ignored){}
+        }
+    }
+
+    private static Bitmap frameAt(MediaMetadataRetriever video,long us){
+        Bitmap frame=Build.VERSION.SDK_INT>=27
+                ?video.getScaledFrameAtTime(us,MediaMetadataRetriever.OPTION_CLOSEST,SIDE,SIDE)
+                :video.getFrameAtTime(us,MediaMetadataRetriever.OPTION_CLOSEST);
+        if(frame==null || (frame.getWidth()<=SIDE && frame.getHeight()<=SIDE))return frame;
+        Bitmap small=Bitmap.createScaledBitmap(frame,SIDE,SIDE,true);
+        if(small!=frame)frame.recycle();
+        return small;
     }
 
     private static int count(long duration){
