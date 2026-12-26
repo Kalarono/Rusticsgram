@@ -41,6 +41,8 @@ public class PushDeliveryTest {
     private final Push receiver=new Push();
 
     @Before public void setup(){
+        // Robolectric can reuse a sandbox and the previous process's static timer.
+        loseProcessTimer();
         app=RuntimeEnvironment.getApplication();
         Shadow.<ShadowApplication>extract(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS);
         prefs=Push.prefs(app);
@@ -162,6 +164,71 @@ public class PushDeliveryTest {
         receiver.onReceive(app,new Intent(Push.CONNECTOR+"NEW_ENDPOINT")
                 .putExtra("token","old-token").putExtra("endpoint","HTTPS://push.example/AbCd"));
         assertEquals("https://push.example/AbCd",prefs.getString("push.endpoint",""));
+    }
+
+    @Test public void delayedFirstLaunchAfterRebootDoesNotRestartAFullServerWait(){
+        seed();
+        android.provider.Settings.Global.putInt(app.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,7);
+        Push.registrationRejected(app,true,24*60*60);
+        loseProcessTimer();
+        // Uptime after reboot has already caught up with the pre-reboot timestamp.
+        long past=System.currentTimeMillis()-1000;
+        prefs.edit().putLong("push.server.1.retryAt",past).putLong("push.wake.retryAt",past).apply();
+        android.provider.Settings.Global.putInt(app.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,8);
+        Push.refresh(app);
+        assertEquals(1,registrations());
+        assertTrue(app.getSystemService(JobScheduler.class).getAllPendingJobs().isEmpty());
+    }
+
+    @Test public void movingTheClockOrUpdatingTheAppInTheSameBootCannotShortenAWait(){
+        seed();
+        android.provider.Settings.Global.putInt(app.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,12);
+        Push.registrationRejected(app,true,90);
+        assertTrue("missing initial retry ticket",prefs.contains("push.wake.ticket"));
+        loseProcessTimer();
+        long past=System.currentTimeMillis()-1000;
+        prefs.edit().putLong("push.server.1.retryAt",past).putLong("push.wake.retryAt",past).apply();
+        new Delivery.Boot().onReceive(app,new Intent(Intent.ACTION_MY_PACKAGE_REPLACED));
+        assertEquals("registered before any clock advance",0,registrations());
+        ShadowLooper clock=Shadow.extract(Looper.getMainLooper());
+        clock.idleFor(Duration.ofSeconds(89));
+        assertEquals(0,registrations());
+        clock.idleFor(Duration.ofSeconds(2));
+        assertEquals(1,registrations());
+    }
+
+    @Test @Config(sdk=23) public void bootBroadcastRestoresOnlyRemainingProviderTimeOnAndroidSix(){
+        seed();
+        prefs.edit().remove("push.endpoint").apply();
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+"REGISTRATION_FAILED")
+                .putExtra("token","old-token").putExtra("reason","NETWORK"));
+        loseProcessTimer();
+        prefs.edit().putLong("push.wake.retryAt",System.currentTimeMillis()+8000).apply();
+        new Delivery.Boot().onReceive(app,new Intent(Intent.ACTION_BOOT_COMPLETED));
+        ShadowLooper clock=Shadow.extract(Looper.getMainLooper());
+        clock.idleFor(Duration.ofSeconds(7));
+        assertEquals(0,registrations());
+        clock.idleFor(Duration.ofSeconds(2));
+        assertEquals(1,registrations());
+    }
+
+    @Test public void clockChangesAfterTheFirstRestoredFrameCannotExtendTheServerWait(){
+        seed();
+        android.provider.Settings.Global.putInt(app.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,9);
+        Push.registrationRejected(app,true,90);
+        loseProcessTimer();
+        long near=System.currentTimeMillis()+8000;
+        prefs.edit().putLong("push.server.1.retryAt",near).putLong("push.wake.retryAt",near).apply();
+        android.provider.Settings.Global.putInt(app.getContentResolver(),android.provider.Settings.Global.BOOT_COUNT,10);
+        Push.refresh(app);
+        // Time was corrected backwards after boot. Only elapsed time should count now.
+        long future=System.currentTimeMillis()+300000;
+        prefs.edit().putLong("push.server.1.retryAt",future).putLong("push.wake.retryAt",future).apply();
+        ShadowLooper clock=Shadow.extract(Looper.getMainLooper());
+        clock.idleFor(Duration.ofSeconds(7));
+        assertEquals(0,registrations());
+        clock.idleFor(Duration.ofSeconds(2));
+        assertEquals(1,registrations());
     }
 
     private Runnable refuseScheduling(){

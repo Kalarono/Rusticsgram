@@ -22,6 +22,7 @@ public final class Delivery extends Service {
     }
     public static final class Boot extends BroadcastReceiver{
         @Override public void onReceive(Context c,Intent intent){
+            if(Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction()))Push.booted(c);
             if(direct(c))start(c);
             Push.refresh(c);
         }
