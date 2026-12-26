@@ -133,6 +133,7 @@ final class Native {
             start();
             Push.refresh(app);
         } else {
+            Push.restoreRetry(app);
             if (auth != null) target.onEvent(auth);
             if (profile != null) target.onEvent(profile);
             if (connection != null) target.onEvent(connection);
