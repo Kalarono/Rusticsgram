@@ -121,6 +121,49 @@ public class PushDeliveryTest {
         assertEquals(30000,pendingRetry().getMinLatencyMillis());
     }
 
+    @Test public void unsupportedGatewayStillAnnouncedThisTokenAndCannotAcceptLateFailures(){
+        prefs.edit().putString("push.app",Push.EMBEDDED).putString("push.token","selected").apply();
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+"NEW_ENDPOINT")
+                .putExtra("token","selected").putExtra("endpoint",ENDPOINT));
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+"REGISTRATION_FAILED")
+                .putExtra("token","selected").putExtra("reason","NETWORK"));
+        assertEquals("selected",Push.token(app));
+        assertFalse(prefs.contains("push.endpoint"));
+        assertTrue(app.getSystemService(JobScheduler.class).getAllPendingJobs().isEmpty());
+    }
+
+    @Test public void unsupportedReplacementInvalidatesThePreviousGatewayAndItsServerReply(){
+        seed();
+        prefs.edit().putString("push.app",Push.EMBEDDED)
+                .putString("push.endpoint","https://fcm.distributor.unifiedpush.org/wpfcm?t=0123456789ab:ABC-_")
+                .putBoolean("push.registered",true).putBoolean("push.verified",true).apply();
+        assertTrue(Push.active(app));
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+"NEW_ENDPOINT")
+                .putExtra("token","old-token").putExtra("endpoint",ENDPOINT));
+        assertFalse(Push.active(app));
+        assertFalse(prefs.contains("push.endpoint"));
+        reply("old-token","old-revision");
+        assertFalse(Push.active(app));
+    }
+
+    @Test public void distributorLimitsCountUtf8BytesRatherThanJavaCharacters(){
+        StringBuilder endpoint=new StringBuilder("https://push.example/");
+        for(int i=0;i<500;i++)endpoint.append('я');
+        assertFalse(Push.validEndpoint(endpoint.toString()));
+        seed();
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+"MESSAGE").putExtra("token","old-token")
+                .putExtra("id",endpoint.substring(100,160)));
+        assertFalse(Shadow.<ShadowApplication>extract(app).getBroadcastIntents().stream().anyMatch(
+                i->(Push.DISTRIBUTOR+"MESSAGE_ACK").equals(i.getAction())));
+    }
+
+    @Test public void onlyTheHttpsSchemeIsNormalizedBeforeSubmittingToRust(){
+        seed();
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+"NEW_ENDPOINT")
+                .putExtra("token","old-token").putExtra("endpoint","HTTPS://push.example/AbCd"));
+        assertEquals("https://push.example/AbCd",prefs.getString("push.endpoint",""));
+    }
+
     private Runnable refuseScheduling(){
         org.robolectric.shadows.ShadowJobScheduler scheduler=Shadow.extract(app.getSystemService(JobScheduler.class));
         int id=ReflectionHelpers.getStaticField(Push.class,"RETRY_JOB");
