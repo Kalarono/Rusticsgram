@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Run only on a fresh CI emulator. Never replace a package on a connected phone.
+set -euo pipefail
+abi=${1:?expected ABI}
+page=${2:?expected page size}
+case "$abi" in
+    arm64-v8a) is64=true ;;
+    armeabi-v7a) is64=false ;;
+    *) exit 1 ;;
+esac
+package=io.rustics.gram.benchmark
+[[ "${GITHUB_ACTIONS:-}" == true && "${ANDROID_SERIAL:-}" == emulator-5554 ]]
+[[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]
+[[ -z "$(adb shell pm path "$package")" ]]
+tools="$ANDROID_HOME/build-tools/36.0.0"
+signer=
+for flavor in lite calls lite; do
+    apk="app/build/outputs/apk/$flavor/benchmark/app-$flavor-$abi-benchmark.apk"
+    info=$("$tools/aapt" dump badging "$apk")
+    grep -q "^package: name='$package'" <<< "$info"
+    if grep -Fq "name='android.permission.INTERNET'" <<< "$info"; then
+        echo "This probe requires an isolated APK without INTERNET"; exit 1
+    fi
+    cert=$("$tools/apksigner" verify --print-certs "$apk" | grep '^Signer #1 certificate SHA-256 digest:')
+    if [[ -z "$signer" ]]; then expected=false; signer="$cert"; else expected=true; fi
+    [[ "$signer" == "$cert" ]]
+    echo "Testing $flavor $abi, prior profile expected: $expected"
+    adb install -r "$apk"
+    adb shell am start -W -S -n "$package/io.rustics.gram.BenchmarkActivity"
+    pid=$(adb shell pidof -s "$package" | tr -d '\r')
+    [[ "$pid" =~ ^[0-9]+$ ]]
+    for i in {1..60}; do
+        logs=$(adb logcat --pid="$pid" -d -s RusticsBench:I)
+        if grep -q 'DONE' <<< "$logs"; then break; fi
+        if ! adb shell pidof "$package" >/dev/null; then break; fi
+        sleep 1
+    done
+    printf '%s\n' "$logs"
+    grep -Fq "process64=$is64 pageBytes=$page " <<< "$logs"
+    grep -Fq "TDLib waitPhone=true isolated=true reuse=true closed=true persisted=$expected " <<< "$logs"
+    if [[ "$flavor" == calls ]]; then grep -Fq "NTgCalls protocol=true" <<< "$logs"; fi
+    grep -Fq 'chats512 start=' <<< "$logs"
+    grep -Fq 'messages96 start=' <<< "$logs"
+    grep -q 'DONE' <<< "$logs"
+done

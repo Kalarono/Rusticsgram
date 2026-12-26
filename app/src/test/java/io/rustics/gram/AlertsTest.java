@@ -7,6 +7,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.service.notification.StatusBarNotification;
 import org.json.JSONObject;
+import org.json.JSONArray;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -70,5 +71,34 @@ public class AlertsTest {
         Shadow.<ShadowApplication>extract(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS);
         alerts.update(event(1, 2, false, false));
         assertEquals(0, manager.getActiveNotifications().length);
+    }
+
+    @Test public void repeatedNotificationDoesNotAlertAgainButNewIdWithSameCountDoes() throws Exception {
+        JSONObject first = event(21, 1, true, false).put("ids", new JSONArray().put(101));
+        alerts.update(first);
+        Notification shown = manager.getActiveNotifications()[0].getNotification();
+        alerts.update(first);
+        assertSame(shown, manager.getActiveNotifications()[0].getNotification());
+
+        alerts.update(event(21, 1, true, false).put("ids", new JSONArray().put(102)));
+        assertNotSame(shown, manager.getActiveNotifications()[0].getNotification());
+    }
+
+    @Test public void restoringAnActiveNotificationDoesNotAlertAgain() throws Exception {
+        JSONObject first = event(22, 1, true, false).put("ids", new JSONArray().put(201));
+        alerts.update(first);
+        Notification shown = manager.getActiveNotifications()[0].getNotification();
+        new Alerts(app).update(first);
+        assertSame(shown, manager.getActiveNotifications()[0].getNotification());
+    }
+
+    @Test public void switchingAccountsRemovesOldAlertsEvenWhenIdsAreReused() throws Exception {
+        Push.prefs(app).edit().putInt("slot", 1).apply();
+        alerts.update(event(23, 1, true, false).put("ids", new JSONArray().put(301)));
+        Push.prefs(app).edit().putInt("slot", 2).apply();
+        alerts.update(event(24, 1, true, false).put("ids", new JSONArray().put(301)));
+        StatusBarNotification[] active = manager.getActiveNotifications();
+        assertEquals(1, active.length);
+        assertEquals("rustics.message.24", active[0].getTag());
     }
 }

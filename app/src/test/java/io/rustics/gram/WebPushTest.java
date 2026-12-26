@@ -82,6 +82,6 @@ public class WebPushTest {
     }
     private void reply(Native client,String rev,boolean ok){
         ReflectionHelpers.callInstanceMethod(client,"deliver",from(JSONObject.class,
-            obj("event","push","ok",ok,"revision",rev,"token","selected")),from(int.class,client.epoch()));
+            obj("event","push","ok",ok,"retryable",!ok,"revision",rev,"token","selected")),from(int.class,client.epoch()));
     }
 }

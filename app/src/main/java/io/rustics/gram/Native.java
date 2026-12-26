@@ -46,7 +46,7 @@ final class Native {
     private JSONObject deferredSent, deferredSelection;
     private int epoch;
     private int slot;
-    private boolean started, switching;
+    private boolean started, switching, retriedClose;
 
     private Native(Context context) {
         app = context;
@@ -171,7 +171,8 @@ final class Native {
     void change(int selected, boolean logout) {
         if (switching) return;
         MusicService.stopAll();
-        Push.disconnect(app);
+        if(logout)Push.disconnect(app);
+        else Push.pauseForProfile(app);
         Portrait.reset();
         EmojiThumb.reset();
         StickerThumb.reset();
@@ -179,7 +180,8 @@ final class Native {
         if(logout)delivery(null);
         alerts.clear();
         slot = selected;
-        deferredSelection = null;
+        retriedClose = false;
+        deferredSent = deferredSelection = null;
         screen = auth = connection = profile = null;
         if (started) {
             switching = true;
@@ -211,25 +213,31 @@ final class Native {
         }
         if(type.equals("push")){
             if(!switching && !prefs.getBoolean("push.unavailable",false) && !Push.token(app).isEmpty() && Push.token(app).equals(e.optString("token"))
+                    && !prefs.getBoolean("push.server.blocked",false)
                     && prefs.getString("push.revision","").equals(e.optString("revision",""))){
                 if(e.optBoolean("ok")){
                     boolean changed=!Push.active(app);
-                    prefs.edit().putBoolean("push.registered",true).apply();
+                    prefs.edit().putBoolean("push.registered",true).remove("push.server.retry").apply();
                     if(Delivery.direct(app))Delivery.stop(app);
                     if(changed)Push.status(app,Push.web(app)?"microG / Google Play подключены":"UnifiedPush подключён");
                     idleLater(15000);
-                }else if(!Push.active(app))Push.status(app,"Telegram отклонил регистрацию");
+                }else {
+                    boolean retryable=e.optBoolean("retryable",false);
+                    Push.registrationRejected(app,retryable);
+                    Push.status(app,retryable?"Telegram временно недоступен. Повторим регистрацию позже":
+                            "Telegram отклонил регистрацию. Выберите доставку заново");
+                }
             }
             return;
         }
         if(type.equals("alert")){
-            if(!switching && listener==null && alertsEnabled())alerts.update(e);
+            if(started && !switching && listener==null && alertsEnabled())alerts.update(e);
             return;
         }
         Calls calls = backgroundCall.get();
         if (type.equals("failure") || (type.equals("auth") && !"Ready".equals(e.optString("stage")))) {
             MusicService.stopAll();
-            deferredSelection = null;
+            deferredSent = deferredSelection = null;
             Portrait.reset();
             EmojiThumb.reset();
             StickerThumb.reset();
@@ -248,14 +256,18 @@ final class Native {
             screen = auth = connection = profile = null;
         }
         if (switching) {
-            if (!type.equals("error")) return;
-            switching = false;
-            submit(obj("cmd","close"));
+            // Delayed failures from other requests are not a Closed event. Keep
+            // the old account quarantined until TDLib finishes shutting down.
+            if (type.equals("error") && !retriedClose) {
+                retriedClose = true;
+                submit(obj("cmd","close"));
+            }
+            return;
         }
         if (type.equals("auth")) {
             auth = e;
             if("Ready".equals(e.optString("stage"))){
-                Push.registerEndpoint(app);
+                Push.resumeForProfile(app);
                 idleLater(15000);
             }
             if("WaitPhoneNumber".equals(e.optString("stage")) || "LoggingOut".equals(e.optString("stage"))){

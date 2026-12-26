@@ -923,7 +923,9 @@ fn rejected_text_always_releases_the_matching_composer() {
     }
     assert!(e.requests.is_empty());
     e.command(&json!({"cmd":"text","chat":77,"text":"Повтор","token":49}));
-    assert_eq!(e.requests[0]["@extra"], json!(["text", 77, 49]));
+    assert_eq!(e.requests[0]["@extra"][0], "text");
+    assert_eq!(e.requests[0]["@extra"][1], 77);
+    assert_eq!(e.requests[0]["@extra"][2], 49);
     state(&mut e, "Closing");
     e.flush();
     e.command(&json!({"cmd":"text","chat":77,"text":"Поздно","token":50}));
@@ -1808,10 +1810,13 @@ fn document_export_requires_fresh_permission_for_same_file() {
     assert_eq!(ty(get), "downloadFile");
     assert_eq!(get["file_id"], 12);
     assert_eq!(get["limit"], 33554432);
-    e.update(&json!({"@type":"file","@extra":get["@extra"],"local":{"is_downloading_completed":true,"path":"/tmp/test"}}));
+    e.update(&json!({"@type":"file","id":12,"@extra":get["@extra"],"local":{"is_downloading_completed":true,"path":"/tmp/test"}}));
     let event = e.flush().pop().unwrap();
     assert_eq!(event["source"]["name"], "report.pdf");
-    e.command(&json!({"cmd":"export","id":8,"file":12,"chat":77,"ticket":567}));
+    e.command(
+        &json!({"cmd":"export","id":8,"file":12,"chat":77,"ticket":567,
+        "generation":event["source"]["generation"],"topic":event["source"]["topic"]}),
+    );
     let second = e.requests.last().unwrap()["@extra"].clone();
     e.update(&json!({"@type":"messageProperties","can_be_saved":true,"@extra":second}));
     assert_eq!(e.flush()[0], json!({"event":"export","ticket":567}));
@@ -1861,11 +1866,26 @@ fn background_start_stays_offline_and_registers_only_selected_endpoint() {
     assert_eq!(ty(&req["device_token"]), "deviceTokenSimplePush");
     assert_eq!(req["device_token"]["endpoint"], "https://host.example/a");
     e.update(&json!({"@type":"pushReceiverId","id":123,"@extra":req["@extra"]}));
-    assert!(e
-        .flush()
-        .contains(&json!({"event":"push","ok":true,"token":"m","revision":null})));
+    assert!(e.flush().contains(
+        &json!({"event":"push","ok":true,"retryable":false,"token":"m","revision":null})
+    ));
     e.command(&json!({"cmd":"push","value":""}));
     assert_eq!(e.requests.last().unwrap()["device_token"]["endpoint"], "");
+}
+#[test]
+fn push_registration_only_retries_server_errors() {
+    let mut e = active();
+    for (code, retryable) in [
+        (500, true),
+        (502, true),
+        (400, false),
+        (401, false),
+        (403, false),
+        (429, false),
+    ] {
+        e.update(&json!({"@type":"error","code":code,"message":"synthetic","@extra":["push","token","revision"]}));
+        assert_eq!(e.flush()[0]["retryable"], retryable, "error {code}");
+    }
 }
 #[test]
 fn deletion_checks_permissions_again_and_ignores_stale_chat() {
@@ -1934,7 +1954,7 @@ fn alerts_are_opt_in_background_only_and_never_contain_chat_data() {
     let mut e = active();
     let mut item = json!({"@type":"updateNotificationGroup","notification_group_id":12,"chat_id":55,
       "notification_sound_id":"-1","total_count":2,"type":{"@type":"notificationGroupTypeMessages"},
-      "added_notifications":[{"is_silent":false,"type":{"@type":"notificationTypeNewMessage","message":msg(55,123)}}]});
+      "added_notifications":[{"id":100,"is_silent":false,"type":{"@type":"notificationTypeNewMessage","message":msg(55,123)}}]});
     e.command(&json!({"cmd":"foreground","active":false}));
     e.update(&item);
     assert!(e.flush().is_empty());
@@ -1945,7 +1965,7 @@ fn alerts_are_opt_in_background_only_and_never_contain_chat_data() {
     e.update(&item);
     assert_eq!(
         e.flush(),
-        vec![json!({"event":"alert","group":12,"count":2,"silent":false,"added":true})]
+        vec![json!({"event":"alert","group":12,"count":2,"silent":false,"added":true,"ids":[100]})]
     );
     item["added_notifications"][0]["is_silent"] = json!(true);
     e.update(&item);
@@ -1957,6 +1977,24 @@ fn alerts_are_opt_in_background_only_and_never_contain_chat_data() {
     e.command(&json!({"cmd":"foreground","active":true}));
     e.update(&item);
     assert!(e.flush().is_empty());
+}
+#[test]
+fn alert_events_identify_only_new_message_notifications_without_chat_data() {
+    let mut e = active();
+    e.command(&json!({"cmd":"foreground","active":false}));
+    e.command(&json!({"cmd":"alerts","enabled":true}));
+    let mut item = json!({"@type":"updateNotificationGroup","notification_group_id":12,"chat_id":55,
+        "notification_sound_id":"-1","total_count":1,"type":{"@type":"notificationGroupTypeMessages"},
+        "added_notifications":[{"id":101,"is_silent":false,"type":{"@type":"notificationTypeNewMessage","message":msg(55,123)}},
+            {"id":102,"is_silent":false,"type":{"@type":"notificationTypeNewCall"}}]});
+    e.update(&item);
+    assert_eq!(
+        e.flush(),
+        vec![json!({"event":"alert","group":12,"count":1,"silent":false,"added":true,"ids":[101]})]
+    );
+    item["added_notifications"][0]["id"] = json!(103);
+    e.update(&item);
+    assert_eq!(e.flush()[0]["ids"], json!([103]));
 }
 #[test]
 fn restart_rebinds_queued_uploads_and_only_sweeps_unclaimed_old_copies() {
@@ -2388,6 +2426,28 @@ fn inline_keyboard_is_bounded_and_replaced_on_edit() {
 }
 
 #[test]
+fn bot_copy_button_stops_when_the_chat_becomes_protected() {
+    let mut e = active();
+    let generation = open(&mut e, 77)[1].clone();
+    let mut message = msg(77, 42);
+    message["reply_markup"] = json!({"@type":"replyMarkupInlineKeyboard","rows":[[
+        {"text":"Код","type":{"@type":"inlineKeyboardButtonTypeCopyText","text":"button value"}}
+    ]]});
+    post(&mut e, message);
+    e.flush();
+    let click = json!({"cmd":"inlineButton","chat":77,"id":42,"generation":generation,
+        "row":0,"column":0,"button":{"text":"Код","type":"inlineKeyboardButtonTypeCopyText",
+        "value":"button value"}});
+    e.command(&click);
+    assert!(e.flush().iter().any(|e| e["copy"] == "button value"));
+    e.update(
+        &json!({"@type":"updateChatHasProtectedContent","chat_id":77,"has_protected_content":true}),
+    );
+    e.command(&click);
+    assert!(!e.flush().iter().any(|e| e.get("copy").is_some()));
+}
+
+#[test]
 fn inline_callback_uses_current_button_and_ignores_stale_chat() {
     let mut e = active();
     open(&mut e, 77);
@@ -2462,4 +2522,247 @@ fn archiving_and_restoring_waits_for_server_positions() {
     assert!(e.requests.is_empty());
     e.command(&json!({"cmd":"archiveChat","id":77,"restore":true}));
     assert_eq!(ty(&e.requests.last().unwrap()["chat_list"]), "chatListMain");
+}
+
+#[test]
+fn document_export_rejects_protected_message_properties() {
+    let mut e = active();
+    let generation = open(&mut e, 77)[1].clone();
+    let mut m = msg(77, 8);
+    m["content"] = json!({"@type":"messageDocument","document":{"document":{"id":12,"size":150},"file_name":"report.pdf"}});
+    post(&mut e, m);
+    e.flush();
+    e.command(
+        &json!({"cmd":"export","id":8,"file":12,"chat":77,"ticket":567,"generation":generation}),
+    );
+    assert_eq!(ty(e.requests.last().unwrap()), "getMessageProperties");
+    let tag = e.requests.last().unwrap()["@extra"].clone();
+    e.update(&json!({"@type":"messageProperties","can_be_saved":true,
+        "has_protected_content_by_other_user":true,"@extra":tag}));
+    assert!(!e.flush().iter().any(|event| event["event"] == "export"));
+}
+
+#[test]
+fn document_export_rechecks_chat_and_message_protection() {
+    let mut leaked = Vec::new();
+    for protection in ["chat", "secret", "timed", "ephemeral", "pending"] {
+        let mut e = active();
+        if protection == "secret" {
+            e.update(
+                &json!({"@type":"updateNewChat","chat":{"id":77,"title":"Secret",
+                "type":{"@type":"chatTypeSecret","secret_chat_id":9,"user_id":42}}}),
+            );
+        }
+        let generation = open(&mut e, 77)[1].clone();
+        let mut m = msg(77, 8);
+        m["content"] = json!({"@type":"messageDocument","document":{"document":{"id":12,"size":150},"file_name":"report.pdf"}});
+        match protection {
+            "timed" => {
+                m["self_destruct_type"] =
+                    json!({"@type":"messageSelfDestructTypeTimer","self_destruct_time":10})
+            }
+            "ephemeral" => m["ephemeral_content"] = json!({"@type":"ephemeralMessageContent"}),
+            "pending" => m["sending_state"] = json!({"@type":"messageSendingStatePending"}),
+            _ => {}
+        }
+        post(&mut e, m);
+        e.flush();
+        let before = e.requests.len();
+        e.command(&json!({"cmd":"export","id":8,"file":12,"chat":77,"ticket":567,"generation":generation}));
+        if e.requests.len() > before {
+            let tag = e.requests.last().unwrap()["@extra"].clone();
+            if protection == "chat" {
+                e.update(&json!({"@type":"updateChatHasProtectedContent","chat_id":77,"has_protected_content":true}));
+            }
+            e.update(&json!({"@type":"messageProperties","can_be_saved":true,"@extra":tag}));
+        }
+        if e.flush().iter().any(|event| event["event"] == "export") {
+            leaked.push(protection);
+        }
+    }
+    assert!(leaked.is_empty(), "exported {leaked:?}");
+}
+
+#[test]
+fn history_from_previous_authorization_is_not_rendered() {
+    let mut e = active();
+    let history = open(&mut e, 77);
+    e.flush();
+    state(&mut e, "LoggingOut");
+    e.flush();
+    e.update(&json!({"@type":"messages","messages":[msg(77, 8)],"@extra":history}));
+    assert!(!e.flush().iter().any(|event| event["event"] == "history"));
+}
+
+#[test]
+fn send_reply_from_an_earlier_visit_does_not_change_the_current_screen() {
+    let mut e = active();
+    open(&mut e, 77);
+    e.command(&json!({"cmd":"text","chat":77,"text":"first","token":1}));
+    let sent = e.requests.last().unwrap()["@extra"].clone();
+    open(&mut e, 55);
+    open(&mut e, 77);
+    e.flush();
+    let mut result = msg(77, 80);
+    result["@extra"] = sent;
+    e.update(&result);
+    let events = e.flush();
+    assert!(events
+        .iter()
+        .any(|event| event["event"] == "sent" && event["token"] == 1));
+    assert!(!events.iter().any(|event| event["event"] == "history"
+        && array(&event["items"]).iter().any(|row| row["id"] == 80)));
+}
+
+#[test]
+fn stale_composition_cannot_send_after_returning_to_the_same_chat() {
+    let mut e = active();
+    let history = open(&mut e, 77);
+    let generation = history[1].clone();
+    open(&mut e, 55);
+    open(&mut e, 77);
+    e.requests.clear();
+    e.command(&json!({"cmd":"text","chat":77,"generation":generation,"text":"old","token":1}));
+    e.command(&json!({"cmd":"file","chat":77,"generation":generation,"file":"old.pdf"}));
+    assert!(!e
+        .requests
+        .iter()
+        .any(|request| ty(request) == "sendMessage"));
+    assert!(e
+        .flush()
+        .iter()
+        .any(|event| event["event"] == "cleanup" && event["path"] == "old.pdf"));
+}
+
+#[test]
+fn returned_document_picker_cannot_reauthorize_an_older_visit() {
+    let mut e = active();
+    let generation = open(&mut e, 77)[1].clone();
+    open(&mut e, 55);
+    let current = open(&mut e, 77)[1].clone();
+    let mut m = msg(77, 8);
+    m["content"] = json!({"@type":"messageDocument","document":{"document":{"id":12,"size":150},"file_name":"report.pdf"}});
+    post(&mut e, m);
+    e.requests.clear();
+    for (generation, topic) in [(generation, 0), (current.clone(), 42)] {
+        e.command(
+            &json!({"cmd":"export","chat":77,"id":8,"file":12,"ticket":1,
+                          "generation":generation,"topic":topic}),
+        );
+        assert!(e.requests.is_empty());
+    }
+    e.command(
+        &json!({"cmd":"export","chat":77,"id":8,"file":12,"ticket":2,
+                      "generation":current,"topic":0}),
+    );
+    assert_eq!(ty(e.requests.last().unwrap()), "getMessageProperties");
+}
+
+#[test]
+fn document_download_does_not_open_after_chat_becomes_protected() {
+    let mut e = active();
+    open(&mut e, 77);
+    let mut m = msg(77, 8);
+    m["content"] = json!({"@type":"messageDocument","document":{"document":{"id":12,"size":150},"file_name":"report.pdf"}});
+    post(&mut e, m);
+    e.flush();
+    e.command(&json!({"cmd":"media","id":8}));
+    let check = e.requests.last().unwrap()["@extra"].clone();
+    e.update(&json!({"@type":"messageProperties","can_be_saved":true,"@extra":check}));
+    let download = e.requests.last().unwrap()["@extra"].clone();
+    e.update(
+        &json!({"@type":"updateChatHasProtectedContent","chat_id":77,"has_protected_content":true}),
+    );
+    e.update(&json!({"@type":"file","id":12,"@extra":download,
+        "local":{"is_downloading_completed":true,"path":"/tmp/test"}}));
+    let events = e.flush();
+    assert!(!events.iter().any(|event| event["event"] == "media"));
+    assert!(events
+        .iter()
+        .any(|event| event["event"] == "mediaCancelled"));
+}
+
+#[test]
+fn offline_upload_survives_a_late_reply_until_the_terminal_update() {
+    let mut e = active();
+    open(&mut e, 77);
+    e.command(&json!({"cmd":"file","chat":77,"file":"draft.pdf"}));
+    let upload = e.requests.last().unwrap()["@extra"].clone();
+    e.update(&json!({"@type":"updateConnectionState","state":{"@type":"connectionStateWaitingForNetwork"}}));
+    open(&mut e, 55);
+    open(&mut e, 77);
+    e.flush();
+    let mut pending = msg(77, 80);
+    pending["sending_state"] = json!({"@type":"messageSendingStatePending"});
+    pending["@extra"] = upload;
+    e.update(&pending);
+    let events = e.flush();
+    assert!(!events.iter().any(|event| event["event"] == "cleanup"
+        || (event["event"] == "history"
+            && array(&event["items"]).iter().any(|row| row["id"] == 80))));
+    e.update(&json!({"@type":"updateConnectionState","state":{"@type":"connectionStateReady"}}));
+    e.update(
+        &json!({"@type":"updateMessageSendFailed","old_message_id":80,"message":msg(77, 81),
+        "error":{"@type":"error","code":400,"message":"NETWORK"}}),
+    );
+    assert_eq!(
+        e.flush()
+            .iter()
+            .filter(|event| event["event"] == "cleanup" && event["path"] == "draft.pdf")
+            .count(),
+        1
+    );
+    assert_eq!(
+        e.requests
+            .iter()
+            .filter(|request| ty(request) == "sendMessage")
+            .count(),
+        1
+    );
+}
+
+fn search_result_for_composition() -> (Engine, V) {
+    let mut e = active();
+    let first = open(&mut e, 77);
+    let generation = first[1].clone();
+    e.command(
+        &json!({"cmd":"chatSearch","chat":77,"generation":generation,"token":1,"query":"found"}),
+    );
+    let search = e.requests.last().unwrap()["@extra"].clone();
+    e.update(&json!({"@type":"foundChatMessages","@extra":search,"messages":[msg(77, 42)]}));
+    let jump = e.requests.last().unwrap()["@extra"].clone();
+    e.update(&json!({"@type":"messages","@extra":jump,"messages":[msg(77, 42)]}));
+    e.requests.clear();
+    (e, generation)
+}
+
+#[test]
+fn silent_upload_from_search_uses_the_original_permissions_before_jumping() {
+    let (mut e, generation) = search_result_for_composition();
+    e.command(&json!({"cmd":"file","chat":77,"generation":generation,"latest":true,"file":"note.txt","silent":true}));
+    let send = e.requests.last().unwrap();
+    assert_eq!(ty(send), "sendMessage");
+    assert_eq!(send["options"]["disable_notification"], true);
+    assert_ne!(send["@extra"][3], generation);
+    assert!(!e.flush().iter().any(|event| event["event"] == "cleanup"));
+}
+
+#[test]
+fn sending_from_search_returns_to_latest_after_validating_the_old_generation() {
+    let (mut e, generation) = search_result_for_composition();
+    e.command(&json!({"cmd":"text","chat":77,"generation":generation,"latest":true,"text":"hello","token":2}));
+    assert!(e
+        .requests
+        .iter()
+        .any(|request| ty(request) == "getChatHistory" && request["from_message_id"] == 0));
+    let send = e.requests.last().unwrap();
+    assert_eq!(ty(send), "sendMessage");
+    assert_ne!(send["@extra"][3], generation);
+    let mut response = msg(77, 90);
+    response["@extra"] = send["@extra"].clone();
+    e.update(&response);
+    assert!(e
+        .flush()
+        .iter()
+        .any(|event| event["event"] == "sent" && event["token"] == 2 && event["ok"] == true));
 }

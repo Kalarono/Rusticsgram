@@ -41,6 +41,9 @@ final class Conversation {
     private final boolean channel;
     private final HashSet<Long> adViews = new HashSet<>();
     private boolean typing, detached, protectedContent;
+    // TDLib can finish after the user has opened another topic of the same chat.
+    // The main thread assigns each submission a process-wide ID, including retries.
+    private static long nextSendToken;
     private long typedAt, generation, replyId, token, reactionToken, deleteToken, actionToken;
     private long topic, historyPage, lastUnreadPage=-1;
     private String pending, subtitle, keyHash="";
@@ -532,10 +535,14 @@ final class Conversation {
         return true;
     }
     JSONObject currentItem(long id){return rows.getItem(rows.index(id));}
-    void afterExtraSend(){afterUpload(null);}
+    void afterExtraSend(){
+        if(detached)host.cmd("latest");
+        clearReply();
+    }
     String destination(){return title.getText().toString();}
     boolean attachmentOptionsAllowed(){return !secret;}
     long attachmentGeneration(){return generation;}
+    long attachmentTopic(){return topic;}
     boolean canPlayQueue(JSONObject queue){
         return !secret && !protectedContent && id==queue.optLong("chat")
                 && generation==queue.optLong("generation");
@@ -547,18 +554,16 @@ final class Conversation {
     void sendFile(UploadFile upload,String caption,boolean silent,Long sendAt){
         host.cmd(upload.width>0?"photo":"file","chat",id,"file",upload.file.getAbsolutePath(),
             "width",upload.width,"height",upload.height,"caption",caption,"reply",replyId,
-            "generation",generation,"silent",silent,"sendAt",sendAt);
+            "generation",generation,"latest",detached && sendAt==null,"silent",silent,"sendAt",sendAt);
         afterUpload(sendAt);
     }
     void sendVideoNote(UploadFile upload,boolean silent,Long sendAt){
         host.cmd("videoNote","chat",id,"file",upload.file.getAbsolutePath(),"duration",upload.duration,"length",upload.width,"reply",replyId,
-            "generation",generation,"silent",silent,"sendAt",sendAt);
+            "generation",generation,"latest",detached && sendAt==null,"silent",silent,"sendAt",sendAt);
         afterUpload(sendAt);
     }
     private void afterUpload(Long sendAt){
         if(sendAt!=null)return; // Keep the reply until Telegram accepts the schedule.
-        // Opening the latest page changes the generation used to validate the upload.
-        if(detached)host.cmd("latest");
         clearReply();
     }
     private void clearReply(){
@@ -692,9 +697,8 @@ final class Conversation {
         if(draft.length()==0){if(editId==0)host.microphone(0);else host.notice("Введите текст");return;}
         String text=draft.getText().toString();
         if(text.trim().isEmpty() || pending!=null)return;
-        if(detached && editId==0 && sendAt==null)host.cmd("latest");
         pending=text;
-        token=SystemClock.elapsedRealtimeNanos();
+        token=++nextSendToken;
         action.setEnabled(false);
         JSONArray custom=new JSONArray();
         Editable editable=draft.getText();
@@ -706,14 +710,15 @@ final class Conversation {
         }
         if(editId!=0){
             draft.setEnabled(false);reply.setEnabled(false);
-            host.cmd("edit","chat",id,"id",editId,"text",text,"customEmoji",custom,"token",token);
+            host.cmd("edit","chat",id,"id",editId,"text",text,"customEmoji",custom,"token",token,
+                "generation",generation);
         }else host.cmd("text","chat",id,"text",text,"customEmoji",custom,"reply",replyId,"token",token,
-            "silent",silent,"sendAt",sendAt);
+            "generation",generation,"latest",detached && sendAt==null,"silent",silent,"sendAt",sendAt);
         typing(false);
     }
     void sendVoice(File file,int seconds,boolean silent,Long sendAt){
         host.cmd("voice","chat",id,"file",file.getAbsolutePath(),"duration",seconds,"reply",replyId,
-            "generation",generation,"silent",silent,"sendAt",sendAt);
+            "generation",generation,"latest",detached && sendAt==null,"silent",silent,"sendAt",sendAt);
         afterUpload(sendAt);
     }
     private void navigate(String command){
@@ -807,6 +812,7 @@ final class Conversation {
         if(focusId!=0 || generation!=updatedGeneration)rows.focus(focusId,list);
         if(generation!=updatedGeneration){reactionToken++;deleteToken++;scheduled.close();closeSearchPanels();}
         generation=updatedGeneration;
+        topic=e.optLong("topic");
         long keyboardMessage=botKeyboard.message();
         botKeyboard.bind(e.optJSONObject("replyKeyboard"));
         if(keyboardMessage!=botKeyboard.message())showBotKeyboard=true;
@@ -815,6 +821,7 @@ final class Conversation {
         older.setVisibility(e.optBoolean("older")&&!e.optBoolean("loading")?View.VISIBLE:View.GONE);
         updateNavigation(e,chat.optInt("unread"));
         rows.set(e.optJSONArray("items"));
+        host.attachments.documentChanged(this);
         selection.render(generation,chat);
         int focus=focusId>0?rows.index(focusId):-1;
         int found=rows.index(anchor);
@@ -850,10 +857,12 @@ final class Conversation {
                 });break;
             case "forwardChoices":forwardChoices(e);break;
             case "inlineAnswer":
+                if(e.has("copy") && !cardsExportAllowed())break;
                 if(e.optLong("generation")==generation && host.showsConversation(this))InlineButtons.answer(host,list,e);
                 break;
             case "forwardResult":host.notice(e.optBoolean("ok")?"Сообщение отправлено на пересылку":"Не удалось переслать сообщение");break;
             case "copied":
+                if(!cardsExportAllowed() || !host.showsConversation(this))break;
                 host.getSystemService(android.content.ClipboardManager.class).setPrimaryClip(
                     android.content.ClipData.newPlainText("Rusticsgram",e.optString("text")));
                 if(android.os.Build.VERSION.SDK_INT<33)host.notice("Скопировано");
@@ -863,7 +872,7 @@ final class Conversation {
                 status.setText(e.optBoolean("active")?"Печатает…":subtitle);
                 host.main.postDelayed(endTyping,5500);break;
             case "sent":
-                if(token!=e.optLong("token"))return;
+                if(pending==null || token!=e.optLong("token"))return;
                 long sendAt=e.optLong("sendAt");
                 if(e.optBoolean("ok")){
                     if(draft.getText().toString().equals(pending))draft.setText("");

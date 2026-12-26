@@ -26,6 +26,7 @@ public final class Push extends BroadcastReceiver {
     static String token(Context c){return prefs(c).getString("push.token","");}
     private static final Handler main=new Handler(Looper.getMainLooper());
     private static String probingRevision="";
+    private static String retryingRevision="";
     static boolean web(Context c){
         String provider=prefs(c).getString("push.app","");
         return EMBEDDED.equals(provider) || WebPush.PROVIDER.equals(provider);
@@ -52,7 +53,7 @@ public final class Push extends BroadcastReceiver {
         },20000);
     }
     static void refresh(Context c){
-        if(!token(c).isEmpty())send(c,"REGISTER",null);
+        if(!token(c).isEmpty() && !prefs(c).getBoolean("push.blocked",false))send(c,"REGISTER",null);
     }
     static boolean hasGoogleServices(Context c){
         try {
@@ -89,18 +90,77 @@ public final class Push extends BroadcastReceiver {
         unregister(c);
         forget(c);
     }
+    static void pauseForProfile(Context c){
+        String provider=prefs(c).getString("push.app","");
+        disconnect(c);
+        if(!provider.isEmpty())prefs(c).edit().putString("push.app",provider)
+                .putString("push.status","Ожидание подключения профиля").apply();
+    }
+    static void resumeForProfile(Context c){
+        String provider=prefs(c).getString("push.app","");
+        if(!provider.isEmpty() && token(c).isEmpty())connect(c,provider);
+        else registerEndpoint(c);
+    }
     private static void unregister(Context c){
         Native.get(c).submit(Native.obj("cmd","push","value","","token","","web",web(c)));
     }
     private static void forget(Context c){
         prefs(c).edit().remove("push.token").remove("push.app").remove("push.endpoint").remove("push.status")
             .remove("push.public").remove("push.auth").remove("push.check").remove("push.verified")
-            .remove("push.registered").remove("push.revision").remove("push.unavailable").apply();
+            .remove("push.registered").remove("push.revision").remove("push.unavailable")
+            .remove("push.retry").remove("push.blocked").remove("push.server.retry")
+            .remove("push.server.blocked").apply();
+    }
+    private static void registrationFailed(Context c,String reason){
+        SharedPreferences p=prefs(c);
+        String provider=p.getString("push.app","");
+        int attempt=Math.min(p.getInt("push.retry",0)+1,10);
+        forget(c);
+        if(provider.isEmpty())return;
+        String replacement=UUID.randomUUID().toString();
+        boolean retry="INTERNAL_ERROR".equals(reason) || "NETWORK".equals(reason);
+        boolean blocked="VAPID_REQUIRED".equals(reason);
+        String message=retry?"Поставщик недоступен. Повторим регистрацию позже":
+                blocked?"Поставщику требуется ключ VAPID":"Поставщику требуется действие пользователя";
+        p.edit().putString("push.app",provider).putString("push.token",replacement)
+                .putInt("push.retry",attempt).putBoolean("push.blocked",blocked)
+                .putString("push.status",message).apply();
+        if(retry){
+            Context app=c.getApplicationContext();
+            long delay=Math.min(900000L,("NETWORK".equals(reason)?30000L:2000L) << (attempt-1));
+            main.postDelayed(()->{
+                if(replacement.equals(token(app)) && !prefs(app).contains("push.endpoint"))refresh(app);
+            },delay);
+        }
+    }
+    static void registrationRejected(Context c,boolean retryable){
+        SharedPreferences p=prefs(c);
+        p.edit().remove("push.registered").apply();
+        if(!retryable){
+            p.edit().putBoolean("push.server.blocked",true).apply();
+            return;
+        }
+        String key=token(c), revision=p.getString("push.revision","");
+        if(key.isEmpty() || revision.isEmpty() || revision.equals(retryingRevision)
+                || p.getBoolean("push.server.blocked",false))return;
+        int attempt=Math.min(p.getInt("push.server.retry",0)+1,10);
+        p.edit().putInt("push.server.retry",attempt).apply();
+        retryingRevision=revision;
+        Context app=c.getApplicationContext();
+        long delay=Math.min(900000L,2000L << (attempt-1));
+        main.postDelayed(()->{
+            if(revision.equals(retryingRevision))retryingRevision="";
+            SharedPreferences current=prefs(app);
+            if(key.equals(token(app)) && revision.equals(current.getString("push.revision",""))
+                    && !active(app) && !current.getBoolean("push.server.blocked",false)
+                    && !current.getBoolean("push.unavailable",false))refresh(app);
+        },delay);
     }
     static void registerEndpoint(Context c){
         String url=prefs(c).getString("push.endpoint","");
         SharedPreferences p=prefs(c);
-        if(token(c).isEmpty() || !validEndpoint(url) || p.getBoolean("push.unavailable",false))return;
+        if(token(c).isEmpty() || !validEndpoint(url) || p.getBoolean("push.unavailable",false)
+                || p.getBoolean("push.server.blocked",false))return;
         if(web(c) && (!p.getBoolean("push.verified",false) || !WebPush.gateway(url)))return;
         Native.get(c).submit(Native.obj("cmd","push","value",url,"token",token(c),"web",web(c),
                 "revision",p.getString("push.revision",""),"publicKey",p.getString("push.public",""),
@@ -152,7 +212,7 @@ public final class Push extends BroadcastReceiver {
                 if(!validEndpoint(url))return;
                 if(url.equals(prefs(c).getString("push.endpoint",""))){
                     if(!active(c)){
-                        prefs(c).edit().remove("push.unavailable").apply();
+                        prefs(c).edit().remove("push.unavailable").remove("push.retry").remove("push.blocked").apply();
                         Native.get(c).pushWake();
                         if(web(c) && !prefs(c).getBoolean("push.verified",false)){
                             checkGateway(c,url,prefs(c).getString("push.revision",""));
@@ -168,6 +228,7 @@ public final class Push extends BroadcastReceiver {
                 String revision=UUID.randomUUID().toString();
                 prefs(c).edit().putString("push.endpoint",url).putString("push.revision",revision)
                         .remove("push.check").remove("push.verified").remove("push.registered").remove("push.unavailable")
+                        .remove("push.retry").remove("push.blocked")
                         .putString("push.status","Подключение Telegram…").apply();
                 if(web(c))checkGateway(c,url,revision);
                 else {
@@ -194,19 +255,24 @@ public final class Push extends BroadcastReceiver {
                 break;
             case "REGISTRATION_FAILED":
                 if(prefs(c).contains("push.endpoint"))return;
-                forget(c);
-                prefs(c).edit().putString("push.status","Поставщик отклонил регистрацию").apply();
+                registrationFailed(c,intent.getStringExtra("reason"));
                 return;
             case "UNREGISTERED":
+                String previous=prefs(c).getString("push.app","");
+                String next=intent.getStringExtra("useDistributor");
                 Native.get(c).pushWake();
                 unregister(c);
                 forget(c);
+                if(next!=null && !next.equals(previous) && providers(c).contains(next)){
+                    connect(c,next);
+                    return;
+                }
                 prefs(c).edit().putString("push.status","Регистрация отключена").apply();
                 return;
             case "TEMP_UNAVAILABLE":
                 SharedPreferences p=prefs(c);
                 // Invalidate outstanding Telegram replies until the distributor re-announces the endpoint.
-                if(p.getBoolean("push.registered",false) || p.getBoolean("push.verified",false)){
+                if(p.contains("push.revision")){
                     p.edit().putString("push.revision",UUID.randomUUID().toString()).apply();
                 }
                 p.edit().putBoolean("push.unavailable",true).remove("push.registered").apply();

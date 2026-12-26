@@ -15,6 +15,7 @@ import android.widget.*;
 import java.io.IOException;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FilterOutputStream;
 import java.io.OutputStream;
 import java.util.LinkedHashMap;
 import org.json.JSONObject;
@@ -27,12 +28,25 @@ final class Attachments {
     private final Context app;
     private final Ui ui;
     private Conversation room;
-    private int generation, epoch, picker;
+    private volatile int generation;
+    private int epoch, picker;
     private long owner, checkToken;
     private AlertDialog dialog;
     private JSONObject document;
     private Uri destination;
     private long exportTicket;
+    private static final class DocumentPermit {
+        final Conversation room;
+        final long generation, topic, message, file;
+        DocumentPermit(Conversation room,JSONObject source){
+            this.room=room;
+            generation=source.optLong("generation");
+            topic=source.optLong("topic");
+            message=source.optLong("message");
+            file=source.optLong("file");
+        }
+    }
+    private volatile DocumentPermit permit;
     private Runnable cancelVideo;
     private File videoInput, videoOutput;
     private AlbumPicker album;
@@ -118,7 +132,9 @@ final class Attachments {
         // The system picker temporarily stops our Activity.
         if(picker==0 && (album==null || !album.choosing()))reset();
     }
-    void reset(){
+    void reset(){clear(false);}
+    private void clear(boolean keepPermit){
+        if(!keepPermit)permit=null;
         generation++;
         if(album!=null){album.cancel();album=null;}
         if(cancelVideo!=null){cancelVideo.run();cancelVideo=null;}
@@ -141,12 +157,13 @@ final class Attachments {
         int ticket=generation;
         if(code==SAVE){
             if(uri==null || !"content".equals(uri.getScheme()) || document==null ||
-                    epoch!=host.client.epoch()){reset();return;}
+                    epoch!=host.client.epoch() || !hasPermit()){reset();return;}
             destination=uri;
             JSONObject src=document.optJSONObject("source");
             exportTicket=SystemClock.elapsedRealtimeNanos();
             host.cmd("export","chat",src.optLong("chat"),"id",src.optLong("message"),
-                "file",src.optLong("file"),"ticket",exportTicket);
+                "file",src.optLong("file"),"generation",src.optLong("generation"),
+                "topic",src.optLong("topic"),"ticket",exportTicket);
             return;
         }
         if(uri==null || !valid(ticket)){
@@ -187,8 +204,43 @@ final class Attachments {
             }
         });
     }
+    private boolean matchesDocument(Conversation target,JSONObject event){
+        if(target==null || event==null || !host.showsConversation(target))return false;
+        JSONObject source=event.optJSONObject("source");
+        return source!=null && source.has("generation") && source.has("topic") &&
+                source.optLong("chat")==target.id && matchesCurrent(target,source.optLong("generation"),
+                source.optLong("topic"),source.optLong("message"),source.optLong("file"));
+    }
+
+    private boolean matchesCurrent(Conversation target,long generation,long topic,long message,long file){
+        if(target==null || !target.cardsExportAllowed() || generation!=target.attachmentGeneration() ||
+                topic!=target.attachmentTopic() || message<=0 || file<=0)return false;
+        JSONObject row=target.currentItem(message);
+        JSONObject media=row==null?null:row.optJSONObject("media");
+        return row!=null && row.optLong("id")==message && !row.optBoolean("ad") &&
+                !row.optBoolean("pending") && !row.optBoolean("timed") && !row.optBoolean("ephemeral") &&
+                media!=null && "document".equals(media.optString("kind")) && media.optLong("file")==file;
+    }
+
+    void documentChanged(Conversation room){
+        DocumentPermit active=permit;
+        if(active!=null && (active.room!=room || !matchesCurrent(room,active.generation,active.topic,
+                active.message,active.file)))permit=null;
+    }
+
+    private boolean hasPermit(){
+        DocumentPermit active=permit;
+        return active!=null && active.room==room && matchesDocument(room,document);
+    }
+
+    private boolean canContinueExport(int ticket,DocumentPermit active){
+        return active!=null && permit==active && generation==ticket;
+    }
+
     void save(JSONObject event,Conversation target){
         reset();
+        if(!matchesDocument(target,event))return;
+        permit=new DocumentPermit(target,event.optJSONObject("source"));
         room=target;
         epoch=host.client.epoch();
         picker=SAVE;
@@ -204,25 +256,44 @@ final class Attachments {
     void exportFile(long ticket){
         if(document==null || destination==null || ticket!=exportTicket || ticket==0 ||
                 epoch!=host.client.epoch())return;
+        if(!hasPermit()){
+            reset();return;
+        }
         File file=new File(document.optString("path"));
         Uri to=destination;
+        DocumentPermit active=permit;
         File files=new File(app.getNoBackupFilesDir(),"account-"+host.client.slot()+"/files");
-        reset();
+        clear(true);
         int current=generation;
         Media.DECODER.execute(()->{
             boolean ok=false;
             try{
                 if(!file.getCanonicalPath().startsWith(files.getCanonicalPath()+File.separator) ||
                         !file.isFile() || file.length()>32L*1024*1024)throw new IOException();
-                try(FileInputStream in=new FileInputStream(file);
-                    OutputStream out=app.getContentResolver().openOutputStream(to,"w")){
-                    if(out==null)throw new IOException();
-                    UploadFile.copyLimited(in,out);
+                if(!canContinueExport(current,active))throw new IOException();
+                try(FileInputStream in=new FileInputStream(file)){
+                    if(!canContinueExport(current,active))throw new IOException();
+                    try(OutputStream out=app.getContentResolver().openOutputStream(to,"w")){
+                        if(out==null)throw new IOException();
+                        UploadFile.copyLimited(in,new FilterOutputStream(out){
+                            @Override public void write(int value) throws IOException {
+                                if(!canContinueExport(current,active))throw new IOException();
+                                out.write(value);
+                            }
+                            @Override public void write(byte[] bytes,int offset,int length) throws IOException {
+                                if(!canContinueExport(current,active))throw new IOException();
+                                out.write(bytes,offset,length);
+                            }
+                        });
+                    }
                 }
                 ok=true;
             }catch(IOException | RuntimeException ignored){}
             String text=ok?"Файл сохранён":"Не удалось сохранить файл";
-            host.main.post(()->{if(generation==current)host.notice(text);});
+            host.main.post(()->{
+                if(permit==active)permit=null;
+                if(generation==current)host.notice(text);
+            });
         });
     }
     private void discard(UploadFile upload){

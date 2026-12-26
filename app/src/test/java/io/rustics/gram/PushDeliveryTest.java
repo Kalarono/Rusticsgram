@@ -1,0 +1,183 @@
+package io.rustics.gram;
+
+import android.app.Application;
+import android.Manifest;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
+import android.content.pm.ResolveInfo;
+import android.os.Looper;
+import java.time.Duration;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.shadow.api.Shadow;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowApplication;
+import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.shadows.ShadowPackageManager;
+import org.robolectric.util.ReflectionHelpers;
+import static org.junit.Assert.*;
+import static org.robolectric.util.ReflectionHelpers.ClassParameter.from;
+import static io.rustics.gram.Native.obj;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=34)
+public class PushDeliveryTest {
+    private static final String PROVIDER="org.example.distributor";
+    private static final String ENDPOINT="https://push.example/endpoint";
+    private Application app;
+    private SharedPreferences prefs;
+    private Native client;
+    private final Push receiver=new Push();
+
+    @Before public void setup(){
+        app=RuntimeEnvironment.getApplication();
+        Shadow.<ShadowApplication>extract(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS);
+        prefs=Push.prefs(app);
+        prefs.edit().clear().putInt("slot",1).putBoolean("alerts",true).apply();
+        ReflectionHelpers.setStaticField(Native.class,"instance",null);
+        client=Native.get(app);
+        // The TDLib boundary is supplied with synthetic callbacks in these tests.
+        ReflectionHelpers.setField(client,"started",true);
+    }
+
+    private void seed(){
+        prefs.edit().putString("push.app",PROVIDER).putString("push.token","old-token")
+                .putString("push.endpoint",ENDPOINT).putString("push.revision","old-revision").apply();
+    }
+
+    @After public void disconnectOfflineClient(){
+        // A simulated account switch must not leak its epoch or application to another test.
+        ReflectionHelpers.setStaticField(Native.class,"instance",null);
+    }
+
+    private void signal(String action,String token){
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+action).putExtra("token",token));
+    }
+
+    private void deliver(JSONObject event,int generation){
+        ReflectionHelpers.callInstanceMethod(client,"deliver",from(JSONObject.class,event),from(int.class,generation));
+    }
+
+    private void reply(String token,String revision){
+        deliver(obj("event","push","ok",true,"token",token,"revision",revision),client.epoch());
+    }
+
+    @Test public void unavailableBeforeFirstRegistrationRejectsTheOldReply(){
+        seed();
+        signal("TEMP_UNAVAILABLE","old-token");
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+"NEW_ENDPOINT")
+                .putExtra("token","old-token").putExtra("endpoint",ENDPOINT));
+        reply("old-token","old-revision");
+        assertFalse(Push.active(app));
+        reply("old-token",prefs.getString("push.revision",""));
+        assertTrue(Push.active(app));
+    }
+
+    @Test public void transientRegistrationFailureRotatesTokenAndRetries(){
+        prefs.edit().putString("push.app",PROVIDER).putString("push.token","old-token").apply();
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+"REGISTRATION_FAILED")
+                .putExtra("token","old-token").putExtra("reason","INTERNAL_ERROR"));
+        String replacement=Push.token(app);
+        assertFalse(replacement.isEmpty());
+        assertNotEquals("old-token",replacement);
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+"NEW_ENDPOINT")
+                .putExtra("token","old-token").putExtra("endpoint",ENDPOINT));
+        assertFalse(prefs.contains("push.endpoint"));
+        Shadow.<ShadowLooper>extract(Looper.getMainLooper()).idleFor(Duration.ofSeconds(60));
+        assertTrue(Shadow.<ShadowApplication>extract(app).getBroadcastIntents().stream().anyMatch(
+                i->(Push.DISTRIBUTOR+"REGISTER").equals(i.getAction()) && replacement.equals(i.getStringExtra("token"))));
+    }
+
+    @Test public void switchingProfilesClearsOldAlertsAndRegistersOnlyForTheNewProfile(){
+        seed();
+        prefs.edit().putBoolean("push.registered",true).apply();
+        JSONObject alert=obj("event","alert","group",7,"count",1,"added",true,"silent",false,
+                "ids",new JSONArray().put(401));
+        deliver(alert,0);
+        android.app.NotificationManager manager=app.getSystemService(android.app.NotificationManager.class);
+        assertEquals(1,manager.getActiveNotifications().length);
+        client.change(2,false);
+        assertEquals(0,manager.getActiveNotifications().length);
+        assertFalse(Push.active(app));
+        assertEquals(PROVIDER,prefs.getString("push.app",""));
+        deliver(alert,0);
+        assertEquals(0,manager.getActiveNotifications().length);
+        deliver(obj("event","auth","stage","Closed"),0);
+        // Simulate the next TDLib session without loading native libraries in the JVM.
+        ReflectionHelpers.setField(client,"started",true);
+        ReflectionHelpers.setField(client,"epoch",1);
+        prefs.edit().putInt("slot",2).apply();
+        deliver(obj("event","auth","stage","Ready"),1);
+        assertFalse(Push.token(app).isEmpty());
+        assertNotEquals("old-token",Push.token(app));
+        deliver(alert,0);
+        assertEquals(0,manager.getActiveNotifications().length);
+        deliver(alert,1);
+        assertEquals(1,manager.getActiveNotifications().length);
+    }
+
+    @Test public void lateAlertAfterSessionClosesCannotReappearBeforeTheNextSession(){
+        client.change(2,false);
+        deliver(obj("event","auth","stage","Closed"),0);
+        deliver(obj("event","alert","group",8,"count",1,"added",true,"silent",false,
+                "ids",new JSONArray().put(402)),0);
+        assertEquals(0,app.getSystemService(android.app.NotificationManager.class).getActiveNotifications().length);
+    }
+
+    @Test public void expiredRegistrationCannotAcceptTheOldEndpointOrReply(){
+        seed();
+        prefs.edit().putBoolean("push.registered",true).apply();
+        signal("UNREGISTERED","old-token");
+        assertFalse(Push.active(app));
+        assertTrue(Push.token(app).isEmpty());
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+"NEW_ENDPOINT")
+                .putExtra("token","old-token").putExtra("endpoint",ENDPOINT));
+        reply("old-token","old-revision");
+        assertFalse(Push.active(app));
+        assertFalse(prefs.contains("push.endpoint"));
+    }
+
+    @Test public void unregistrationCanMoveToTheRequestedInstalledDistributor(){
+        seed();
+        String next="org.example.next";
+        ResolveInfo info=new ResolveInfo();
+        info.activityInfo=new ActivityInfo();
+        info.activityInfo.packageName=next;
+        info.activityInfo.exported=true;
+        Shadow.<ShadowPackageManager>extract(app.getPackageManager())
+                .addResolveInfoForIntent(new Intent(Push.DISTRIBUTOR+"REGISTER"),info);
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+"UNREGISTERED")
+                .putExtra("token","old-token").putExtra("useDistributor",next));
+        assertEquals(next,prefs.getString("push.app",""));
+        assertFalse(Push.token(app).isEmpty());
+        assertNotEquals("old-token",Push.token(app));
+        reply("old-token","old-revision");
+        assertFalse(Push.active(app));
+    }
+
+    @Test public void rejectedTelegramRegistrationRequestsTheEndpointAgain(){
+        seed();
+        deliver(obj("event","push","ok",false,"retryable",true,"token","old-token","revision","old-revision"),0);
+        assertFalse(Push.active(app));
+        Shadow.<ShadowLooper>extract(Looper.getMainLooper()).idleFor(Duration.ofSeconds(60));
+        assertTrue(Shadow.<ShadowApplication>extract(app).getBroadcastIntents().stream().anyMatch(
+                i->(Push.DISTRIBUTOR+"REGISTER").equals(i.getAction()) && "old-token".equals(i.getStringExtra("token"))));
+    }
+
+    @Test public void permanentTelegramRejectionStopsDeliveryWithoutRetry(){
+        seed();
+        prefs.edit().putBoolean("push.registered",true).apply();
+        deliver(obj("event","push","ok",false,"retryable",false,"token","old-token","revision","old-revision"),0);
+        assertFalse(Push.active(app));
+        Shadow.<ShadowLooper>extract(Looper.getMainLooper()).idleFor(Duration.ofSeconds(60));
+        assertFalse(Shadow.<ShadowApplication>extract(app).getBroadcastIntents().stream().anyMatch(
+                i->(Push.DISTRIBUTOR+"REGISTER").equals(i.getAction())));
+    }
+}

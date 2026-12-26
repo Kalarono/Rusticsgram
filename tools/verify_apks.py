@@ -9,7 +9,7 @@ import sys
 import zipfile
 import zlib
 
-from engine import TARGETS, digest
+from engine import digest, expected_library
 
 ROOT = Path(__file__).resolve().parents[1]
 SDK = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
@@ -81,16 +81,16 @@ def stored_data_offset(archive, info):
 def verify_native_pages(archive, abi):
     # 16 KiB page-size support applies to 64-bit libraries. Legacy packaging
     # compresses libraries, which are extracted and need no ZIP alignment.
-    if abi != "arm64-v8a":
-        return
     seen = set()
     for info in archive.infolist():
-        if not (info.filename.startswith("lib/arm64-v8a/") and info.filename.endswith(".so")):
+        if not (info.filename.startswith(f"lib/{abi}/") and info.filename.endswith(".so")):
             continue
         try:
             if info.filename in seen:
                 raise ValueError("duplicate library entry")
             seen.add(info.filename)
+            if abi != "arm64-v8a":
+                continue
             if info.compress_type == zipfile.ZIP_STORED:
                 if stored_data_offset(archive, info) % PAGE_SIZE:
                     raise ValueError("uncompressed library is not ZIP-aligned to 16 KiB")
@@ -152,8 +152,8 @@ def verify(flavor, abi, build_type):
             verify_native_pages(archive, abi)
         except ValueError as error:
             sys.exit(f"{apk}: {error}")
-        if digest(archive.read(f"lib/{abi}/libtdjson.so")) != TARGETS[abi][2]:
-            sys.exit(f"TDLib binary differs from pinned release in {apk}")
+        if digest(archive.read(f"lib/{abi}/libtdjson.so")) != expected_library(abi):
+            sys.exit(f"TDLib binary differs from selected pin in {apk}")
     with apk.open("rb") as f:
         checksum = hashlib.file_digest(f, "sha256").hexdigest()
     print(f"{apk.name}: {apk.stat().st_size/1048576:.2f} MiB   SHA256 {checksum}")
