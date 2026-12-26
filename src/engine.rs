@@ -163,6 +163,7 @@ impl Engine {
     fn authorize(&mut self, a: &V) {
         if self.auth == "Ready" && ty(a) != "authorizationStateReady" {
             self.stop_music();
+            self.leave();
             self.clear_transient_views();
         }
         self.auth = ty(a)
@@ -298,6 +299,20 @@ impl Engine {
         }
     }
 
+    fn can_export_document(&self, id: i64, file: &V) -> bool {
+        self.foreground
+            && self.auth == "Ready"
+            && self.export_allowed()
+            && n(file) > 0
+            && self.history.rows.get(&id).is_some_and(|row| {
+                row["media"]["kind"] == "document"
+                    && row["media"]["file"] == *file
+                    && row["timed"] != true
+                    && row["ephemeral"] != true
+                    && row["pending"] != true
+            })
+    }
+
     fn download(&mut self, mut info: V, source: V) {
         let file = n(&info["file"]);
         if file == 0 {
@@ -368,7 +383,10 @@ impl Engine {
     fn compose(&mut self, c: &V) {
         let id = self.chat;
         if id == 0
+            || !self.foreground
             || n(&c["chat"]) != id
+            || c.get("generation")
+                .is_some_and(|generation| *generation != self.generation)
             || n(&c["topic"]) != self.topic_id()
             || self.checking_forum
             || (self.forum.is_some() && self.topic_id() == 0)
@@ -383,7 +401,6 @@ impl Engine {
             .chats
             .get(&id)
             .is_some_and(|chat| n(&chat["secret"]) != 0);
-        let mut extra = json!(["sent", id]);
         let input = match s(&c["cmd"]) {
             "videoNote" => {
                 if !(1..=60).contains(&n(&c["duration"])) || !(1..=640).contains(&n(&c["length"])) {
@@ -391,17 +408,14 @@ impl Engine {
                     self.error("Некорректный видеокружок");
                     return;
                 }
-                extra = json!(["upload", id, c["file"]]);
                 json!({"@type":"inputMessageVideoNote","video_note":{"@type":"inputVideoNote",
                     "video_note":{"@type":"inputFileLocal","path":c["file"]},"duration":c["duration"],"length":c["length"]}})
             }
             "voice" => {
-                extra = json!(["upload", id, c["file"]]);
                 json!({"@type":"inputMessageVoiceNote","voice_note":{"@type":"inputVoiceNote",
                     "voice_note":{"@type":"inputFileLocal","path":c["file"]},"duration":c["duration"],"waveform":""}})
             }
             "photo" | "file" => {
-                extra = json!(["upload", id, c["file"]]);
                 let file = json!({"@type":"inputFileLocal","path":c["file"]});
                 let caption = markdown::formatted(s(&c["caption"]), c["markdown"] != false, quotes);
                 if c["cmd"] == "photo" {
@@ -426,7 +440,6 @@ impl Engine {
                     self.error("Слишком длинное сообщение");
                     return;
                 }
-                extra = json!(["text", id, c["token"]]);
                 let entities = array(&c["customEmoji"]);
                 let formatted = if entities.is_empty() {
                     markdown::formatted(text, c["markdown"] != false, quotes)
@@ -473,14 +486,32 @@ impl Engine {
             }
         };
         let mut req = if c["cmd"] == "edit" {
-            json!({"@type":"editMessageText","chat_id":id,"message_id":c["id"],"input_message_content":input,"@extra":extra})
+            json!({"@type":"editMessageText","chat_id":id,"message_id":c["id"],"input_message_content":input})
         } else {
-            json!({"@type":"sendMessage","chat_id":id,"topic_id":self.topic_key(),"input_message_content":input,"@extra":extra})
+            json!({"@type":"sendMessage","chat_id":id,"topic_id":self.topic_key(),"input_message_content":input})
         };
         if (c["silent"] == true || c.get("sendAt").is_some()) && !self.delivery_options(c, &mut req)
         {
             self.reject_send(c);
             return;
+        }
+        // Validate delivery options in the originating view. Only then can a
+        // jump out of search change the generation that will receive the reply.
+        if c.get("sendAt").is_none() {
+            if c["latest"] == true && self.history.detached && c["cmd"] != "edit" {
+                if self.topic_id() != 0 {
+                    self.open_topic(self.topic_id());
+                } else {
+                    self.open(id);
+                }
+            }
+            req["@extra"] = match s(&c["cmd"]) {
+                "text" | "edit" => {
+                    json!(["text", id, c["token"], self.generation, self.topic_id()])
+                }
+                "sticker" => json!(["sent", id, self.generation, self.topic_id()]),
+                _ => json!(["upload", id, c["file"], self.generation, self.topic_id()]),
+            };
         }
         if n(&c["reply"]) != 0 {
             req["reply_to"] = json!({"@type":"inputMessageReplyToMessage","message_id":c["reply"]});
@@ -792,8 +823,12 @@ impl Engine {
                 if c["playlist"] == true && self.start_music(id) { return; }
                 if let Some(row)=self.history.rows.get(&id) {
                     if row["media"]["kind"]=="document" {
+                        if !self.can_export_document(id, &row["media"]["file"]) {
+                            self.error("Сохранение этого файла недоступно");
+                            return;
+                        }
                         self.send(json!({"@type":"getMessageProperties","chat_id":self.chat,"message_id":id,
-                            "@extra":["saveCheck",self.media_token,id,row["media"]["file"]]}));
+                            "@extra":["saveCheck",self.media_token,id,row["media"]["file"],null,self.generation,self.chat,self.topic_id()]}));
                     } else if matches!(s(&row["media"]["kind"]), "audio" | "gif" | "gifVideo") {
                         let caption = if row["spoiler"] == true {
                             ""
@@ -808,8 +843,15 @@ impl Engine {
                 }
             }
             "export" if self.chat!=0 && self.chat==n(&c["chat"]) && self.foreground => {
+                if c["generation"] != self.generation || n(&c["topic"]) != self.topic_id() {
+                    return;
+                }
+                if !self.can_export_document(id, &c["file"]) {
+                    self.error("Сохранение этого файла недоступно");
+                    return;
+                }
                 self.send(json!({"@type":"getMessageProperties","chat_id":self.chat,"message_id":id,
-                    "@extra":["saveCheck",self.media_token,id,c["file"],c["ticket"]]}));
+                    "@extra":["saveCheck",self.media_token,id,c["file"],c["ticket"],self.generation,self.chat,self.topic_id()]}));
             }
             "stories" => {
                 self.dirty_stories=true;
@@ -850,6 +892,7 @@ mod markdown_contract_tests {
             json!({"event":"sent","chat":5,"token":1,"ok":false})
         );
         engine.auth = "Ready".into();
+        engine.foreground = true;
         engine.chat = 5;
         engine
             .history
@@ -880,6 +923,7 @@ mod markdown_contract_tests {
     fn caption_entities_and_secret_quote() {
         let mut engine = Engine {
             auth: "Ready".into(),
+            foreground: true,
             chat: 5,
             ..Engine::default()
         };

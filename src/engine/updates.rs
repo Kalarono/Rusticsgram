@@ -103,6 +103,7 @@ impl Engine {
     pub(super) fn put_message(&mut self, m: &V, history: bool) {
         let id = n(&m["id"]);
         if id == 0
+            || self.auth != "Ready"
             || !m["scheduling_state"].is_null()
             || self.chat == 0
             || self.checking_forum
@@ -375,8 +376,10 @@ impl Engine {
             return;
         }
         if tag == "push" {
+            let retryable = ty(u) == "error" && (500..600).contains(&n(&u["code"]));
             self.events
-                .push(json!({"event":"push","ok":ty(u)=="pushReceiverId","token":extra[1],"revision":extra[2]}));
+                .push(json!({"event":"push","ok":ty(u)=="pushReceiverId",
+                "retryable":retryable,"token":extra[1],"revision":extra[2]}));
             return;
         }
         if matches!(
@@ -401,6 +404,15 @@ impl Engine {
             return;
         }
         if matches!(tag, "story" | "download" | "saveCheck") && key != self.media_token as i64 {
+            return;
+        }
+        if tag == "saveCheck"
+            && (!self.foreground
+                || self.auth != "Ready"
+                || extra[5] != self.generation
+                || n(&extra[6]) != self.chat
+                || n(&extra[7]) != self.topic_id())
+        {
             return;
         }
         match tag {
@@ -428,6 +440,30 @@ impl Engine {
                 .events
                 .push(json!({"event":"sent","chat":key,"token":extra[2],"ok":ty(u)=="message"})),
             _ => {}
+        }
+        if matches!(tag, "text" | "upload" | "sent") {
+            let generation_index = if tag == "sent" { 2 } else { 3 };
+            if !self.foreground
+                || self.auth != "Ready"
+                || key != self.chat
+                || extra[generation_index] != self.generation
+                || n(&extra[generation_index + 1]) != self.topic_id()
+            {
+                // An upload still belongs to TDLib after leaving the screen.
+                // Keep its file until the terminal update, even when its reply is stale.
+                if tag == "upload" {
+                    if ty(u) == "message" && n(&u["id"]) != 0 {
+                        let id = n(&u["id"]);
+                        self.uploads.insert((key, id), s(&extra[2]).into());
+                        if ty(&u["sending_state"]) != "messageSendingStatePending" {
+                            self.done_upload(key, id);
+                        }
+                    } else if ty(u) == "error" {
+                        self.events.push(json!({"event":"cleanup","path":extra[2]}));
+                    }
+                }
+                return;
+            }
         }
         if tag == "adFile" {
             self.sponsored_file(u);
@@ -741,14 +777,19 @@ impl Engine {
             "saveCheck" => {
                 let mid = n(&extra[2]);
                 let info = self.history.rows.get(&mid).map(|row| &row["media"]);
-                if !self.foreground
+                if ty(u) != "messageProperties"
                     || u["can_be_saved"] != true
-                    || !info.is_some_and(|v| v["kind"] == "document" && v["file"] == extra[3])
+                    || protected_message(u)
+                    || !self.can_export_document(mid, &extra[3])
                 {
                     self.error("Сохранение этого файла недоступно");
                 } else if extra[4].is_null() {
                     let file = info.unwrap();
-                    self.download(file.clone(),json!({"chat":self.chat,"message":mid,"file":file["file"],"name":file["name"]}));
+                    self.download(
+                        file.clone(),
+                        json!({"chat":self.chat,"message":mid,"file":file["file"],
+                        "name":file["name"],"generation":self.generation,"topic":self.topic_id()}),
+                    );
                 } else {
                     self.events
                         .push(json!({"event":"export","ticket":extra[4]}));
@@ -766,6 +807,17 @@ impl Engine {
                 }
                 let mid = n(&src["message"]);
                 let row = self.history.rows.get(&mid);
+                if info["kind"] == "document"
+                    && (src["generation"] != self.generation
+                        || n(&src["chat"]) != self.chat
+                        || n(&src["topic"]) != self.topic_id()
+                        || !self.can_export_document(mid, &info["file"])
+                        || ty(u) != "file"
+                        || u["id"] != info["file"])
+                {
+                    self.events.push(json!({"event":"mediaCancelled"}));
+                    return;
+                }
                 if mid != 0 && (src["chat"] != self.chat || row.is_none()) {
                     self.events.push(json!({"event":"mediaCancelled"}));
                     return;
@@ -938,6 +990,7 @@ impl Engine {
             {
                 let mut added = false;
                 let mut audible = false;
+                let mut ids = Vec::new();
                 for item in array(&u["added_notifications"]) {
                     if matches!(
                         ty(&item["type"]),
@@ -945,10 +998,14 @@ impl Engine {
                     ) {
                         added = true;
                         audible |= item["is_silent"] != true;
+                        if let Some(id) = item["id"].as_i64().and_then(|id| i32::try_from(id).ok())
+                        {
+                            ids.push(id);
+                        }
                     }
                 }
                 self.events.push(json!({"event":"alert","group":n(&u["notification_group_id"]),
-                    "count":n(&u["total_count"]),"added":added,"silent":!audible||n(&u["notification_sound_id"])==0}));
+                    "count":n(&u["total_count"]),"added":added,"ids":ids,"silent":!audible||n(&u["notification_sound_id"])==0}));
             }
             "updateConnectionState" => self
                 .events

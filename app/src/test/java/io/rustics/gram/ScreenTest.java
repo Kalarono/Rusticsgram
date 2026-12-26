@@ -746,11 +746,58 @@ public class ScreenTest {
         activity.client.detach(activity);
         assertFalse(send.isEnabled());
         JSONObject sent=obj("event","sent","chat",7,"token",token,"ok",true);
-        ReflectionHelpers.callInstanceMethod(activity.client,"deliver",from(JSONObject.class,sent),from(int.class,0));
+        ReflectionHelpers.callInstanceMethod(activity.client,"deliver",from(JSONObject.class,sent),from(int.class,activity.client.epoch()));
         assertEquals("проверка",draft.getText().toString());
         activity.client.attach(activity);
         assertEquals("",draft.getText().toString());
         assertTrue(send.isEnabled());
+    }
+
+    @Test public void lateDeliveryCannotClearTheDraftSentFromADifferentTopic(){
+        OfflineActivity host=(OfflineActivity)activity;
+        JSONObject chat=obj("id",7,"title","Группа","write",true);
+        host.onEvent(obj("event","history","chat",chat,"topic",11,"items",new JSONArray(),"generation",1));
+        first(EditText.class).setText("Из первой темы");
+        sendTextButton().performClick();
+        long stale=host.lastText.optLong("token");
+        host.onEvent(obj("event","connection","state","connectionStateWaitingForNetwork"));
+        host.onEvent(obj("event","history","chat",chat,"topic",22,"items",new JSONArray(),"generation",2));
+        EditText next=first(EditText.class);
+        next.setText("Для второй темы");
+        ImageButton send=sendTextButton();
+        send.performClick();
+        long current=host.lastText.optLong("token");
+        host.onEvent(obj("event","connection","state","connectionStateReady"));
+        host.onEvent(obj("event","sent","chat",7,"token",stale,"ok",true));
+        assertEquals("Для второй темы",next.getText().toString());
+        assertFalse(send.isEnabled());
+        host.onEvent(obj("event","sent","chat",7,"token",current,"ok",false));
+        assertTrue(send.isEnabled());
+        assertEquals("Для второй темы",next.getText().toString());
+    }
+
+    private ImageButton sendTextButton(){
+        for(View v:views())if(v instanceof ImageButton && "Отправить".contentEquals(
+                String.valueOf(v.getContentDescription())))return (ImageButton)v;
+        throw new AssertionError("Send button not found");
+    }
+
+    @Test public void searchResultKeepsItsScopeUntilSubmissionIsValidated(){
+        OfflineActivity host=(OfflineActivity)activity;
+        JSONObject chat=obj("id",7,"title","Тема","write",true);
+        host.onEvent(obj("event","history","chat",chat,"topic",11,"detached",true,
+            "items",new JSONArray(),"generation",17));
+        first(EditText.class).setText("Из результатов поиска");
+        sendTextButton().performClick();
+        assertEquals(17,host.lastText.optLong("generation"));
+        assertTrue(host.lastText.optBoolean("latest"));
+        host.onEvent(obj("event","sent","chat",7,"token",host.lastText.optLong("token"),"ok",true));
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        room.sendVoice(new java.io.File(host.getCacheDir(),"voice.ogg"),2,false,null);
+        assertEquals(17,host.submitted.optLong("generation"));
+        assertTrue(host.submitted.optBoolean("latest"));
+        room.sendVoice(new java.io.File(host.getCacheDir(),"later.ogg"),2,false,1914062400L);
+        assertFalse(host.submitted.optBoolean("latest"));
     }
 
     @Test public void localRejectionKeepsTheDraftAndEnablesRetry(){
