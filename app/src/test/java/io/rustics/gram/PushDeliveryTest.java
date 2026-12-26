@@ -570,6 +570,30 @@ public class PushDeliveryTest {
         assertFalse(Push.active(app));
     }
 
+    @Test public void resumeDeliversOneCurrentStickerReceiptAlongsideTheDraftReceipt(){
+        java.util.List<JSONObject> visible=new java.util.ArrayList<>();
+        Native.Listener listener=visible::add;
+        client.attach(listener);
+        client.detach(listener);
+        deliver(obj("event","stickerSent","chat",22,"replyToken",91,"reply",123),client.epoch());
+        deliver(obj("event","stickerSent","chat",11,"replyToken",90,"reply",456),client.epoch());
+        deliver(obj("event","stickerSent","chat",33,"replyToken",92,"reply",789),client.epoch()-1);
+        deliver(obj("event","sent","chat",22,"token",7,"ok",true),client.epoch());
+        client.attach(listener);
+        assertEquals(2,visible.size());
+        assertTrue(visible.stream().anyMatch(e->"sent".equals(e.optString("event"))));
+        assertTrue(visible.stream().anyMatch(e->"stickerSent".equals(e.optString("event"))
+                && e.optLong("chat")==22 && e.optLong("replyToken")==91));
+        client.detach(listener);
+        client.attach(listener);
+        assertEquals(2,visible.size());
+        client.detach(listener);
+        deliver(obj("event","stickerSent","chat",22,"replyToken",93),client.epoch());
+        client.change(2,false);
+        client.attach(listener);
+        assertEquals(2,visible.size());
+    }
+
     @Test public void laterReceiptForAnOldChatCannotReplaceTheCurrentDraftReceipt(){
         // The composer assigns monotonically increasing submission tokens.
         deliver(obj("event","sent","chat",22,"token",91,"ok",true),client.epoch());
