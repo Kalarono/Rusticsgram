@@ -69,6 +69,14 @@ public class GroupCallMenuTest {
     }
     JSONObject group(){return obj("id",-77,"basicGroup",77,"title","Chess players");}
 
+    @Test public void onlyCallsCanProjectTheScreenAndNeitherVariantCanUseABackgroundCamera()throws Exception{
+        var pkg=host.getPackageManager().getPackageInfo(host.getPackageName(),android.content.pm.PackageManager.GET_PERMISSIONS);
+        java.util.List<String> permissions=java.util.Arrays.asList(pkg.requestedPermissions);
+        assertFalse(permissions.contains("android.permission.FOREGROUND_SERVICE_CAMERA"));
+        assertEquals(Calls.available(),permissions.contains("android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"));
+        assertEquals(Calls.available(),permissions.contains("android.permission.CAMERA"));
+    }
+
     @Test public void menuUsesCallsFlavorAndOnlyWholeGroupsOrChannels(){
         JSONObject[] chats={group(),obj("id",-120,"channel",true,"supergroup",120,"title","News","write",false),
                 obj("id",25,"user",25,"title","Lee"),obj("id",-10,"direct",true,"supergroup",10,"title","DM"),

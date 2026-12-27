@@ -32,7 +32,7 @@ public final class GroupCallService extends Service {
     private static final class State {
         final Owner owner;
         final long token = ++nextToken;
-        boolean mic, camera, share, stopDelivered, endDelivered, startRequested;
+        boolean mic, share, stopDelivered, endDelivered, startRequested;
         long shareToken;
         Runnable ready;
 
@@ -40,7 +40,7 @@ public final class GroupCallService extends Service {
     }
 
     /** Caller grants runtime permissions and obtains fresh projection consent before requesting tracks. */
-    static void apply(Context context, Owner owner, boolean mic, boolean camera, boolean share, Runnable ready) {
+    static void apply(Context context, Owner owner, boolean mic, boolean share, Runnable ready) {
         State state = current;
         if (state == null || state.owner != owner) {
             state = new State(owner);
@@ -51,7 +51,6 @@ public final class GroupCallService extends Service {
             state.stopDelivered = false;
         }
         state.mic = mic;
-        state.camera = camera;
         state.share = share;
         state.ready = ready;
         if (running != null) {
@@ -127,8 +126,6 @@ public final class GroupCallService extends Service {
         try {
             if (state.mic && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
                 throw new SecurityException("Microphone permission required");
-            if (state.camera && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
-                throw new SecurityException("Camera permission required");
             int types = 0;
             if (Build.VERSION.SDK_INT >= 29) {
                 types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK;
@@ -136,7 +133,6 @@ public final class GroupCallService extends Service {
             }
             if (Build.VERSION.SDK_INT >= 30) {
                 if (state.mic) types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
-                if (state.camera) types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
             }
             Notification notification = notification(state);
             if (serviceToken != state.token || lastTypes != types) {

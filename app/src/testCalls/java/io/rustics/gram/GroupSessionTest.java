@@ -71,8 +71,8 @@ public class GroupSessionTest {
         Runnable delayed;
         boolean defer;
         GroupProjection.Sink display;
-        @Override void foreground(Context app,GroupCallService.Owner owner,boolean mic,boolean camera,boolean share,Runnable ready){
-            services.add(mic+"/"+camera+"/"+share);
+        @Override void foreground(Context app,GroupCallService.Owner owner,boolean mic,boolean share,Runnable ready){
+            services.add(mic+"/"+share);
             if(defer)delayed=ready;else ready.run();
         }
         @Override void finish(Context app,GroupCallService.Owner owner){ended++;}
@@ -166,7 +166,7 @@ public class GroupSessionTest {
         JSONObject join=last("join");
         assertEquals(13,join.optLong("token"));
         assertEquals("{\"ssrc\":7}",join.optString("payload"));
-        assertEquals("false/false/false",platform.services.get(0));
+        assertEquals("false/false",platform.services.get(0));
         assertEquals(0,peer.inputs);
         deliver("joined","payload","{\"transport\":{}}","stream",stream,"canVideo",!stream,
                 "count",42,"all",false);
@@ -206,7 +206,7 @@ public class GroupSessionTest {
         assertEquals(1,count("mic"));
         ack("mic",true);
         assertTrue(peer.mic);
-        assertTrue(platform.services.contains("true/false/false"));
+        assertTrue(platform.services.contains("true/false"));
         self(false,true);
         self(true,false);
         assertFalse(peer.mic);
@@ -583,6 +583,74 @@ public class GroupSessionTest {
         visibleLeave(600,300,R.string.group_close_stream);
         click(R.string.group_close_stream);
         assertEquals(1,ended);
+    }
+
+    @Test public void visibleCameraNeverChangesTheBackgroundServiceOrRestartsOnResume()throws Exception{
+        join(false);
+        int notifications=platform.services.size();
+        click(R.string.group_enable_video);
+        ack("camera",true);
+        click(R.string.group_switch_video);
+        assertEquals(CallMedia.Lens.BACK,peer.camera);
+        assertEquals(notifications,platform.services.size());
+        session.foreground(host,false);
+        assertEquals(CallMedia.Lens.OFF,peer.camera);
+        assertEquals(notifications,platform.services.size());
+        session.foreground(host,true);
+        click(R.string.group_enable_video);
+        Shadow.<ShadowApplication>extract(app).denyPermissions(Manifest.permission.CAMERA);
+        ack("camera",true);
+        assertEquals(CallMedia.Lens.OFF,peer.camera);
+        assertFalse(last("camera").optBoolean("enable"));
+        assertEquals(0,ended);
+    }
+
+    @Test public void preToggleStatusDoesNotCancelNewMicAndCameraRequests()throws Exception{
+        join(false);
+        click(R.string.group_enable_video);
+        deliver("info","count",43,"all",false,"canVideo",true,"cameraActive",false);
+        assertEquals(1,count("camera"));
+        assertEquals(CallMedia.Lens.OFF,peer.camera);
+        deliver("info","count",43,"all",false,"canVideo",true,"cameraActive",true);
+        ack("camera",true);
+        assertEquals(CallMedia.Lens.FRONT,peer.camera);
+        click(R.string.group_enable_mic);
+        self(true,true);
+        assertEquals(1,count("mic"));
+        assertFalse(peer.mic);
+        self(false,true);
+        ack("mic",true);
+        assertTrue(peer.mic);
+    }
+
+    @Test public void rollbackAfterAdvertisedEnableSupersedesAnOlderSuccessfulReceipt()throws Exception{
+        join(false);
+        click(R.string.group_enable_video);
+        long camera=last("camera").optLong("seq");
+        deliver("info","count",1,"canVideo",true,"cameraActive",true);
+        deliver("info","count",2,"canVideo",true,"cameraActive",false);
+        deliver("action","op","camera","seq",camera,"ok",true);
+        assertEquals(CallMedia.Lens.OFF,peer.camera);
+        assertFalse(last("camera").optBoolean("enable"));
+        click(R.string.group_enable_mic);
+        long mic=last("mic").optLong("seq");
+        self(false,true);
+        self(true,true);
+        deliver("action","op","mic","seq",mic,"ok",true);
+        assertFalse(peer.mic);
+        assertFalse(last("mic").optBoolean("enable"));
+        assertEquals(0,peer.inputs);
+    }
+
+    @Test public void lackOfVideoRightsCancelsEvenBeforeTheFirstOptimisticUpdate()throws Exception{
+        join(false);
+        click(R.string.group_enable_video);
+        long seq=last("camera").optLong("seq");
+        deliver("info","count",7,"canVideo",false,"cameraActive",false);
+        deliver("action","op","camera","seq",seq,"ok",true);
+        assertEquals(CallMedia.Lens.OFF,peer.camera);
+        assertFalse(last("camera").optBoolean("enable"));
+        assertEquals(0,peer.inputs);
     }
 
     @Test public void expiredOfferIsNotReused()throws Exception{

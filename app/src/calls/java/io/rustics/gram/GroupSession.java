@@ -15,8 +15,8 @@ import static io.rustics.gram.Native.obj;
 /** One chat-bound call. All state except frame delivery belongs to the main looper. */
 final class GroupSession implements GroupCallService.Owner, CallAudio.Listener, GroupMedia.Events {
     static class Platform {
-        void foreground(Context app,GroupCallService.Owner owner,boolean mic,boolean camera,boolean share,Runnable ready){
-            GroupCallService.apply(app,owner,mic,camera,share,ready);
+        void foreground(Context app,GroupCallService.Owner owner,boolean mic,boolean share,Runnable ready){
+            GroupCallService.apply(app,owner,mic,share,ready);
         }
         void finish(Context app,GroupCallService.Owner owner){GroupCallService.finish(app,owner);}
         void pick(Activity host,int code){
@@ -112,7 +112,7 @@ final class GroupSession implements GroupCallService.Owner, CallAudio.Listener, 
             audio=new CallAudio(app,this);
             if(!audio.start()){fail(R.string.group_cut);return;}
             service=true;
-            platform.foreground(app,this,false,false,false,()->{
+            platform.foreground(app,this,false,false,()->{
                 if(phase!=Phase.JOIN || created)return;
                 if(!sameRoom() || !audio.available()){hangUp();return;}
                 try{
@@ -130,7 +130,7 @@ final class GroupSession implements GroupCallService.Owner, CallAudio.Listener, 
         all=e.optBoolean("all");
         if(all)paging=false;
         if(!canVideo)capture.videoRevoked();
-        else if(e.has("cameraActive") && !e.optBoolean("cameraActive"))capture.off("camera");
+        else if(e.has("cameraActive"))capture.cameraState(e.optBoolean("cameraActive"));
     }
 
     void event(JSONObject e){

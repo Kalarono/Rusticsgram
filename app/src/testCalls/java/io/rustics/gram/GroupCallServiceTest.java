@@ -56,7 +56,7 @@ public class GroupCallServiceTest {
         GroupCallService service=Robolectric.buildService(GroupCallService.class).create().get();
         int[] ready={0};
         try {
-            GroupCallService.apply(app,owner,false,false,false,()->ready[0]++);
+            GroupCallService.apply(app,owner,false,false,()->ready[0]++);
             assertEquals(0,ready[0]);
             service.onStartCommand(next(app),0,1);
             assertEquals(1,ready[0]);
@@ -77,7 +77,7 @@ public class GroupCallServiceTest {
         GroupCallService service=Robolectric.buildService(GroupCallService.class).create().get();
         try {
             int[] ready={0};
-            GroupCallService.apply(app,owner,false,false,false,()->ready[0]++);
+            GroupCallService.apply(app,owner,false,false,()->ready[0]++);
             service.onStartCommand(next(app),0,1);
             assertEquals(1,ready[0]);
             assertEquals(1,notification(service).actions.length);
@@ -93,13 +93,13 @@ public class GroupCallServiceTest {
         GroupCallService service=Robolectric.buildService(GroupCallService.class).create().get();
         int[] ready={0};
         try {
-            GroupCallService.apply(app,owner,false,false,false,()->ready[0]+=10);
+            GroupCallService.apply(app,owner,false,false,()->ready[0]+=10);
             Intent start=next(app);
-            GroupCallService.apply(app,owner,false,false,false,()->ready[0]++);
+            GroupCallService.apply(app,owner,false,false,()->ready[0]++);
             service.onStartCommand(start,0,1);
             assertEquals(1,ready[0]);
             GroupCallService.finish(app,owner);
-            GroupCallService.apply(app,owner,false,false,false,()->ready[0]+=100);
+            GroupCallService.apply(app,owner,false,false,()->ready[0]+=100);
             Intent later=next(app);
             GroupCallService.finish(app,owner);
             service.onStartCommand(later,0,2);
@@ -115,22 +115,22 @@ public class GroupCallServiceTest {
         Owner first=new Owner(), second=new Owner();
         GroupCallService service=Robolectric.buildService(GroupCallService.class).create().get();
         try {
-            GroupCallService.apply(app,first,false,false,true,()->{});
+            GroupCallService.apply(app,first,false,true,()->{});
             service.onStartCommand(next(app),0,1);
             Notification n=notification(service);
             assertEquals(2,n.actions.length);
             assertEquals("Остановить показ",n.actions[1].title.toString());
             Intent oldEnd=action(n,0), oldStop=action(n,1);
-            GroupCallService.apply(app,first,false,false,false,()->{});
-            GroupCallService.apply(app,first,false,false,true,()->{});
+            GroupCallService.apply(app,first,false,false,()->{});
+            GroupCallService.apply(app,first,false,true,()->{});
             service.onStartCommand(oldStop,0,2);
             assertEquals(0,first.stops);
-            GroupCallService.apply(app,second,false,false,false,()->{});
+            GroupCallService.apply(app,second,false,false,()->{});
             service.onStartCommand(oldEnd,0,3);
             service.onStartCommand(oldStop,0,4);
             assertEquals(0,second.ends);
             assertEquals(0,second.stops);
-            GroupCallService.apply(app,second,false,false,true,()->{});
+            GroupCallService.apply(app,second,false,true,()->{});
             Intent stop=action(notification(service),1);
             service.onStartCommand(stop,0,5);
             service.onStartCommand(stop,0,6);
@@ -147,27 +147,26 @@ public class GroupCallServiceTest {
     @Test public void grantedTracksChangeTypesAndPermissionFailureReleasesOwner(){
         Application app=app();
         ShadowApplication shadow=Shadow.extract(app);
-        shadow.grantPermissions(Manifest.permission.RECORD_AUDIO,Manifest.permission.CAMERA);
+        shadow.grantPermissions(Manifest.permission.RECORD_AUDIO);
         Owner owner=new Owner();
         GroupCallService service=Robolectric.buildService(GroupCallService.class).create().get();
         try {
-            GroupCallService.apply(app,owner,false,false,false,()->{});
+            GroupCallService.apply(app,owner,false,false,()->{});
             service.onStartCommand(next(app),0,1);
             int base=ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK;
             int projection=ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
             int mic=ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
-            int camera=ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
             int[] ready={0};
-            GroupCallService.apply(app,owner,true,true,true,()->ready[0]++);
-            assertEquals(base|projection|mic|camera,service.getForegroundServiceType());
+            GroupCallService.apply(app,owner,true,true,()->ready[0]++);
+            assertEquals(base|projection|mic,service.getForegroundServiceType());
             assertEquals(1,ready[0]);
-            GroupCallService.apply(app,owner,false,false,false,()->ready[0]++);
+            GroupCallService.apply(app,owner,false,false,()->ready[0]++);
             assertEquals(base,service.getForegroundServiceType());
             shadow.denyPermissions(Manifest.permission.RECORD_AUDIO);
-            GroupCallService.apply(app,owner,true,false,false,()->ready[0]++);
+            GroupCallService.apply(app,owner,true,false,()->ready[0]++);
             assertEquals(1,owner.failures);
             assertEquals(2,ready[0]);
-            GroupCallService.apply(app,owner,false,false,false,()->ready[0]++);
+            GroupCallService.apply(app,owner,false,false,()->ready[0]++);
             assertNotNull(next(app));
         } finally {
             GroupCallService.finish(app,owner);
@@ -181,9 +180,9 @@ public class GroupCallServiceTest {
         GroupCallService service=Robolectric.buildService(GroupCallService.class).create().get();
         int[] ready={0};
         try {
-            GroupCallService.apply(app,first,false,false,false,()->ready[0]+=10);
+            GroupCallService.apply(app,first,false,false,()->ready[0]+=10);
             Intent old=next(app);
-            GroupCallService.apply(app,second,false,false,false,()->ready[0]++);
+            GroupCallService.apply(app,second,false,false,()->ready[0]++);
             Intent latest=next(app);
             GroupCallService.finish(app,first);
             service.onStartCommand(old,0,1);
@@ -202,11 +201,11 @@ public class GroupCallServiceTest {
         Owner owner=new Owner();
         GroupCallService service=Robolectric.buildService(GroupCallService.class).create().get();
         try {
-            GroupCallService.apply(app,owner,false,false,false,()->{throw new IllegalStateException("capture failed");});
+            GroupCallService.apply(app,owner,false,false,()->{throw new IllegalStateException("capture failed");});
             service.onStartCommand(next(app),0,1);
             assertEquals(1,owner.failures);
             int[] ready={0};
-            GroupCallService.apply(app,owner,false,false,false,()->ready[0]++);
+            GroupCallService.apply(app,owner,false,false,()->ready[0]++);
             assertNotNull(next(app));
             assertEquals(0,ready[0]);
         } finally {

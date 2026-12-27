@@ -19,7 +19,7 @@ final class GroupCapture {
     private final Runnable expireGrant=this::cancelApproval;
     private Runnable projection;
     private volatile long activeDisplay;
-    private boolean presentation,starting;
+    private boolean presentation,starting,advertised;
     private int width,height;
     private long sequence,receipt;
     private String pending="";
@@ -36,16 +36,15 @@ final class GroupCapture {
     boolean pending(String name){return pending.equals(name);}
     private boolean active(){return call.phase==GroupSession.Phase.LIVE;}
 
-    private void updateService(boolean audio,boolean camera,boolean screen,Runnable ready){
+    private void updateService(boolean audio,boolean screen,Runnable ready){
         if(!active())return;
-        try{call.platform.foreground(call.app,call,audio,camera,screen,ready==null?()->{}:ready);}
+        try{call.platform.foreground(call.app,call,audio,screen,ready==null?()->{}:ready);}
         catch(RuntimeException failure){call.serviceFailed();}
     }
     private void sync(){
         if(!active())return;
         try{call.media.sources(mic,lens,width,height);}
         catch(Exception | LinkageError failure){call.fail(R.string.group_cut);return;}
-        updateService(mic,camera(),sharing(),null);
     }
 
     private boolean granted(String name){
@@ -97,8 +96,19 @@ final class GroupCapture {
         seen=!person.optBoolean("removed");
         canSpeak=seen && person.optBoolean("canSpeak");
         raised=seen && person.optBoolean("raised");
-        if((mic || pending("mic")) && (!canSpeak || person.optBoolean("muted",true)))off("mic");
-        if(!canSpeak)videoRevoked();
+        if(!canSpeak){
+            off("mic");
+            videoRevoked();
+        }else trackState("mic",!person.optBoolean("muted",true),mic);
+    }
+
+    void cameraState(boolean enabled){trackState("camera",enabled,camera());}
+    private void trackState(String op,boolean enabled,boolean sending){
+        // A previous snapshot can arrive before TDLib has processed our enable.
+        // Once it advertises that change, a rollback must also win against a delayed receipt.
+        if(enabled){
+            if(pending(op))advertised=true;
+        }else if(sending || (pending(op) && (advertised || starting)))off(op);
     }
     void videoRevoked(){
         if(camera() || pending("camera"))off("camera");
@@ -107,7 +117,7 @@ final class GroupCapture {
 
     private void reset(){
         pending="";
-        starting=false;
+        starting=advertised=false;
         receipt=0;
     }
     private void ask(String op,boolean enable,String payload){
@@ -146,7 +156,7 @@ final class GroupCapture {
         if(pending(op))reset();
         if(audio)mic=false;else lens=CallMedia.Lens.OFF;
         if(sending)sync();
-        else updateService(mic,camera(),sharing(),null);
+        if(audio)updateService(mic,sharing(),null);
         if(active())call.command(op,"enable",false,"seq",++sequence);
         call.refresh();
     }
@@ -222,7 +232,7 @@ final class GroupCapture {
         }
         long token=receipt;
         starting=true;
-        updateService(mic || pending("mic"),camera() || pending("camera"),sharing() || pending("share"),()->{
+        Runnable ready=()->{
             if(!active() || !starting || receipt!=token)return;
             if(!allowed(op)){
                 if(pending("share"))stopShare();else off(op);
@@ -240,7 +250,10 @@ final class GroupCapture {
                 }
             }
             call.refresh();
-        });
+        };
+        // Camera capture is activity-only and stops on pause. It never needs a camera service.
+        if(pending("camera"))ready.run();
+        else updateService(mic || pending("mic"),sharing() || pending("share"),ready);
     }
 
     private boolean allowed(String op){
@@ -298,7 +311,7 @@ final class GroupCapture {
             try{call.media.endPresentation();}
             catch(Exception | LinkageError failure){call.fail(R.string.group_cut);return;}
             if(transmitting)sync();
-            else updateService(mic,camera(),false,null);
+            updateService(mic,false,null);
         }
         call.refresh();
     }

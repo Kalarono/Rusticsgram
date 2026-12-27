@@ -5,13 +5,11 @@
     <uses-feature android:name="android.hardware.camera.front" android:required="false"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <application>
         <service android:name=".CallService" android:exported="false"
             android:foregroundServiceType="microphone" />
         <service android:name=".GroupCallService" android:exported="false"
-            android:foregroundServiceType="mediaPlayback|microphone|camera|mediaProjection" />
+            android:foregroundServiceType="mediaPlayback|microphone|mediaProjection" />
     </application>
 </manifest>
