@@ -85,6 +85,19 @@ for flavor in lite calls lite; do
     if [[ "$flavor" == calls ]]; then grep -Fq "NTgCalls protocol=true" <<< "$logs"; fi
     grep -Fq 'chats512 start=' <<< "$logs"
     grep -Fq 'messages96 start=' <<< "$logs"
+    if [[ "$flavor" == calls ]]; then
+        # Run separately so offer generation cannot affect process or frame measurements.
+        adb shell am start -W -S -n "$package/io.rustics.gram.GroupOfferProbe"
+        pid=$(adb shell pidof -s "$package" | tr -d '\r')
+        [[ "$pid" =~ ^[0-9]+$ ]]
+        for i in {1..20}; do
+            logs=$(adb logcat --pid="$pid" -d -s RusticsGroup:I)
+            if grep -Fq 'RusticsGroup:' <<< "$logs"; then break; fi
+            sleep 1
+        done
+        printf '%s\n' "$logs"
+        grep -Fq 'offer=true internet=false micPermission=false cameraPermission=false' <<< "$logs"
+    fi
 done
 
 # Only the isolated, synthetic benchmark APK installed and verified above.
