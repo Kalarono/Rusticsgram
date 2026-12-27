@@ -23,7 +23,7 @@ jobs:
   baseline:
     if: github.event_name != 'release' || github.repository == 'artkovalsky/Rusticsgram'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 12
     outputs:
       tag: ${{ steps.reference.outputs.tag }}
       releases: ${{ steps.reference.outputs.releases }}
@@ -31,8 +31,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: tools/release_metrics.py
+          sparse-checkout: |
+            tools/release_metrics.py
+            tools/test_release_metrics.py
           sparse-checkout-cone-mode: false
+      - name: Check comparison logic on offline fixtures
+        run: python3 -B tools/test_release_metrics.py
       - name: Choose one published baseline for all four ABIs
         id: reference
         if: github.event_name != 'workflow_dispatch' || inputs.compare

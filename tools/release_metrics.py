@@ -6,7 +6,9 @@ from pathlib import Path
 import re
 from statistics import median
 import subprocess
+import sys
 import time
+from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 UPSTREAM = "artkovalsky/Rusticsgram"
@@ -40,7 +42,31 @@ def describe(release):
     assets = {f"app-{variant}-{abi}-release.apk" for variant in VARIANTS for abi in ABI}
     return {"name": release["tag_name"], "published": release["published_at"],
             "sizes": {a["name"]: a["size"] for a in release["assets"]
-                      if a.get("state") == "uploaded" and a["name"] in assets}}
+                      if a.get("state") == "uploaded" and a["name"] in assets and a["size"] > 0}}
+
+
+def release_sizes(current):
+    """A release can become public while its APKs are still uploading."""
+    snapshot = describe(current)
+    if os.getenv("GITHUB_EVENT_NAME") == "release":
+        deadline = time.monotonic() + 300
+        for _ in range(10):
+            if len(snapshot["sizes"]) == len(VARIANTS) * len(ABI):
+                return snapshot
+            if time.monotonic() + 30 > deadline:
+                break
+            time.sleep(30)
+            try:
+                updated = next((r for r in published() if r["tag_name"] == snapshot["name"]
+                                and r["published_at"] == snapshot["published"]), None)
+            except (URLError, TimeoutError):
+                continue
+            if updated:
+                snapshot = describe(updated)
+        if len(snapshot["sizes"]) != len(VARIANTS) * len(ABI):
+            # stdout is used as the baseline tag by the workflow.
+            print("::warning::Some release APKs are missing. Re-run the comparison after upload.", file=sys.stderr)
+    return snapshot
 
 
 def reference(directory):
@@ -61,7 +87,7 @@ def reference(directory):
     if not candidates:
         raise SystemExit("No earlier published alpha to compare")
     baseline = max(candidates, key=lambda r: r["published_at"])
-    head = describe(current) if current else {"name": os.environ["GITHUB_SHA"][:12], "sizes": {}}
+    head = release_sizes(current) if current else {"name": os.environ["GITHUB_SHA"][:12], "sizes": {}}
     info = {"baseline": describe(baseline), "candidate": head}
     directory.mkdir(exist_ok=True, parents=True)
     (directory / "releases.json").write_text(json.dumps(info), encoding="utf-8")
@@ -127,7 +153,8 @@ def metrics(launch, log, abi, page):
     result = {"total_ms": int(elapsed[1]), "pss_kib": int(end["pssKiB"]), "sdk": int(end["sdk"])}
     for screen in ("chats512", "messages96"):
         stats = fields(log, screen)
-        if int(stats["frames"]) == 0 or int(stats["p95Us"]) <= 0 or stats["start"] == stats["end"]:
+        if (int(stats["frames"]) <= 0 or int(stats["p95Us"]) <= 0 or stats["start"] == stats["end"]
+                or int(stats["missedSamples"]) < 0 or not 0 < float(stats["sampledFps"]) < 1000):
             raise ValueError(f"No measurable scrolling in {screen}")
         result[screen + "_fps"] = float(stats["sampledFps"])
         result[screen + "_p95_ms"] = int(stats["p95Us"]) / 1000
@@ -181,13 +208,26 @@ def number(value):
 
 def comparison(key, before, after, absolute, relative):
     if before is None or after is None:
-        return "—", "—", False
+        return "—", "—" if key == "signed_bytes" else "неполная выборка", False
     diff = after - before
     percent = 100 * diff / before if before else None
     delta = (f"{percent:+.1f}%" if percent is not None else f"{diff:+.2f}")
     loss = -diff if key.endswith("_fps") else diff
     warning = loss >= max(absolute, before * relative / 100)
     return delta, "⚠ проверить" if warning else "", warning
+
+
+def aggregate(samples):
+    # FrameMetrics can lose reports even for frames Android rendered. Reject
+    # that screen's incomplete sample without discarding CPU, PSS or startup.
+    result = {k: median(s[k] for s in samples) for k in ("total_ms", "pss_kib", "idle_ticks")}
+    for screen in ("chats512", "messages96"):
+        complete = [s for s in samples if s[screen + "_missed"] == 0]
+        result[screen + "_count"] = len(complete)
+        for suffix in ("_fps", "_p95_ms"):
+            key = screen + suffix
+            result[key] = median(s[key] for s in complete) if len(complete) >= 2 else None
+    return result
 
 
 def report(args):
@@ -210,7 +250,7 @@ def report(args):
             if len(samples) != SAMPLES or record["abi"] != args.abi or record["page_bytes"] != args.page:
                 raise ValueError(f"Incompatible measurements in {path}")
             sdks.update(s["sdk"] for s in samples)
-            summary = {k: median(s[k] for s in samples) for k in samples[0]}
+            summary = aggregate(samples)
             summary["benchmark_bytes"] = record["benchmark_bytes"]
             asset = f"app-{flavor}-{args.abi}-release.apk"
             summary["signed_bytes"] = sources[side]["sizes"].get(asset)
@@ -226,12 +266,16 @@ def report(args):
             lines.append(f"| {label} | {number(before)} | {number(after)} | {delta} | {flag} |")
             if warning:
                 print(f"::warning::{args.abi} {flavor} {label} {number(before)} → {number(after)} ({delta})")
+        for screen, title in (("chats512", "Список чатов"), ("messages96", "Переписка")):
+            lines.append(f"| {title}, полных замеров | {values[0][screen + '_count']} "
+                         f"| {values[1][screen + '_count']} | — | — |")
     if len(sdks) != 1:
         raise ValueError("Different Android versions")
     lines += ["", f"API {sdks.pop()}, страница {args.page} байт. Медианы {SAMPLES} запусков после прогрева.",
               "Для каждой пары использован один эмулятор и профиль без сети. Фоновая нагрузка измерена после Home.",
               "⚠ означает повод повторить замер. Размеры релизных APK приведены по данным GitHub Releases.",
-              "Исходные значения и число пропущенных измерений кадров сохранены в артефакте.", ""]
+              "FPS и P95 учитываются при наличии хотя бы двух замеров без потерь отчётов об отрисовке. "
+              "Исходные значения и число пропусков сохранены в артефакте.", ""]
     markdown = "\n".join(lines)
     print(markdown)
     (directory / "comparison.md").write_text(markdown, encoding="utf-8")
