@@ -196,6 +196,10 @@ def report(args):
     old, new = sources["baseline"]["name"], sources["candidate"]["name"]
     title = f"{old} → {new} · {args.abi}"
     lines = [f"## {title}", ""]
+    same = (directory / "same-build.txt").is_file()
+    if same:
+        lines += ["В обоих прогонах использованы одни и те же тестовые APK. "
+                  "Изменения времени и памяти показывают разброс замеров.", ""]
     sdks = set()
     for flavor in VARIANTS:
         values = []
@@ -217,6 +221,8 @@ def report(args):
         for key, label, absolute, relative in METRICS:
             before, after = (v[key] for v in values)
             delta, flag, warning = comparison(key, before, after, absolute, relative)
+            if same and key != "signed_bytes" and warning:
+                flag, warning = "разброс", False
             lines.append(f"| {label} | {number(before)} | {number(after)} | {delta} | {flag} |")
             if warning:
                 print(f"::warning::{args.abi} {flavor} {label} {number(before)} → {number(after)} ({delta})")

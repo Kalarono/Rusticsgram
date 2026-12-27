@@ -156,6 +156,7 @@ jobs:
               )
             else
               echo "Same build inputs. Reusing the APKs for an independent sample."
+              echo "Identical benchmark APKs" > "$results/same-build.txt"
             fi
             bash tools/check_profiles.sh "$abi" "$PAGE" "$base" "$results"
           else
