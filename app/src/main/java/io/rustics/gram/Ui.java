@@ -286,7 +286,7 @@ class Ui {
             JSONObject item=getItem(position-input.getHeaderViewsCount());
             if(item==null || pressedId<=0 || item.optLong("id")!=pressedId || view==null
                     || !(view.getTag() instanceof Holder) || ((Holder)view.getTag()).boundId!=pressedId
-                    || hitText((Holder)view.getTag(),tapX,tapY,false)){
+                    || !hitText((Holder)view.getTag(),tapX,tapY,false)){
                 quickTap.reset();
                 return;
             }
@@ -309,7 +309,7 @@ class Ui {
             return hitText(holder,x,y,true);
         }
         private boolean hitText(Holder holder,float x,float y,boolean activate){
-            if(holder.quoteBox!=null && holder.quoteBox.getVisibility()==View.VISIBLE &&
+            if(activate && holder.quoteBox!=null && holder.quoteBox.getVisibility()==View.VISIBLE &&
                     tapText(holder.quoteText,x,y,activate))return true;
             if(tapText(holder.preview,x,y,activate))return true;
             if(holder.richSegments!=null && holder.richSegments.getVisibility()==View.VISIBLE)
@@ -320,15 +320,24 @@ class Ui {
             if(target==null || target.getVisibility()!=View.VISIBLE)return false;
             int[] at=new int[2];target.getLocationOnScreen(at);
             x-=at[0];y-=at[1];
-            return x>=0 && y>=0 && x<target.getWidth() && y<target.getHeight() && RichText.tap(target,x,y,activate);
+            if(x<0 || y<0 || x>=target.getWidth() || y>=target.getHeight())return false;
+            return activate?RichText.tap(target,x,y):RichText.isMessageText(target,x,y);
         }
         Rows(boolean messages) { this(messages,()->{}); }
         Rows(boolean messages,Runnable ready) { this.messages = messages;this.ready=ready; }
         @Override public int getViewTypeCount(){return messages?2:1;}
         @Override public int getItemViewType(int pos){return getItem(pos).optBoolean("ad")?1:0;}
         void set(JSONArray rows) {
-            resetTap();
+            clearTap();
+            pressedId=0;
+            long first=quickTap==null?0:quickTap.rebind();
+            JSONObject before=first==0?null:getItem(index(first));
             data=rows;
+            if(first!=0){
+                JSONObject after=getItem(index(first));
+                if(before==null || after==null || !before.optString("text").equals(after.optString("text")))
+                    quickTap.reset();
+            }
             for(int i=expanded.size()-1;i>=0;i--)
                 if(index(expanded.keyAt(i))<0)expanded.removeAt(i);
             notifyDataSetChanged();

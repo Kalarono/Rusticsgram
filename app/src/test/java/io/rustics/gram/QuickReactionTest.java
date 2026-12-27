@@ -70,8 +70,14 @@ public class QuickReactionTest {
         ShadowLooper.idleMainLooper();
         View view=list.getChildAt(1-list.getFirstVisiblePosition());
         assertNotNull(view);
-        int[] at=new int[2];view.getLocationOnScreen(at);
-        int x=at[0]+view.getWidth()/2,y=at[1]+view.getHeight()/2;
+        TextView text=view.getTag()==null?null:ReflectionHelpers.getField(view.getTag(),"preview");
+        View target=text!=null && text.isShown()?text:view;
+        int[] at=new int[2];target.getLocationOnScreen(at);
+        float x=at[0]+target.getWidth()/2f,y=at[1]+target.getHeight()/2f;
+        click(view,x,y);
+    }
+
+    private void click(View view,float x,float y){
         capture(MotionEvent.ACTION_DOWN,x,y,0);
         capture(MotionEvent.ACTION_UP,x,y,35);
         assertTrue(list.performItemClick(view,1,rows.getItemId(0)));
@@ -239,19 +245,53 @@ public class QuickReactionTest {
     }
 
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void unrelatedHistoryRefreshKeepsACompleteTapButNeverTargetsNewText(){
+        enable();
+        single();
+        show(12,3);
+        single();
+        assertEquals(1,host.count);
+        single();
+        history(obj("id",12,"text","Обновлено"),3);
+        single();
+        assertEquals(1,host.count);
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void dateAndEmptySpaceAreNotPartOfTheMessageText(){
+        enable();
+        history(obj("id",12,"text","Сообщение","date",1690051200),3);
+        focus();
+        View row=list.getSelectedView();
+        View date=ReflectionHelpers.getField(row.getTag(),"dateChip");
+        assertTrue(date.isShown());
+        int[] at=new int[2];date.getLocationOnScreen(at);
+        for(int i=0;i<2;i++)click(row,at[0]+date.getWidth()/2f,at[1]+date.getHeight()/2f);
+        assertEquals("date",0,host.count);
+        row.getLocationOnScreen(at);
+        for(int i=0;i<2;i++)click(row,at[0]+row.getWidth()-2,at[1]+row.getHeight()-5);
+        assertEquals("margin",0,host.count);
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
     public void twoRealTouchesTravelThroughListViewWithoutAnExtraTap(){
         enable();
         focus();
         View row=list.getSelectedView();
-        float x=list.getWidth()/2f,y=row.getTop()+row.getHeight()/2f;
-        assertEquals("position",1,list.pointToPosition((int)x,(int)y));
+        View text=find(row,"Сообщение");
+        int[] at=new int[2],origin=new int[2];
+        text.getLocationOnScreen(at);list.getLocationOnScreen(origin);
+        float x=at[0]+text.getWidth()/2f,y=at[1]+text.getHeight()/2f;
+        assertEquals("position",1,list.pointToPosition((int)x-origin[0],(int)y-origin[1]));
         ShadowLooper looper=Shadow.extract(Looper.getMainLooper());
         for(int i=0;i<2;i++){
             long now=SystemClock.uptimeMillis();
             MotionEvent down=MotionEvent.obtain(now,now,MotionEvent.ACTION_DOWN,x,y,0);
+            down.offsetLocation(-origin[0],-origin[1]);
             list.dispatchTouchEvent(down);down.recycle();
             looper.idleFor(35,TimeUnit.MILLISECONDS);
             MotionEvent up=MotionEvent.obtain(now,SystemClock.uptimeMillis(),MotionEvent.ACTION_UP,x,y,0);
+            up.offsetLocation(-origin[0],-origin[1]);
             list.dispatchTouchEvent(up);up.recycle();
             looper.idleFor(110,TimeUnit.MILLISECONDS);
         }

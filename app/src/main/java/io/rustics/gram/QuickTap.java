@@ -27,6 +27,13 @@ final class QuickTap {
         tracking = pending = first = false;
     }
 
+    long rebind() {
+        // A refresh may replace the view under the finger. Only a fully
+        // completed first touch can carry over to an unchanged message.
+        if (tracking || pending) reset();
+        return first ? firstMessage : 0;
+    }
+
     void observe(MotionEvent e) {
         int action = e.getActionMasked();
         if (e.getPointerCount() != 1) {
