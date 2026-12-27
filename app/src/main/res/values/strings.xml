@@ -832,6 +832,8 @@
     <string name="ui_telegram_folders">"Папки Telegram"</string>
     <string name="ui_telegram_is_requesting_an_email_address_to">"Telegram запрашивает адрес для подтверждения входа."</string>
     <string name="ui_telegram_is_temporarily_unavailable_well_retry_registration">"Telegram временно недоступен. Повторим регистрацию позже"</string>
+    <string name="ui_telegram_rejected_registration">"Telegram отклонил регистрацию"</string>
+    <string name="ui_the_distributor_rejected_registration">"Поставщик отклонил регистрацию"</string>
     <string name="ui_telegram_rejected_registration_choose_a_delivery_method">"Telegram отклонил регистрацию. Выберите доставку заново"</string>
     <string name="ui_telegram_rejected_the_request_parameters">"Telegram отклонил параметры запроса."</string>
     <string name="ui_telegram_requested_an_additional_step_that_isnt">"Telegram запросил дополнительный шаг, который пока недоступен в этой сборке."</string>

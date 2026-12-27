@@ -133,6 +133,21 @@ public class LanguageTest {
                 "Notifications · UnifiedPush connected"));
     }
 
+    @Test public void alphaFiveRejectionsSurviveUpgradeInBothLanguages(){
+        ScreenTest.OfflineActivity host=launch("en");
+        prefs.edit().putString("push.status","Поставщик отклонил регистрацию").apply();
+        assertEquals("The distributor rejected registration",Push.statusText(host,"fallback"));
+        prefs.edit().putString("push.status","Telegram отклонил регистрацию").apply();
+        assertEquals("Telegram rejected registration",Push.statusText(host,"fallback"));
+        controller.pause().stop().destroy();
+        host=launch("ru");
+        assertEquals("Telegram отклонил регистрацию",Push.statusText(host,"fallback"));
+        prefs.edit().putString("push.status","Поставщик отклонил регистрацию").apply();
+        assertEquals("Поставщик отклонил регистрацию",Push.statusText(host,"fallback"));
+        prefs.edit().putString("push.status","unknown legacy status").apply();
+        assertEquals("fallback",Push.statusText(host,"fallback"));
+    }
+
     @Test public void customTimersUseSecondsInEnglish(){
         ScreenTest.OfflineActivity host=launch("en");
         host.onEvent(obj("event","auth","stage","Ready"));

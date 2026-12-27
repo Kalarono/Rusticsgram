@@ -46,6 +46,9 @@ public final class Push extends BroadcastReceiver {
     // Persist a stable code. Resource numbers can change across builds, and
     // display strings become stale as soon as the user switches languages.
     enum Status {
+        // alpha.5 saved these shorter errors before the retry states were split.
+        PROVIDER_REJECTED(R.string.ui_the_distributor_rejected_registration),
+        TELEGRAM_REJECTED(R.string.ui_telegram_rejected_registration),
         REGISTERING(R.string.ui_registering),
         PROVIDER_TIMEOUT(R.string.ui_no_response_from_provider_check_its_settings),
         PROVIDER_UNAVAILABLE(R.string.ui_provider_unavailable),
