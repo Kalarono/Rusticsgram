@@ -362,6 +362,23 @@ mod tests {
     }
 
     #[test]
+    fn viewer_does_not_expose_a_hidden_caption_through_the_dialog() {
+        let mut e = engine();
+        let mut movie = clip_message(2);
+        movie["content"]["caption"] = json!({"@type":"formattedText","text":"hidden text",
+            "entities":[{"@type":"textEntity","offset":0,"length":6,"type":{"@type":"textEntityTypeSpoiler"}}]});
+        e.put_message(&movie, true);
+        e.command(&json!({"cmd":"media","chat":77,"generation":3,"id":2}));
+        let request = e.requests.pop().unwrap();
+        e.update(
+            &json!({"@type":"file","id":102,"local":{"is_downloading_completed":true,
+            "path":"/private/movie.mp4"},"@extra":request["@extra"]}),
+        );
+        let ready = e.events.iter().find(|r| r["event"] == "media").unwrap();
+        assert_eq!(ready["source"]["caption"], "");
+    }
+
+    #[test]
     fn viewer_identifies_the_exact_downloaded_video_in_its_chat() {
         let mut e = engine();
         e.put_message(&clip_message(1), true);

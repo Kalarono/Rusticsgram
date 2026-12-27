@@ -1206,7 +1206,13 @@ impl Engine {
                         return;
                     }
                     source["file"] = info["file"].clone();
-                    source["caption"] = row.map_or(V::Null, |r| r["text"].clone());
+                    source["caption"] = row.map_or(V::Null, |r| {
+                        if r["spoiler"] == true {
+                            json!("")
+                        } else {
+                            r["text"].clone()
+                        }
+                    });
                 }
                 if matches!(s(&info["kind"]), "gif" | "gifVideo") {
                     let Some(row) = row.filter(|r| {
@@ -1743,6 +1749,7 @@ impl Engine {
         if self.idle_requested
             && !self.foreground
             && !self.network_paused
+            && !self.picture_active()
             && !self.music.busy()
             && !self.quick.busy()
             && !self.transfer_downloading(None)

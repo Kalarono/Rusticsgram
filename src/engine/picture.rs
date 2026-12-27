@@ -66,6 +66,13 @@ fn ordinary_message(m: &V, check: &Check) -> bool {
 }
 
 impl Engine {
+    pub(super) fn picture_active(&self) -> bool {
+        self.picture
+            .check
+            .as_ref()
+            .is_some_and(|c| c.phase == Phase::Ready)
+    }
+
     fn picture_scope_allowed(&self, check: &Check) -> bool {
         self.auth == "Ready"
             && !self.closed
@@ -284,6 +291,27 @@ mod tests {
         let request = e.requests.pop().expect("expected TDLib request");
         value["@extra"] = request["@extra"].clone();
         assert!(e.picture_response(&value));
+    }
+
+    #[test]
+    fn viewer_background_dispatch_keeps_revocation_updates_enabled_until_stop() {
+        let mut e = setup();
+        e.command(&open(1));
+        for mut response in [
+            message(),
+            json!({"@type":"messageProperties","can_be_saved":true}),
+        ] {
+            response["@extra"] = e.requests.pop().unwrap()["@extra"].clone();
+            e.update(&response);
+        }
+        assert!(e.flush().contains(&picture_event(1, "ready")));
+        e.command(&json!({"cmd":"foreground","active":false}));
+        e.command(&json!({"cmd":"idle"}));
+        e.flush();
+        assert!(!e.network_paused);
+        e.update(&json!({"@type":"updateChatHasProtectedContent","chat_id":77,"has_protected_content":true}));
+        assert!(e.flush().contains(&picture_event(1, "stop")));
+        assert!(e.network_paused);
     }
 
     #[test]
