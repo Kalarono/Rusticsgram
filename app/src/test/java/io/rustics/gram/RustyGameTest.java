@@ -118,6 +118,30 @@ public class RustyGameTest {
         }
     }
 
+    @Test @Config(qualifiers="w400dp-h200dp-land-mdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void shortSplitScreenHasAReadableScrollAreaAndUnclippedControls(){
+        unlock();
+        waitMs(100);
+        android.graphics.Rect visible=new android.graphics.Rect();
+        View how=find(game,R.string.rusty_intro);
+        assertTrue("Instructions have no space in split screen",how.getGlobalVisibleRect(visible));
+        assertTrue(visible.height()>=16);
+        View start=find(game,R.string.rusty_start);
+        assertTrue(start.getGlobalVisibleRect(visible));
+        assertEquals(start.getHeight(),visible.height());
+        start.performClick();
+        waitMs(100);
+        View field=find(game,R.string.rusty_controls);
+        assertTrue(field.getGlobalVisibleRect(visible));
+        assertTrue(visible.height()>=90);
+        find(game,R.string.rusty_pause).performClick();
+        waitMs(100);
+        View resume=find(game,R.string.rusty_resume);
+        assertTrue(resume.getGlobalVisibleRect(visible));
+        assertEquals(resume.getHeight(),visible.height());
+    }
+
     @Test public void changingMotionWhilePlayingKeepsTheRoundAndSwitchesToEconomy(){
         View board=play();
         RustyRound current=round(board);
@@ -228,6 +252,8 @@ public class RustyGameTest {
         waitMs(1650);
         assertFalse("ended before record",round.isEnded());
         assertTrue(round.getScore()>0);
+        assertEquals("The high score must not wait for a pause or the end of the game",
+                round.getScore(),host.getSharedPreferences("rusty_round",Context.MODE_PRIVATE).getInt("record",0));
         find(game,R.string.rusty_pause).performClick();
         int record=host.getSharedPreferences("rusty_round",Context.MODE_PRIVATE).getInt("record",0);
         assertEquals(round.getScore(),record);

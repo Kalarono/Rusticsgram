@@ -156,7 +156,7 @@ final class RustyGame extends Dialog implements Application.ActivityLifecycleCal
         arena.addView(panel,box);
         root.arrange=(width,height)->{
             if(width<=ui.dp(28) || height<=0)return;
-            boolean wide=width>=ui.dp(460) && height<ui.dp(485);
+            boolean wide=height<ui.dp(330) || (width>=ui.dp(460) && height<ui.dp(485));
             if(wide && stats.getParent()==root){
                 root.removeView(stats);
                 bar.addView(stats,2,new LinearLayout.LayoutParams(0,WRAP,1.3f));
@@ -207,10 +207,15 @@ final class RustyGame extends Dialog implements Application.ActivityLifecycleCal
     private void refresh(){
         RustyRound round=board.current();
         int points=round==null?0:round.getScore();
+        if(points>record){
+            // Write only a new high score, without waiting for the activity to be paused.
+            record=points;
+            scores.edit().putInt("record",record).apply();
+        }
         int stage=round==null?1:round.getLevel();
         int value=round==null?1000:round.getMeter();
         score.setText(String.valueOf(points));
-        best.setText(String.valueOf(Math.max(record,points)));
+        best.setText(String.valueOf(record));
         level.setText(String.valueOf(stage));
         limit.setText(format(R.string.rusty_meter,(value+9)/10));
         meter.value(value);
@@ -256,11 +261,6 @@ final class RustyGame extends Dialog implements Application.ActivityLifecycleCal
         if(!playing)return;
         playing=false;
         board.stop();
-        int result=board.current().getScore();
-        if(result>record){
-            record=result;
-            scores.edit().putInt("record",result).apply();
-        }
         showPanel();
     }
 
