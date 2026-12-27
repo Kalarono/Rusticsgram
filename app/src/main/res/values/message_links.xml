@@ -1,0 +1,7 @@
+<resources>
+    <string name="ml_copy">Копировать ссылку на сообщение</string>
+    <string name="ml_open">Открыть сообщение?</string>
+    <string name="ml_confirm">Открыть сообщение в чате «%1$s» с аккаунта %2$d?</string>
+    <string name="ml_chat">Чат</string>
+    <string name="ml_unavailable">Не удалось открыть или скопировать ссылку на сообщение</string>
+</resources>

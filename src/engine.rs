@@ -20,6 +20,7 @@ mod forum;
 mod global_search;
 mod inline;
 mod markdown;
+mod message_links;
 mod message_pins;
 mod music;
 mod own_profile;
@@ -29,6 +30,7 @@ mod profile;
 mod proxy_list;
 mod recipients;
 mod reply_keyboard;
+mod saved;
 mod schedule;
 mod scheduled_list;
 mod secret_media;
@@ -101,6 +103,8 @@ pub struct Engine {
     forum: Option<forum::Forum>,
     forum_online: bool,
     global_search: global_search::GlobalSearch,
+    saved: saved::Saved,
+    message_links: message_links::MessageLinks,
     checking_forum: bool,
     inline_pending: Option<inline::Pending>,
     inline_copy_pending: Option<inline::Pending>,
@@ -263,6 +267,8 @@ impl Engine {
         self.pending_pins.clear();
     }
     fn clear_panels(&mut self) {
+        self.clear_message_links();
+        self.clear_saved();
         self.clear_own_profile();
         self.clear_privacy();
         self.clear_devices();
@@ -749,6 +755,14 @@ impl Engine {
         let id = n(&c["id"]);
         let value = s(&c["value"]);
         let cmd = s(&c["cmd"]);
+        if cmd == "saved" {
+            self.saved_command(c);
+            return;
+        }
+        if cmd == "messageLink" {
+            self.message_link_command(c);
+            return;
+        }
         if cmd.starts_with("ownProfile") {
             self.own_profile_command(c);
             return;

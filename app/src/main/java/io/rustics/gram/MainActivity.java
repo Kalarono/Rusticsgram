@@ -26,6 +26,11 @@ public class MainActivity extends Activity implements Native.Listener {
     final Devices devices=new Devices(this);
     final Privacy privacy=new Privacy(this);
     final OwnProfile ownProfile=new OwnProfile(this);
+    final Saved saved=new Saved(this);
+    final MessageLinks messageLinks=new MessageLinks(this);
+    private String incomingMessage;
+    private int incomingSlot,incomingEpoch;
+    private long incomingUser;
     Native client;
     AutoDownload downloads;
     private MediaCache cache;
@@ -136,9 +141,11 @@ public class MainActivity extends Activity implements Native.Listener {
         if(Build.VERSION.SDK_INT>=33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::back);
         loading();
+        if(state==null)receiveMessageLink(getIntent());
     }
     @Override protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);
+        receiveMessageLink(intent);
         openNotificationSettings=intent.hasCategory("android.intent.category.NOTIFICATION_PREFERENCES");
         if(started && (conversation!=null || screen.equals("list")))showSettingsIfRequested();
     }
@@ -148,12 +155,41 @@ public class MainActivity extends Activity implements Native.Listener {
             toggleAlerts();
         }
     }
+    private void receiveMessageLink(Intent intent){
+        if(!Intent.ACTION_VIEW.equals(intent.getAction()))return;
+        incomingMessage=null;
+        String link=intent.getDataString();
+        if(link==null || !MessageLinks.supported(link)){
+            notice(Texts.get(R.string.ui_link_not_supported));
+            return;
+        }
+        incomingMessage=link;
+        incomingSlot=client.slot();
+        incomingEpoch=started?client.epoch():-1;
+        incomingUser=currentUser;
+        resolveIncomingMessage();
+    }
+    private void resolveIncomingMessage(){
+        if(!started || incomingMessage==null)return;
+        if(incomingEpoch<0)incomingEpoch=client.epoch();
+        if(currentUser<=0)return;
+        if(incomingUser==0)incomingUser=currentUser;
+        String link=incomingMessage;
+        // attach() can synchronously replay the profile before restoring the visible chat.
+        main.post(()->{
+            if(incomingMessage!=link)return;
+            if(conversation==null && forum==null && !screen.equals("list"))return;
+            incomingMessage=null;
+            if(incomingUser==currentUser && connectionScope(incomingSlot,incomingEpoch))messageLinks.open(link);
+        });
+    }
     @Override protected void onStart(){
         super.onStart();
         started=true;
         Portrait.scrolling(false);
         MotionSettings.scrolling(false);
         connect();
+        resolveIncomingMessage();
         ownProfile.resume();
         downloads.start();
         calls.background(false);
@@ -181,8 +217,11 @@ public class MainActivity extends Activity implements Native.Listener {
         super.onLowMemory();
     }
     @Override protected void onStop(){
+        incomingMessage=null;
         if(signIn!=null)signIn.close();
         ownProfile.pause();
+        saved.close();
+        messageLinks.close();
         devices.close();
         privacy.close();
         cache.close();
@@ -213,6 +252,8 @@ public class MainActivity extends Activity implements Native.Listener {
         super.onDestroy();
     }
     private void closeAccountSettings(){
+        saved.close();
+        messageLinks.close();
         devices.close();
         privacy.close();
         ownProfile.close();
@@ -377,9 +418,12 @@ public class MainActivity extends Activity implements Native.Listener {
 
     private void auth(JSONObject e){
         String stage=e.optString("stage");
+        if(!stage.equals("Ready") && !stage.equals("WaitTdlibParameters") && !stage.equals("WaitEncryptionKey"))
+            incomingMessage=null;
         if(stage.equals("Ready")){
             downloads.refresh();
             if(!screen.equals("list") && conversation==null) inbox();
+            resolveIncomingMessage();
             showSettingsIfRequested();
             return;
         }
@@ -463,6 +507,7 @@ public class MainActivity extends Activity implements Native.Listener {
     }
 
     private void switchTo(int selected,boolean logout){
+        incomingMessage=null;
         cache.close();
         downloads.account(0);
         if(logout)AutoDownload.clear(this,client.slot());
@@ -477,6 +522,7 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     private void accounts(){
         int menuSlot=client.slot(),menuEpoch=client.epoch();
+        long menuOwner=currentUser;
         ArrayList<String> entries=new ArrayList<>();
         for(int i=1;i<=3;i++)entries.add((i==client.slot()?"✓  ":"     ")+Texts.get(R.string.ui_account)+i+
                 (i==client.slot()&&!currentName.isEmpty()?" · "+currentName:""));
@@ -486,6 +532,7 @@ public class MainActivity extends Activity implements Native.Listener {
             entries.add(Texts.get(R.string.ui_folders));
             entries.add(Texts.get(R.string.ui_chat_filter));
             entries.add(Texts.get(R.string.ui_new_group_or_channel));
+            entries.add(Texts.get(R.string.saved_title));
             entries.add(Texts.get(R.string.ui_log_out));
         }
         new AlertDialog.Builder(this).setTitle("Rusticsgram").setItems(entries.toArray(new String[0]),(d,i)->{
@@ -501,9 +548,15 @@ public class MainActivity extends Activity implements Native.Listener {
                     community=new Community(this,0);
                 }
             }
-            else new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_log_out_of_account))
+            else if(i==8){
+                if(screen.equals("list") && menuOwner==currentUser && connectionScope(menuSlot,menuEpoch))saved.show();
+            }
+            else if(i==9 && screen.equals("list") && menuOwner==currentUser && connectionScope(menuSlot,menuEpoch))
+                new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_log_out_of_account))
                 .setMessage(Texts.get(R.string.ui_secret_chats_for_this_account_on_this))
-                .setNegativeButton(Texts.get(R.string.ui_cancel),null).setPositiveButton(Texts.get(R.string.ui_log_out_2),(dd,w)->switchTo(client.slot(),true)).show();
+                .setNegativeButton(Texts.get(R.string.ui_cancel),null).setPositiveButton(Texts.get(R.string.ui_log_out_2),(dd,w)->{
+                    if(menuOwner==currentUser && connectionScope(menuSlot,menuEpoch))switchTo(menuSlot,true);
+                }).show();
         }).show();
     }
     boolean markdown(){return client.prefs.getBoolean("markdown",true);}
@@ -949,6 +1002,7 @@ public class MainActivity extends Activity implements Native.Listener {
         attachments.result(requestCode,resultCode==RESULT_OK && data!=null ? data.getData() : null);
     }
     boolean openUrl(String link){
+        if(messageLinks.open(link))return true;
         Uri uri=Uri.parse(link);
         if(!"https".equalsIgnoreCase(uri.getScheme()) && !"tg".equalsIgnoreCase(uri.getScheme())){notice(Texts.get(R.string.ui_link_not_supported));return false;}
         try {startActivity(new Intent(Intent.ACTION_VIEW,uri).addCategory(Intent.CATEGORY_BROWSABLE));return true;}
@@ -1056,11 +1110,14 @@ public class MainActivity extends Activity implements Native.Listener {
                 if(currentUser!=e.optLong("id"))closeAccountSettings();
                 currentName=e.optString("name");
                 currentUser=e.optLong("id");
+                resolveIncomingMessage();
                 downloads.account(currentUser);
                 if(conversation!=null)conversation.bindRoom();
                 cache.refreshProfiles();
                 break;
             case "devices":devices.event(e);break;
+            case "saved":saved.event(e);break;
+            case "messageLink":messageLinks.event(e);break;
             case "privacy":privacy.event(e);break;
             case "ownProfile":ownProfile.event(e);break;
             case "cache":case "cacheError":cache.render(e);break;

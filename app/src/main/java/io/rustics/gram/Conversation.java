@@ -59,6 +59,7 @@ final class Conversation {
     private boolean secretReady;
     private SecretMedia secretViewer;
     private final boolean channel;
+    private final boolean linkableChat;
     private final HashSet<Long> adViews = new HashSet<>();
     private boolean typing, detached, protectedContent;
     // TDLib can finish after the user has opened another topic of the same chat.
@@ -96,6 +97,7 @@ final class Conversation {
         user=chat.optLong("user");
         secret=chat.optInt("secret")!=0;
         channel=chat.optBoolean("channel");
+        linkableChat=!secret && (channel || chat.optLong("supergroup")!=0);
         scheduled=new ScheduledMessages(host,this);
         LinearLayout bar=ui.row();
         ui.pad(bar,4,4);
@@ -308,6 +310,7 @@ final class Conversation {
         REPLY(R.string.ui_reply_2),
         EDIT(R.string.ui_edit),
         COPY(R.string.ui_copy_2),
+        COPY_LINK(R.string.ml_copy),
         CUSTOM_EMOJI(R.string.ui_open_custom_emoji),
         FORWARD(R.string.ui_forward),
         UNPIN(R.string.ui_unpin),
@@ -417,6 +420,9 @@ final class Conversation {
         if(!composeHidden() && pending==null && item.optBoolean("editable") && !item.optBoolean("spoiler") && !secret)
             labels.add(Action.EDIT);
         if(!secret && !protectedContent && !item.optBoolean("spoiler"))labels.add(Action.COPY);
+        if(linkableChat && !protectedContent && !item.optBoolean("pending") && item.optLong("id")>0 &&
+                !item.optBoolean("timed") && !item.optBoolean("ephemeral") && !item.optBoolean("ad"))
+            labels.add(Action.COPY_LINK);
         if(!item.optBoolean("spoiler") && customEmojiIds(item).length()>0)labels.add(Action.CUSTOM_EMOJI);
         if(!secret && !protectedContent && !item.optBoolean("pending") && !item.optBoolean("timed") && !item.optBoolean("ephemeral"))labels.add(Action.FORWARD);
         if(!secret && !item.optBoolean("pending"))
@@ -436,6 +442,10 @@ final class Conversation {
                 case REACTORS:reactionPeople(item.optLong("id"),"");break;
                 case REPLY:quote(item);break;
                 case COPY:host.cmd("copy","id",item.optLong("id"),"chat",id);break;
+                case COPY_LINK:
+                    if(!protectedContent && currentItem(item.optLong("id"))==item)
+                        host.messageLinks.copy(id,item.optLong("id"),gen);
+                    break;
                 case CUSTOM_EMOJI:
                     JSONArray ids=customEmojiIds(item);
                     String[] entries=new String[ids.length()];

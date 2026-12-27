@@ -380,6 +380,9 @@ impl Engine {
         self.error(&clip(msg, 180));
     }
     fn handle_response(&mut self, u: &V) {
+        if self.saved_response(u) || self.message_link_response(u) {
+            return;
+        }
         if self.own_profile_response(u) {
             return;
         }
@@ -1252,6 +1255,7 @@ impl Engine {
     pub fn update(&mut self, u: &V) {
         let kind = ty(u);
         self.comment_update(u);
+        self.saved_update(u);
         self.own_profile_update(u);
         self.privacy_update(u);
         if matches!(
