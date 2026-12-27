@@ -164,13 +164,9 @@ impl Quote {
             ),
         ];
         let mut missing = Vec::new();
-        for id in ids
-            .iter()
-            .filter_map(sender_id)
-            .filter(|x| *x < 0)
-            .take(100)
-        {
-            if self.senders.iter().any(|entry| entry.0 == id) {
+        let mut seen = std::collections::HashSet::new();
+        for id in ids.iter().filter_map(sender_id).filter(|x| *x < 0) {
+            if !seen.insert(id) {
                 continue;
             }
             // The chat list can evict a valid sender even while TDLib still
@@ -185,9 +181,7 @@ impl Quote {
                     continue;
                 }
             }
-            if !missing.contains(&id) {
-                missing.push(id);
-            }
+            missing.push(id);
         }
         Some(missing)
     }

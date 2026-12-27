@@ -825,3 +825,32 @@ fn allowed_channel_missing_from_the_trimmed_cache_is_looked_up_and_checked_twice
         }
     }
 }
+
+#[test]
+fn sender_choices_keep_the_whole_deduplicated_tdlib_list() {
+    let mut e = room();
+    e.command(&prepare(1));
+    answer(&mut e, "getMessage", message(7));
+    answer(&mut e, "getMessageAvailableReactions", available());
+    answer(&mut e, "getOption", max_option());
+    answer(&mut e, "getStarTransactions", balance(58));
+    let mut list = senders();
+    let ids = list["senders"].as_array_mut().unwrap();
+    for offset in 1..=100 {
+        let id = ALIAS - offset;
+        e.chats.insert(
+            id,
+            json!({"id":id,"channel":true,"title":format!("Sender {offset}")}),
+        );
+        ids.push(json!({"@type":"messageSenderChat","chat_id":id}));
+    }
+    ids.push(ids[1].clone());
+    list["total_count"] = json!(ids.len());
+    answer(&mut e, "getChatAvailablePaidMessageReactionSenders", list);
+    let data = event(&mut e, "options");
+    assert_eq!(array(&data["senders"]).len(), 103);
+    let last = ALIAS - 100;
+    e.command(&review_command(json!(1), json!(last)));
+    assert_eq!(event(&mut e, "review")["sender"], last);
+    no_charge(&e);
+}
