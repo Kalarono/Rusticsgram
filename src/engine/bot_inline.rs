@@ -8,6 +8,32 @@ mod topics;
 const MAX_ITEMS: usize = 100;
 const MAX_PAGES: usize = 10;
 
+// TDLib's switch button carries a query and target filter, but no bot ID.
+// A channel post is actionable only if the message identifies an inline bot.
+// Keep the original cells so callbacks on neighbouring buttons retain their indices.
+pub(super) fn restrict_switch(row: &mut V) {
+    if row["inlineKeyboard"].is_null()
+        || ((n(&row["senderUser"]) > 0 || row["viaInlineBot"] == true)
+            && row["businessBot"] != true
+            && row["forward"].is_null()
+            && row["pending"] != true
+            && row["timed"] != true
+            && row["ephemeral"] != true
+            && row["spoiler"] != true)
+    {
+        return;
+    }
+    if let Some(lines) = row["inlineKeyboard"].as_array_mut() {
+        for buttons in lines.iter_mut().filter_map(V::as_array_mut) {
+            for button in buttons {
+                if button["type"] == "inlineKeyboardButtonTypeSwitchInline" {
+                    button["value"] = V::Null;
+                }
+            }
+        }
+    }
+}
+
 fn unavailable() -> &'static str {
     tr!(
         "Не удалось проверить бота или получателя",

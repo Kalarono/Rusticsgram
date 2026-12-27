@@ -395,6 +395,27 @@ public class BotInlineTest {
         }
     }
 
+    @Test public void unavailableSwitchKeepsItsPlaceAndDoesNotDisableOtherButtons(){
+        int[] actions={0};
+        InlineButtons grid=new InlineButtons(host.ui,new InlineButtons.Press(){
+            @Override public void button(long id,int row,int column,JSONObject value){actions[0]++;}
+            @Override public boolean switchInline(boolean choose){return choose;}
+        },host.ui.dp(300));
+        JSONObject find=obj("type","inlineKeyboardButtonTypeSwitchInline","text","Find",
+            "choose",true,"types",obj("allowUserChats",true),"value",JSONObject.NULL);
+        JSONObject copy=obj("type","inlineKeyboardButtonTypeCopyText","text","Copy","value","ok");
+        grid.bind(99,new JSONArray().put(new JSONArray().put(find).put(copy)));
+        ViewGroup row=(ViewGroup)grid.getChildAt(0);
+        assertFalse(row.getChildAt(0).isEnabled());
+        assertTrue(row.getChildAt(1).isEnabled());
+        row.getChildAt(1).performClick();
+        assertEquals(1,actions[0]);
+        JSONObject known=obj("type","inlineKeyboardButtonTypeSwitchInline","text","Find",
+            "choose",true,"types",obj("allowUserChats",true),"value","q");
+        grid.bind(100,new JSONArray().put(new JSONArray().put(known).put(copy)));
+        assertTrue(((ViewGroup)grid.getChildAt(0)).getChildAt(0).isEnabled());
+    }
+
     @Test public void readOnlySourceCanSwitchToAnExplicitlyChosenWritableChat(){
         JSONObject button=obj("type","inlineKeyboardButtonTypeSwitchInline","text","Choose",
             "value","query","choose",true,"types",obj("allowUserChats",true));

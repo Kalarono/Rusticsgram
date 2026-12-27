@@ -1014,3 +1014,51 @@ fn a_new_personal_restriction_invalidates_the_previous_permission_check() {
     query(&mut e);
     no_request(&e);
 }
+
+#[test]
+fn channel_switch_requires_an_identifiable_bot_on_first_render_and_after_edits() {
+    for (via, forwarded) in [(0, false), (91, false), (91, true)] {
+        let mut e = room();
+        let mut m = msg(77, 42);
+        m["sender_id"] = json!({"@type":"messageSenderChat","chat_id":77});
+        m["via_bot_user_id"] = json!(via);
+        if forwarded {
+            m["forward_info"] = json!({"@type":"messageForwardInfo"});
+        }
+        let markup = json!({"@type":"replyMarkupInlineKeyboard","rows":[[
+            {"text":"Find","type":{"@type":"inlineKeyboardButtonTypeSwitchInline","query":"q",
+                "target_chat":{"@type":"targetChatChosen","types":{"@type":"targetChatTypes","allow_user_chats":true}}}},
+            {"text":"Copy","type":{"@type":"inlineKeyboardButtonTypeCopyText","text":"ok"}}
+        ]]});
+        m["reply_markup"] = markup.clone();
+        post(&mut e, m.clone());
+        e.flush();
+        e.requests.clear();
+        let available = via > 0 && !forwarded;
+        for edited in [false, true] {
+            if edited {
+                e.update(
+                    &json!({"@type":"updateMessageEdited","chat_id":77,"message_id":42,
+                    "edit_date":1,"reply_markup":markup}),
+                );
+            }
+            let buttons = &e.history.rows[&42]["inlineKeyboard"][0];
+            assert_eq!(
+                buttons[0]["value"].is_string(),
+                available,
+                "via={via}, forwarded={forwarded}, edited={edited}"
+            );
+            assert_eq!(buttons[1]["value"], "ok");
+        }
+        let button = &e.history.rows[&42]["inlineKeyboard"][0][0];
+        let command = json!({"cmd":"botInlinePrepare","chat":77,"generation":e.generation,
+            "topic":0,"session":7,"target":55,"targetTitle":"Чат 55","query":"q",
+            "source":{"id":42,"row":0,"column":0,"button":button}});
+        e.command(&command);
+        if available {
+            reply(&mut e, "getMessage", m);
+            assert_eq!(take(&mut e, "getUser")["user_id"], 91);
+        }
+        no_request(&e);
+    }
+}
