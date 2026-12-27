@@ -77,8 +77,9 @@ public class MainActivity extends Activity implements Native.Listener {
     private boolean openNotificationSettings;
     private Conversation microphoneRoom;
     private int microphoneSlot, microphoneEpoch, microphoneRequest=-1;
-    private static int nextMicrophoneCode;
+    private static int nextMediaCode;
     private long callTarget, microphoneGeneration;
+    private boolean videoTarget;
     private AlertDialog downloading;
     private int firstChat, firstOffset, filter;
     private JSONObject lastList;
@@ -263,6 +264,7 @@ public class MainActivity extends Activity implements Native.Listener {
     private void resumeContent(){
         startContent();
         if(!started)return;
+        calls.foreground(this,true);
         attachments.textResumed(true);
         if(!protectedResults.isEmpty()){
             ArrayList<Runnable> results=new ArrayList<>(protectedResults);
@@ -303,6 +305,7 @@ public class MainActivity extends Activity implements Native.Listener {
         if(!DeviceLock.enabled(this))super.onRestoreInstanceState(state);
     }
     @Override protected void onPause(){
+        calls.foreground(this,false);
         attachments.textResumed(false);
         if(viewer!=null)viewer.cancelCheck();
         if(conversation!=null){
@@ -1115,9 +1118,12 @@ public class MainActivity extends Activity implements Native.Listener {
 
     // Permission results can outlive a screen, chat or incoming call. Use a
     // separate range from the contact and location pickers on this Activity.
-    static int microphoneCode(){return 0x4000+(nextMicrophoneCode++ & 0x3fff);}
+    static int mediaPermissionCode(){return 0x4000+(nextMediaCode++ & 0x3fff);}
 
     void microphone(long user){
+        microphone(user,false);
+    }
+    void microphone(long user,boolean video){
         if(calls.active()){notice(Texts.get(R.string.ui_end_the_call_first));return;}
         if(conversation==null || !showsConversation(conversation) || microphoneRoom!=null
                 || (user!=0 && !conversation.canCall(user)))return;
@@ -1126,9 +1132,10 @@ public class MainActivity extends Activity implements Native.Listener {
         microphoneSlot=client.slot();
         microphoneEpoch=client.epoch();
         callTarget=user;
+        videoTarget=user!=0 && video;
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)beginAudio(false);
         else{
-            microphoneRequest=microphoneCode();
+            microphoneRequest=mediaPermissionCode();
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},microphoneRequest);
         }
     }
@@ -1141,17 +1148,19 @@ public class MainActivity extends Activity implements Native.Listener {
                 || !(callTarget!=0?room.canCall(callTarget):room.canUpload("voice")))return;
         if(confirm){
             long target=callTarget, generation=microphoneGeneration;
+            boolean video=videoTarget;
             int slot=microphoneSlot, epoch=microphoneEpoch;
-            Dialogs.alert(this).setTitle(Texts.get(target==0?R.string.ui_record_voice_message:R.string.ui_call_2))
+            int title=video?R.string.video_call_confirm:target==0?R.string.ui_record_voice_message:R.string.ui_call_2;
+            Dialogs.alert(this).setTitle(Texts.get(title))
                     .setMessage(room.destination()).setNegativeButton(Texts.get(R.string.ui_cancel),null)
                     .setPositiveButton(Texts.get(target==0?R.string.ui_continue:R.string.ui_call_3),(d,w)->{
                         if(showsConversation(room) && connectionScope(slot,epoch)
-                                && room.attachmentGeneration()==generation)microphone(target);
+                                && room.attachmentGeneration()==generation)microphone(target,video);
                     }).show();
             return;
         }
         MusicService.pauseForOtherAudio();
-        if(callTarget!=0)calls.dial(callTarget);
+        if(callTarget!=0)calls.dial(callTarget,videoTarget);
         else voice.start(room);
     }
     @Override public void onRequestPermissionsResult(int code,String[] perms,int[] results){
@@ -1165,6 +1174,7 @@ public class MainActivity extends Activity implements Native.Listener {
     private void permissionResult(int code,String[] perms,int[] results,boolean afterLock){
         boolean granted=results.length>0 && results[0]==PackageManager.PERMISSION_GRANTED;
         if(cardPicker.permission(code,granted))return;
+        if(attachments.cameraPermission(code,granted && perms.length>0 && Manifest.permission.CAMERA.equals(perms[0])))return;
         if(code==96){
             if(granted && pendingProvider!=null)client.delivery(pendingProvider);
             else if(!granted)notice(Texts.get(R.string.ui_notifications_are_disabled_in_android));

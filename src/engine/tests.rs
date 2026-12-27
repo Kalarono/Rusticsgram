@@ -2372,6 +2372,34 @@ fn call_signaling_preserves_original_tag_and_blocks_unrelated_methods() {
     assert_eq!(e.flush()[0]["value"]["@extra"], tag);
 }
 #[test]
+fn video_flag_survives_call_creation_incoming_update_and_hangup() {
+    let mut e = active();
+    e.update(&json!({"@type":"updateUser","user":{"id":42,"type":{"@type":"userTypeRegular"}}}));
+    for video in [true, false] {
+        e.command(
+            &json!({"cmd":"call","request":{"@type":"createCall","user_id":42,
+            "is_video":video,"@extra":"rustics-call-3-7"}}),
+        );
+        let request = e.requests.last().unwrap();
+        assert_eq!(ty(request), "createCall");
+        assert_eq!(request["is_video"], video);
+        let call = json!({"id":8,"user_id":42,"is_video":video,
+            "is_outgoing":false,"state":{"@type":"callStatePending"}});
+        e.update(&json!({"@type":"updateCall","call":call}));
+        assert!(e
+            .flush()
+            .iter()
+            .any(|event| event["event"] == "call" && event["value"]["call"] == call));
+        e.command(
+            &json!({"cmd":"call","request":{"@type":"discardCall","call_id":8,
+            "is_video":video,"@extra":"rustics-call-3-8"}}),
+        );
+        let request = e.requests.last().unwrap();
+        assert_eq!(ty(request), "discardCall");
+        assert_eq!(request["is_video"], video);
+    }
+}
+#[test]
 fn bot_identity_updates_existing_chats_and_disables_calls() {
     let mut e = active();
     e.chats.get_mut(&77).unwrap()["user"] = json!(42);

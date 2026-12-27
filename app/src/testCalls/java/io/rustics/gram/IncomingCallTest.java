@@ -51,6 +51,24 @@ public class IncomingCallTest {
         }
     }
 
+    @Test public void incomingVideoNotifiesWithoutOpeningTheCameraOrShowingTheLockedCaller() throws Exception {
+        AppSettings.preferences(app).edit().putBoolean("security.deviceLock",true).apply();
+        try {
+            JSONObject incoming=update(81,"callStatePending").put("caller","Private caller");
+            incoming.getJSONObject("call").put("is_video",true);
+            Calls.backgroundUpdate(app,incoming);
+            Notification n=Shadow.<ShadowNotificationManager>extract(manager).getNotification(942);
+            assertNotNull(n);
+            assertEquals("Входящий видеозвонок",n.extras.getCharSequence(Notification.EXTRA_TITLE));
+            assertEquals("Входящий видеозвонок",n.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT));
+            assertNull(n.actions);
+            Calls.backgroundUpdate(app,update(81,"callStateDiscarded"));
+            assertNull(Shadow.<ShadowNotificationManager>extract(manager).getNotification(942));
+        } finally {
+            AppSettings.preferences(app).edit().remove("security.deviceLock").apply();
+        }
+    }
+
     @Test public void incomingIsVisibleAndTerminalUpdateCancelsIt() throws Exception {
         Calls.backgroundUpdate(app, update(1, "callStatePending"));
         Notification n = Shadow.<ShadowNotificationManager>extract(manager).getNotification(942);
