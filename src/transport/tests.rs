@@ -162,6 +162,21 @@ fn replacement_is_serialized_and_stale_stop_or_closed_cannot_kill_the_next_clien
 }
 
 #[test]
+fn fresh_background_policy_precedes_reopening_the_secondary_account() {
+    let mut t = ready();
+    t.command(json!({"cmd":"resourcePolicy","lightweight":true}), || 0);
+    t.command(json!({"cmd":"foreground","active":false}), || 0);
+    t.command(start(2, 15), || panic!("stale policy must reject"));
+    assert!(t.flush().iter().any(|e| e["stage"] == "error"));
+    t.command(json!({"cmd":"resourcePolicy","lightweight":false}), || 0);
+    t.command(start(2, 16), || 20);
+    t.update(&auth(20, "Ready"), || 0);
+    assert!(commands(&mut t)
+        .iter()
+        .any(|(id, r)| *id == 20 && r["@type"] == "getMe"));
+}
+
+#[test]
 fn resource_policy_alert_disable_and_logout_cancel_the_pending_replacement() {
     for command in [
         json!({"cmd":"resourcePolicy","lightweight":true}),

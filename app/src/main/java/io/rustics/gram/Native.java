@@ -177,13 +177,14 @@ final class Native {
                     "storiesOff",ResourcePolicy.storiesOff(app)));
             submit(obj("cmd","foreground","active",true));
         }
-        secondary.refresh();
+        secondary.foreground(true);
     }
 
     void detach(Listener target) {
         if (listener != target) return;
         listener = null;
         if (started) submit(obj("cmd","foreground","active",false));
+        secondary.foreground(false);
         idleLater(7000);
     }
 

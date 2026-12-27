@@ -37,7 +37,7 @@ final class SecondaryProfile implements ComponentCallbacks2, SharedPreferences.O
     private final Runnable recheck=this::refresh;
     private final Runnable recover=()->{pressure=false;refresh();};
     private int primary,epoch,running;
-    private boolean ready,service,observing,pressure,failed,verified;
+    private boolean ready,service,observing,pressure,failed,verified,foreground;
     private volatile long token;
 
     SecondaryProfile(Context context,Output output){
@@ -109,6 +109,10 @@ final class SecondaryProfile implements ComponentCallbacks2, SharedPreferences.O
         service=active;
         refresh();
     }
+    void foreground(boolean visible){
+        foreground=visible;
+        refresh();
+    }
     void session(int slot,int generation,boolean active){
         if(primary!=slot || epoch!=generation){
             halt();
@@ -157,7 +161,7 @@ final class SecondaryProfile implements ComponentCallbacks2, SharedPreferences.O
         int mode=ResourcePolicy.mode(app);
         if(!service || !ready || pressure || failed || !Delivery.direct(app)
                 || !prefs.getBoolean("alerts",false) || prefs.getInt("slot",1)!=primary
-                || mode==2)return false;
+                || mode==2 || (foreground && ResourcePolicy.lightweight()))return false;
         try{
             // The Activity stops observing power in the background. Sample Auto mode here too.
             if(mode==1 && ResourcePolicy.constrained(app))return false;
@@ -193,6 +197,10 @@ final class SecondaryProfile implements ComponentCallbacks2, SharedPreferences.O
         halt();
         running=slot;
         token=next=Math.max(next+1,SystemClock.elapsedRealtimeNanos());
+        // The last UI policy may predate the service's power/network callbacks.
+        // The transport must see the fresh policy before it validates this start.
+        if(!foreground && ResourcePolicy.lightweight())
+            output.send(obj("cmd","resourcePolicy","lightweight",false));
         output.send(obj("cmd","secondaryStart","slot",slot,"token",token,"epoch",epoch,"primary",primary));
     }
 

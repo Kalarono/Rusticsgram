@@ -301,7 +301,9 @@ public class SecondaryProfileTest {
             power.setIsPowerSaveMode(false);
             app.sendBroadcast(new Intent(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED));
             ShadowLooper.idleMainLooper();
-            assertEquals(1,sent.size());
+            assertEquals(2,sent.size());
+            assertEquals("resourcePolicy",sent.get(0).optString("cmd"));
+            assertFalse(sent.get(0).optBoolean("lightweight",true));
             assertEquals("secondaryStart",last().optString("cmd"));
         }finally{
             side.forget();
