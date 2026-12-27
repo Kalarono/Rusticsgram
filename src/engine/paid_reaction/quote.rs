@@ -151,7 +151,7 @@ impl Quote {
         Some(())
     }
 
-    pub(super) fn senders(&mut self, e: &Engine, u: &V) -> Option<()> {
+    pub(super) fn senders(&mut self, e: &Engine, u: &V) -> Option<Vec<i64>> {
         let ids = u["senders"].as_array()?;
         if ty(u) != "messageSenders" || !ids.iter().any(|v| sender_id(v) == Some(e.me)) {
             return None;
@@ -163,6 +163,7 @@ impl Quote {
                 e.users.get(&e.me).map(|v| label(v)).unwrap_or_default(),
             ),
         ];
+        let mut missing = Vec::new();
         for id in ids
             .iter()
             .filter_map(sender_id)
@@ -172,19 +173,37 @@ impl Quote {
             if self.senders.iter().any(|entry| entry.0 == id) {
                 continue;
             }
-            if let Some(c) = e
-                .chats
-                .get(&id)
-                .filter(|c| c["channel"] == true && c["direct"] != true)
-            {
+            // The chat list can evict a valid sender even while TDLib still
+            // has the channel. Never manufacture an identity from its id.
+            if let Some(c) = e.chats.get(&id) {
+                if c["channel"] != true || c["direct"] == true {
+                    continue;
+                }
                 let name = label(s(&c["title"]));
                 if !name.is_empty() {
                     self.senders.push((id, name));
+                    continue;
                 }
             }
+            if !missing.contains(&id) {
+                missing.push(id);
+            }
         }
-        self.senders[2..].sort_unstable_by_key(|v| v.0);
-        Some(())
+        Some(missing)
+    }
+
+    pub(super) fn sender_chat(&mut self, id: i64, u: &V) {
+        if ty(u) == "chat"
+            && u["id"] == id
+            && ty(&u["type"]) == "chatTypeSupergroup"
+            && u["type"]["is_channel"] == true
+            && n(&u["type"]["supergroup_id"]) > 0
+        {
+            let name = label(s(&u["title"]));
+            if !name.is_empty() {
+                self.senders.push((id, name));
+            }
+        }
     }
 
     pub(super) fn put(&self, event: &mut V, title: &str) {

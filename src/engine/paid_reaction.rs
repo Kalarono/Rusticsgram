@@ -60,6 +60,7 @@ enum Step {
     Limit,
     Wallet,
     Senders,
+    SenderChat,
     Options,
     Review,
     Adding,
@@ -87,6 +88,7 @@ struct Flow {
     ticket: u64,
     step: Step,
     since: Instant,
+    missing: Vec<i64>,
 }
 
 impl Flow {
@@ -112,6 +114,7 @@ impl Flow {
             ticket: 0,
             step: Step::Message,
             since: Instant::now(),
+            missing: Vec::new(),
         };
         flow.current(e).then_some(flow)
     }
@@ -239,7 +242,8 @@ impl Flow {
             }
             "updateOwnedStarCount" if !self.settling() => {
                 let expected = self.approved.as_ref().map(|a| &a.quote).or_else(|| {
-                    matches!(self.step, Step::Senders | Step::Options).then_some(&self.quote)
+                    matches!(self.step, Step::Senders | Step::SenderChat | Step::Options)
+                        .then_some(&self.quote)
                 });
                 expected
                     .is_some_and(|q| quote::wallet(&u["star_amount"]) != Some((q.stars, q.nanos)))
@@ -288,18 +292,32 @@ impl Flow {
                 self.request(e,Step::Senders,json!({"@type":"getChatAvailablePaidMessageReactionSenders","chat_id":self.chat}));
             }
             Step::Senders => {
-                self.quote.senders(e, u)?;
-                if self.approved.is_some() {
-                    return self.reserve(e);
-                }
-                self.step = Step::Options;
-                self.since = Instant::now();
-                let mut event = self.event("options");
-                self.quote.put(&mut event, &self.title);
-                e.events.push(event);
+                self.missing = self.quote.senders(e, u)?;
+                return self.resolve_sender(e);
+            }
+            Step::SenderChat => {
+                self.quote.sender_chat(self.missing.pop()?, u);
+                return self.resolve_sender(e);
             }
             _ => return None,
         }
+        Some(())
+    }
+
+    fn resolve_sender(&mut self, e: &mut Engine) -> Option<()> {
+        if let Some(&id) = self.missing.last() {
+            self.request(e, Step::SenderChat, json!({"@type":"getChat","chat_id":id}));
+            return Some(());
+        }
+        self.quote.senders[2..].sort_unstable_by_key(|v| v.0);
+        if self.approved.is_some() {
+            return self.reserve(e);
+        }
+        self.step = Step::Options;
+        self.since = Instant::now();
+        let mut event = self.event("options");
+        self.quote.put(&mut event, &self.title);
+        e.events.push(event);
         Some(())
     }
 

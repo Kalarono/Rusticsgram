@@ -788,3 +788,40 @@ fn stalled_payment_only_blocks_that_post_and_late_cleanup_never_touches_a_new_on
         }
     }
 }
+
+#[test]
+fn allowed_channel_missing_from_the_trimmed_cache_is_looked_up_and_checked_twice() {
+    for case in ["valid", "renamed", "substituted", "group", "unavailable"] {
+        let mut e = room();
+        e.chats.remove(&ALIAS);
+        e.command(&prepare(1));
+        details(&mut e, 58);
+        let mut channel = json!({"@type":"chat","id":ALIAS,"title":"Sender",
+            "type":{"@type":"chatTypeSupergroup","supergroup_id":64,"is_channel":true}});
+        let lookup = answer(&mut e, "getChat", channel.clone());
+        assert_eq!(lookup["chat_id"], ALIAS);
+        let data = event(&mut e, "options");
+        assert_eq!(data["senders"][2], json!({"id":ALIAS,"name":"Sender"}));
+        e.command(&review_command(json!(10), json!(ALIAS)));
+        let review = event(&mut e, "review");
+        let pay = json!({"cmd":"paidReactionPay","session":1,"count":10,"sender":ALIAS,"token":review["token"]});
+        e.command(&pay);
+        details(&mut e, 58);
+        match case {
+            "renamed" => channel["title"] = json!("Someone else"),
+            "substituted" => channel["id"] = json!(ROOM),
+            "group" => channel["type"]["is_channel"] = json!(false),
+            "unavailable" => channel = json!({"@type":"error","code":404}),
+            _ => {}
+        }
+        let lookup = answer(&mut e, "getChat", channel);
+        assert_eq!(lookup["chat_id"], ALIAS);
+        if case == "valid" {
+            let req = take(&mut e, "addPendingPaidMessageReaction");
+            assert_eq!(req["type"]["chat_id"], ALIAS);
+        } else {
+            no_charge(&e);
+            event(&mut e, "error");
+        }
+    }
+}
