@@ -67,25 +67,7 @@ public class MainActivity extends Activity implements Native.Listener {
     };
 
     @Override protected void attachBaseContext(android.content.Context base) {
-        String mode=AppSettings.preferences(base).getString("theme","system");
-        int scale=AppSettings.interfaceScale(base);
-        Texts.configure(base);
-        android.content.res.Configuration config=new android.content.res.Configuration();
-        config.fontScale=base.getResources().getConfiguration().fontScale;
-        config.setLocale(Texts.locale());
-        if("light".equals(mode) || "dark".equals(mode)){
-            config.uiMode="dark".equals(mode) ? android.content.res.Configuration.UI_MODE_NIGHT_YES
-                    : android.content.res.Configuration.UI_MODE_NIGHT_NO;
-        }
-        if(scale!=100){
-            android.content.res.Configuration system=base.getResources().getConfiguration();
-            float width=system.screenWidthDp;
-            float factor=scale/100f;
-            // Keep controls usable on narrow screens.
-            if(width>0)factor=Math.min(factor,Math.max(1f,width/260f));
-            config.densityDpi=Math.max(1,Math.round(base.getResources().getDisplayMetrics().densityDpi*factor));
-        }
-        applyOverrideConfiguration(config);
+        applyOverrideConfiguration(AppSettings.configuration(base));
         super.attachBaseContext(base);
     }
 
