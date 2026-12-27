@@ -87,8 +87,7 @@ final class ResourcePolicy implements SharedPreferences.OnSharedPreferenceChange
         }
     }
 
-    private boolean constrained(){
-        if(pressure)return true;
+    static boolean constrained(Context host){
         ActivityManager manager=host.getSystemService(ActivityManager.class);
         if(manager!=null){
             if(manager.isLowRamDevice())return true;
@@ -106,7 +105,7 @@ final class ResourcePolicy implements SharedPreferences.OnSharedPreferenceChange
     }
 
     private void apply(boolean settingsChanged){
-        boolean next=mode==2 || (mode==1 && constrained());
+        boolean next=mode==2 || (mode==1 && (pressure || constrained(host)));
         boolean changed=next!=lightweight;
         if(changed){
             lightweight=next;

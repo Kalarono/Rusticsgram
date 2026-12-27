@@ -94,17 +94,27 @@ impl Secondary {
         self.requests.push(json!({"@type":"close"}));
     }
 
-    fn alert(&mut self, id: i64, count: i64, ids: &[(i64, bool)]) {
+    fn alert(&mut self, id: i64, count: i64, ids: &[(i64, bool)], removed: &V) {
         let all: Vec<_> = ids.iter().map(|(id, _)| *id).collect();
         let audible: Vec<_> = ids
             .iter()
             .filter_map(|(id, sound)| sound.then_some(*id))
             .collect();
-        self.events.push(
-            json!({"event":"secondaryAlert","slot":self.slot,"token":self.token,
+        let mut event = json!({"event":"secondaryAlert","slot":self.slot,"token":self.token,
             "group":id,"count":count,"added":!all.is_empty(),"ids":all,
-            "silent":audible.is_empty(),"audibleIds":audible}),
-        );
+            "silent":audible.is_empty(),"audibleIds":audible});
+        let removed: Vec<_> = items(removed)
+            .filter_map(V::as_i64)
+            .filter(|id| *id > 0)
+            .take(MAX_IDS + 1)
+            .collect();
+        if removed.len() > MAX_IDS {
+            // Drop this card rather than lose some of an unusually large removal.
+            event["reset"] = V::Bool(true);
+        } else if !removed.is_empty() {
+            event["removedIds"] = json!(removed);
+        }
+        self.events.push(event);
     }
 
     fn notifications(&mut self, id: i64, count: i64, added: &V, removed: &V, sound: bool) {
@@ -122,7 +132,7 @@ impl Secondary {
         }
         if self.verified {
             if !incoming.is_empty() || items(removed).next().is_some() || count == 0 {
-                self.alert(id, count.max(0), &incoming);
+                self.alert(id, count.max(0), &incoming, removed);
             }
             return;
         }
@@ -217,7 +227,7 @@ impl Secondary {
                 self.verified = true;
                 self.state("ready");
                 while let Some(group) = self.groups.pop_front() {
-                    self.alert(group.id, group.count, &group.ids);
+                    self.alert(group.id, group.count, &group.ids, &V::Null);
                 }
             }
             return;

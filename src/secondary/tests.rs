@@ -103,6 +103,30 @@ fn wrong_identity_and_credentials_close_without_alerts() {
 }
 
 #[test]
+fn verified_group_forwards_partial_removals_without_message_data() {
+    let mut s = Secondary::new(&start());
+    auth(&mut s, "authorizationStateReady");
+    verify(&mut s, 12345);
+    s.update(&group(5, &[10, 11], &[]));
+    let mut update = group(5, &[], &[10]);
+    update["total_count"] = json!(1);
+    s.update(&update);
+    let read = s.events.last().unwrap();
+    assert_eq!(read["count"], 1);
+    assert_eq!(read["removedIds"], json!([10]));
+    assert_eq!(read["added"], false);
+    assert_eq!(read["silent"], true);
+    assert!(read.get("chat").is_none());
+    assert!(read.get("text").is_none());
+    let removed: Vec<_> = (1..=MAX_IDS as i64 + 1).collect();
+    s.update(&group(5, &[99], &removed));
+    let replacing = s.events.last().unwrap();
+    assert_eq!(replacing["reset"], true);
+    assert_eq!(replacing["ids"], json!([99]));
+    assert!(replacing.get("removedIds").is_none());
+}
+
+#[test]
 fn pending_notifications_respect_removal_and_group_bound() {
     let mut s = Secondary::new(&start());
     auth(&mut s, "authorizationStateReady");

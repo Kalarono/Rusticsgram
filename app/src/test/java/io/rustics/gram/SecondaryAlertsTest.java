@@ -74,6 +74,34 @@ public class SecondaryAlertsTest {
         assertEquals(AlertChannel.MESSAGES.id, next.getChannelId());
     }
 
+    @Test public void partialReadUpdatesOnlyTheVisibleGroupAndNeverReplaysTheSound() throws Exception {
+        alerts.update(2, 91L, event(2, 91L, 7, 1, 101, false));
+        alerts.update(2, 91L, event(2, 91L, 7, 2, 102, false));
+        JSONObject read = event(2, 91L, 7, 1, 0, true)
+                .put("added", false).put("ids", new JSONArray())
+                .put("removedIds", new JSONArray().put(101));
+        alerts.update(2, 91L, read);
+        StatusBarNotification[] active = manager.getActiveNotifications();
+        assertEquals(1, active.length);
+        Notification remaining = active[0].getNotification();
+        assertEquals(Texts.get(R.string.ui_new_message), remaining.extras.getString(Notification.EXTRA_TITLE));
+        assertEquals(0, remaining.defaults & Notification.DEFAULT_SOUND);
+        assertEquals(AlertChannel.QUIET.id, remaining.getChannelId());
+        // total_count may include unread notifications which are not active on the device.
+        alerts.update(2, 91L, read.put("removedIds", new JSONArray().put(102)));
+        assertEquals(0, manager.getActiveNotifications().length);
+    }
+
+    @Test public void aReadDoesNotBringBackADismissedAlert() throws Exception {
+        alerts.update(2, 91L, event(2, 91L, 7, 2, 102, true)
+                .put("ids", new JSONArray().put(101).put(102)));
+        StatusBarNotification old = manager.getActiveNotifications()[0];
+        manager.cancel(old.getTag(), old.getId());
+        alerts.update(2, 91L, event(2, 91L, 7, 1, 0, true).put("added", false)
+                .put("ids", new JSONArray()).put("removedIds", new JSONArray().put(101)));
+        assertEquals(0, manager.getActiveNotifications().length);
+    }
+
     @Test public void deduplicatesRemovesAndCapsGroups() throws Exception {
         JSONObject first = event(2, 91L, 1, 1, 101, false);
         alerts.update(2, 91L, first);

@@ -288,6 +288,30 @@ public class SecondaryProfileTest {
         assertEquals(0,network.getNetworkCallbacks().size());
     }
 
+    @Test public void autoModeCanResumeOnPowerWithoutReopeningTheActivity(){
+        prefs.edit().putString("resources.mode","auto").apply();
+        power.setIsPowerSaveMode(true);
+        ReflectionHelpers.setStaticField(Native.class,"instance",null);
+        ActivityController<ScreenTest.OfflineActivity> screen=Robolectric.buildActivity(ScreenTest.OfflineActivity.class).setup();
+        screen.pause().stop();
+        try{
+            available();
+            assertTrue(side.select(2));
+            assertTrue(sent.isEmpty());
+            power.setIsPowerSaveMode(false);
+            app.sendBroadcast(new Intent(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED));
+            ShadowLooper.idleMainLooper();
+            assertEquals(1,sent.size());
+            assertEquals("secondaryStart",last().optString("cmd"));
+        }finally{
+            side.forget();
+            power.setIsPowerSaveMode(false);
+            prefs.edit().putString("resources.mode","standard").apply();
+            screen.restart().start().resume().pause().stop().destroy();
+            ReflectionHelpers.setStaticField(Native.class,"instance",null);
+        }
+    }
+
     @Test public void errorOrRevokedSessionCannotRestartInALoop(){
         JSONObject one=begin();
         side.accept(event(one,"error"));

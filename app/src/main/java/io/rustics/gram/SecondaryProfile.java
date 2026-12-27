@@ -154,10 +154,13 @@ final class SecondaryProfile implements ComponentCallbacks2, SharedPreferences.O
     }
 
     private boolean permitted(){
+        int mode=ResourcePolicy.mode(app);
         if(!service || !ready || pressure || failed || !Delivery.direct(app)
                 || !prefs.getBoolean("alerts",false) || prefs.getInt("slot",1)!=primary
-                || ResourcePolicy.mode(app)==2 || ResourcePolicy.lightweight())return false;
+                || mode==2)return false;
         try{
+            // The Activity stops observing power in the background. Sample Auto mode here too.
+            if(mode==1 && ResourcePolicy.constrained(app))return false;
             if(!alerts.allowed())return false;
             BatteryManager battery=app.getSystemService(BatteryManager.class);
             PowerManager power=app.getSystemService(PowerManager.class);

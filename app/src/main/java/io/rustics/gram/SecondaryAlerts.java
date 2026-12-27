@@ -135,11 +135,18 @@ final class SecondaryAlerts {
             long group = alert.optLong("group");
             long count = alert.optLong("count");
             if (count <= 0) { remove(group); return; }
-            if (!alert.optBoolean("added") || !allowed()) return;
+            if (alert.optBoolean("reset")) remove(group);
+            LinkedHashSet<Long> saved = groups.containsKey(group)
+                    ? new LinkedHashSet<>(groups.get(group)) : new LinkedHashSet<>();
+            boolean changed = false;
+            JSONArray removed = alert.optJSONArray("removedIds");
+            if (removed != null) for (int i = 0; i < removed.length(); i++) {
+                changed |= saved.remove(removed.optLong(i));
+            }
+            if (!alert.optBoolean("added") && !changed) return;
 
             JSONArray ids = alert.optJSONArray("ids");
             JSONArray audible = alert.optJSONArray("audibleIds");
-            if (ids == null) return;
             LinkedHashSet<Long> sounds = new LinkedHashSet<>();
             if (audible != null) for (int i = 0; i < audible.length(); i++) {
                 long id = audible.optLong(i);
@@ -147,20 +154,28 @@ final class SecondaryAlerts {
             }
             LinkedHashSet<Long> fresh = new LinkedHashSet<>();
             boolean freshSound = false;
-            for (int i = 0; i < ids.length(); i++) {
+            if (alert.optBoolean("added") && ids != null) for (int i = 0; i < ids.length(); i++) {
                 long id = ids.optLong(i);
                 if (id == 0 || seen.contains(id)) continue;
                 fresh.add(id);
                 freshSound |= sounds.contains(id);
             }
-            if (fresh.isEmpty()) return;
-            boolean silent = alert.optBoolean("silent") || (audible != null && !freshSound);
+            if (fresh.isEmpty()) {
+                if (!changed) return;
+                if (saved.isEmpty()) { remove(group); return; }
+                // Reading another message must not bring a user-dismissed card back.
+                boolean posted = false;
+                for (StatusBarNotification item : manager.getActiveNotifications()) {
+                    if (Long.valueOf(group).equals(ownGroup(item))) { posted = true; break; }
+                }
+                if (!posted) { groups.remove(group); return; }
+            }
+            if (!allowed()) return;
+            boolean silent = fresh.isEmpty() || alert.optBoolean("silent") || (audible != null && !freshSound);
             channels();
             Notification.Builder builder = Build.VERSION.SDK_INT >= 26
                     ? new Notification.Builder(context, silent ? AlertChannel.QUIET.id : AlertChannel.MESSAGES.id)
                     : new Notification.Builder(context);
-            LinkedHashSet<Long> saved = groups.containsKey(group)
-                    ? new LinkedHashSet<>(groups.get(group)) : new LinkedHashSet<>();
             saved.addAll(fresh);
             while (saved.size() > GROUP_ID_LIMIT) saved.remove(saved.iterator().next());
             long[] savedIds = new long[saved.size()];
@@ -173,7 +188,8 @@ final class SecondaryAlerts {
             builder.addExtras(extras).setSmallIcon(R.drawable.ic_notify)
                     .setContentTitle(Texts.get(count == 1 ? R.string.ui_new_message : R.string.ui_new_messages))
                     .setContentText("Rusticsgram").setContentIntent(open()).setAutoCancel(true)
-                    .setShowWhen(false).setVisibility(Notification.VISIBILITY_SECRET).setLocalOnly(true);
+                    .setShowWhen(false).setOnlyAlertOnce(fresh.isEmpty())
+                    .setVisibility(Notification.VISIBILITY_SECRET).setLocalOnly(true);
             if (Build.VERSION.SDK_INT >= 29) builder.setAllowSystemGeneratedContextualActions(false);
             if (Build.VERSION.SDK_INT < 26 && !silent) builder.setDefaults(Notification.DEFAULT_SOUND);
             // Android cannot change a posted notification's channel in place.
