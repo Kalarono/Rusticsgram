@@ -338,7 +338,7 @@ impl Engine {
             return;
         }
         let protected = protected_message(u);
-        if batch.action == Action::Copy && (u["can_be_copied"] != true || protected) {
+        if batch.action == Action::Copy && (u["can_be_copied"] != true || !local_save_allowed(u)) {
             self.selection = None;
             self.selection_result(
                 token,
@@ -531,7 +531,11 @@ mod tests {
                     e.command(&json!({"cmd":"copy","id":12,"chat":77}));
                 }
                 for check in std::mem::take(&mut e.requests) {
-                    props(&mut e, &check, json!({"can_be_copied":true}));
+                    props(
+                        &mut e,
+                        &check,
+                        json!({"can_be_copied":true,"can_be_saved":true}),
+                    );
                 }
                 assert!(e
                     .events
@@ -561,6 +565,7 @@ mod tests {
             "ephemeral",
             "timed",
             "denied",
+            "noLocalSave",
             "currentUser",
             "otherUser",
             "gone",
@@ -593,6 +598,7 @@ mod tests {
                     &mut e,
                     &check,
                     json!({"can_be_copied":case!="denied" || check["message_id"]!=23,
+                    "can_be_saved":case!="noLocalSave" || check["message_id"]!=23,
                     "has_protected_content_by_current_user":case=="currentUser",
                     "has_protected_content_by_other_user":case=="otherUser"}),
                 );
@@ -854,7 +860,7 @@ mod tests {
             props(
                 &mut e,
                 &check,
-                json!({"can_be_copied":true,"can_be_forwarded":true}),
+                json!({"can_be_copied":true,"can_be_saved":true,"can_be_forwarded":true}),
             );
             assert!(e.events.iter().all(|v| v["event"] != "copied"));
             assert!(e.requests.is_empty());
@@ -1050,7 +1056,11 @@ mod tests {
             );
             command(&mut e, "copy", token);
             for req in std::mem::take(&mut e.requests) {
-                props(&mut e, &req, json!({"can_be_copied":true}));
+                props(
+                    &mut e,
+                    &req,
+                    json!({"can_be_copied":true,"can_be_saved":true}),
+                );
             }
             let result = e.events.pop().unwrap();
             assert_eq!(result["text"], expected);
@@ -1061,7 +1071,11 @@ mod tests {
         );
         command(&mut e, "copy", 3);
         for req in std::mem::take(&mut e.requests) {
-            props(&mut e, &req, json!({"can_be_copied":true}));
+            props(
+                &mut e,
+                &req,
+                json!({"can_be_copied":true,"can_be_saved":true}),
+            );
         }
         let empty = e.events.pop().unwrap();
         assert_eq!(empty["ok"], false);
@@ -1075,10 +1089,18 @@ mod tests {
         let checks = std::mem::take(&mut e.requests);
         assert_eq!(checks.len(), 2);
         for _ in 0..2 {
-            props(&mut e, &checks[1], json!({"can_be_copied":true}));
+            props(
+                &mut e,
+                &checks[1],
+                json!({"can_be_copied":true,"can_be_saved":true}),
+            );
             assert!(e.events.is_empty());
         }
-        props(&mut e, &checks[0], json!({"can_be_copied":true}));
+        props(
+            &mut e,
+            &checks[0],
+            json!({"can_be_copied":true,"can_be_saved":true}),
+        );
         let copy = e.events.pop().unwrap();
         assert_eq!(copy["event"], "selectionResult");
         assert_eq!(copy["text"], "Первое\nВторое");

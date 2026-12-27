@@ -100,6 +100,7 @@ pub struct Engine {
     global_search: global_search::GlobalSearch,
     checking_forum: bool,
     inline_pending: Option<inline::Pending>,
+    inline_copy_pending: Option<inline::Pending>,
     inline_serial: u64,
     reply_keyboard: Option<reply_keyboard::ReplyKeyboard>,
     reply_serial: u64,
@@ -375,6 +376,7 @@ impl Engine {
         self.global_search.pending = None;
         self.scheduled_view = Default::default();
         self.inline_pending = None;
+        self.inline_copy_pending = None;
         self.reply_keyboard = None;
         self.reply_pending = false;
         self.reply_serial += 1;
@@ -794,6 +796,7 @@ impl Engine {
                 } else { self.pause_unread(); }
                 if self.auth=="Ready" { self.online(); self.start_inbox(); }
                 if !self.foreground {
+                    self.inline_copy_pending = None;
                     self.cancel_emoji_motion(None);
                     self.close_proxies();
                     self.diagnostics_invalidate();

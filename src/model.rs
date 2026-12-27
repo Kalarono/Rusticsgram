@@ -596,6 +596,12 @@ pub fn protected_message(properties: &V) -> bool {
         || properties["has_protected_content_by_other_user"] == true
 }
 
+pub fn local_save_allowed(properties: &V) -> bool {
+    ty(properties) == "messageProperties"
+        && properties["can_be_saved"] == true
+        && !protected_message(properties)
+}
+
 pub fn message(m: &V, sender: &str) -> V {
     let timed_text = ty(&m["self_destruct_type"]) == "messageSelfDestructTypeTimer"
         && ty(&m["content"]) == "messageText";

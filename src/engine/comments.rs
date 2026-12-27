@@ -545,8 +545,18 @@ mod tests {
         engine.comments = Some(thread);
         let command =
             json!({"cmd":"inlineButton","thread":1,"id":22,"row":0,"column":0,"button":button});
-        let copied = |e: &mut Engine| {
+        let queue = |e: &mut Engine| {
+            e.requests.clear();
             e.command(&command);
+            if let Some(req) = e.requests.last() {
+                assert_eq!(ty(req), "getMessageProperties");
+                assert_eq!(req["chat_id"], -200);
+                assert_eq!(req["message_id"], 22);
+                e.update(&json!({"@type":"messageProperties","can_be_saved":true,"@extra":req["@extra"]}));
+            }
+        };
+        let copied = |e: &mut Engine| {
+            queue(e);
             e.flush().iter().any(|event| event["copy"] == "demo")
         };
         assert!(
@@ -554,12 +564,20 @@ mod tests {
             "unknown protection must block copying"
         );
         engine.update(&discussion);
+        engine.requests.clear();
+        engine.command(&command);
+        let req = engine.requests.last().unwrap();
+        assert_eq!(ty(req), "getMessageProperties");
+        engine.update(
+            &json!({"@type":"messageProperties","can_be_saved":false,"@extra":req["@extra"]}),
+        );
+        assert!(!engine.flush().iter().any(|e| e["copy"].is_string()));
         assert!(
             copied(&mut engine),
             "getChat verified the unprotected discussion"
         );
         for id in [-200, -100] {
-            engine.command(&command);
+            queue(&mut engine);
             engine.update(&json!({"@type":"updateChatHasProtectedContent","chat_id":id,"has_protected_content":true}));
             assert!(
                 !engine.flush().iter().any(|e| e["copy"].is_string()),
@@ -569,7 +587,7 @@ mod tests {
             engine.update(&json!({"@type":"updateChatHasProtectedContent","chat_id":id,"has_protected_content":false}));
             assert!(copied(&mut engine));
         }
-        engine.command(&command);
+        queue(&mut engine);
         engine.update(
             &json!({"@type":"updateMessageEphemeralContent","chat_id":-200,"message_id":22,
             "ephemeral_content":{"@type":"ephemeralMessageContent","can_be_saved":false}}),

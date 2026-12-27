@@ -1012,8 +1012,10 @@ fn pinned_search_and_message_actions_follow_the_selected_topic() {
     e.requests.clear();
     e.events.clear();
     for req in [pin, copy] {
-        e.update(&json!({"@type":"messageProperties","can_be_copied":true,
-            "can_be_pinned":true,"@extra":req["@extra"]}));
+        e.update(
+            &json!({"@type":"messageProperties","can_be_copied":true,"can_be_saved":true,
+            "can_be_pinned":true,"@extra":req["@extra"]}),
+        );
     }
     assert!(e.requests.is_empty());
     assert!(e.events.is_empty());
@@ -1962,9 +1964,13 @@ fn closing_window_releases_open_chat_and_copy_checks_permissions() {
     let req = e.requests.last().unwrap();
     assert_eq!(ty(req), "getMessageProperties");
     let tag = req["@extra"].clone();
-    e.update(&json!({"@type":"messageProperties","can_be_copied":false,"@extra":tag}));
+    e.update(&json!({"@type":"messageProperties","can_be_copied":false,"can_be_saved":true,"@extra":tag}));
     assert_eq!(e.flush()[0]["event"], "error");
-    e.update(&json!({"@type":"messageProperties","can_be_copied":true,"@extra":tag}));
+    e.update(&json!({"@type":"messageProperties","can_be_copied":true,"can_be_saved":false,"@extra":tag}));
+    assert_eq!(e.flush()[0]["event"], "error");
+    e.update(
+        &json!({"@type":"messageProperties","can_be_copied":true,"can_be_saved":true,"@extra":tag}),
+    );
     assert_eq!(e.flush()[0]["event"], "copied");
     e.requests.clear();
     e.command(&json!({"cmd":"foreground","active":false}));
@@ -2453,6 +2459,60 @@ fn inline_keyboard_is_bounded_and_replaced_on_edit() {
 }
 
 #[test]
+fn bot_copy_button_waits_for_current_message_permissions() {
+    let mut e = active();
+    open(&mut e, 77);
+    let mut message = msg(77, 42);
+    message["can_be_saved"] = json!(false);
+    message["reply_markup"] = json!({"@type":"replyMarkupInlineKeyboard","rows":[[
+        {"text":"Код","type":{"@type":"inlineKeyboardButtonTypeCopyText","text":"private code"}}
+    ]]});
+    post(&mut e, message);
+    e.flush();
+    let click = json!({"cmd":"inlineButton","chat":77,"id":42,"generation":e.generation,
+        "row":0,"column":0,"button":e.history.rows[&42]["inlineKeyboard"][0][0]});
+    let request = |e: &mut Engine| {
+        e.requests.clear();
+        e.command(&click);
+        assert!(!e.flush().iter().any(|ev| ev["copy"].is_string()));
+        let query = e.requests.last().unwrap();
+        assert_eq!(ty(query), "getMessageProperties");
+        assert_eq!(query["chat_id"], 77);
+        assert_eq!(query["message_id"], 42);
+        assert!(!query.to_string().contains("private code"));
+        query["@extra"].clone()
+    };
+    for mut reply in [
+        json!({"@type":"messageProperties","can_be_saved":false}),
+        json!({"@type":"messageProperties","can_be_saved":true,"has_protected_content_by_other_user":true}),
+        json!({"@type":"messageProperties"}),
+        json!({"@type":"error","code":400}),
+    ] {
+        reply["@extra"] = request(&mut e);
+        e.update(&reply);
+        let events = e.flush();
+        assert!(events.iter().any(|ev| ev["event"] == "error"));
+        assert!(!events.iter().any(|ev| ev["copy"].is_string()));
+    }
+    let allowed = |tag: V| json!({"@type":"messageProperties","can_be_saved":true,"@extra":tag});
+    let old = request(&mut e);
+    let latest = request(&mut e);
+    e.update(&allowed(old));
+    assert!(!e.flush().iter().any(|ev| ev["copy"].is_string()));
+    e.update(&json!({"@type":"messageProperties","can_be_saved":false,"@extra":latest}));
+    assert!(e.flush().iter().any(|ev| ev["event"] == "error"));
+    let paused = request(&mut e);
+    e.command(&json!({"cmd":"foreground","active":false}));
+    e.command(&json!({"cmd":"foreground","active":true}));
+    e.update(&allowed(paused));
+    assert!(!e.flush().iter().any(|ev| ev["copy"].is_string()));
+    let edited = request(&mut e);
+    e.update(&json!({"@type":"updateMessageEdited","chat_id":77,"message_id":42}));
+    e.update(&allowed(edited));
+    assert!(!e.flush().iter().any(|ev| ev["copy"].is_string()));
+}
+
+#[test]
 fn bot_copy_button_stops_when_the_chat_becomes_protected() {
     let mut e = active();
     let generation = open(&mut e, 77)[1].clone();
@@ -2465,17 +2525,26 @@ fn bot_copy_button_stops_when_the_chat_becomes_protected() {
     let click = json!({"cmd":"inlineButton","chat":77,"id":42,"generation":generation,
         "row":0,"column":0,"button":{"text":"Код","type":"inlineKeyboardButtonTypeCopyText",
         "value":"button value"}});
-    e.command(&click);
+    let queue = |e: &mut Engine| {
+        e.requests.clear();
+        e.command(&click);
+        let req = e.requests.last().unwrap();
+        assert_eq!(ty(req), "getMessageProperties");
+        e.update(&json!({"@type":"messageProperties","can_be_saved":true,"@extra":req["@extra"]}));
+    };
+    queue(&mut e);
     assert!(e.flush().iter().any(|e| e["copy"] == "button value"));
-    e.command(&click);
+    queue(&mut e);
     e.update(
         &json!({"@type":"updateChatHasProtectedContent","chat_id":77,"has_protected_content":true}),
     );
     assert!(!e.flush().iter().any(|e| e.get("copy").is_some()));
+    e.requests.clear();
     e.command(&click);
+    assert!(e.requests.is_empty());
     assert!(!e.flush().iter().any(|e| e.get("copy").is_some()));
     e.update(&json!({"@type":"updateChatHasProtectedContent","chat_id":77,"has_protected_content":false}));
-    e.command(&click);
+    queue(&mut e);
     e.update(&json!({"@type":"updateMessageEdited","chat_id":77,"message_id":42}));
     assert!(!e.flush().iter().any(|e| e.get("copy").is_some()));
 }

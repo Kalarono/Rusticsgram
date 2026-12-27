@@ -53,6 +53,16 @@ impl Engine {
         let Some(value) = button["value"].as_str() else {
             return;
         };
+        let serial = self.inline_serial + 1;
+        let pending = || Pending {
+            generation: self.generation,
+            token,
+            serial,
+            message,
+            row: row_index as usize,
+            column: column as usize,
+            button: button.clone(),
+        };
         match s(&button["type"]) {
             "inlineKeyboardButtonTypeCallback" => {
                 if self.inline_pending.as_ref().is_some_and(|pending| {
@@ -60,19 +70,10 @@ impl Engine {
                 }) {
                     return;
                 }
-                let serial = self.inline_serial + 1;
                 let request = json!({"@type":"getCallbackQueryAnswer","chat_id":chat,"message_id":message,
                     "payload":{"@type":"callbackQueryPayloadData","data":value},
                     "@extra":["inlineAnswer",self.generation,chat,message,token,serial]});
-                self.inline_pending = Some(Pending {
-                    generation: self.generation,
-                    token,
-                    serial,
-                    message,
-                    row: row_index as usize,
-                    column: column as usize,
-                    button: button.clone(),
-                });
+                self.inline_pending = Some(pending());
                 self.inline_serial = serial;
                 self.send(request);
             }
@@ -85,8 +86,13 @@ impl Engine {
                     self.error(tr!("Копирование запрещено", "Copying is prohibited"));
                     return;
                 }
-                self.events.push(json!({"event":"inlineAnswer","chat":chat,"generation":self.generation,"token":token,"copy":value,
-                    "source":{"id":message,"row":row_index,"column":column,"button":button}}));
+                // A bot can protect a single message even in an unprotected chat.
+                self.inline_copy_pending = Some(pending());
+                self.inline_serial = serial;
+                self.send(
+                    json!({"@type":"getMessageProperties","chat_id":chat,"message_id":message,
+                    "@extra":["inlineCopy",self.generation,chat,message,token,serial]}),
+                );
             }
             _ => {}
         }
@@ -115,7 +121,13 @@ impl Engine {
         let chat = n(&extra[2]);
         let token = n(&extra[4]);
         let serial = extra[5].as_u64().unwrap_or_default();
-        let Some(pending) = self.inline_pending.take_if(|pending| {
+        let copy = extra[0] == "inlineCopy";
+        let slot = if copy {
+            &mut self.inline_copy_pending
+        } else {
+            &mut self.inline_pending
+        };
+        let Some(pending) = slot.take_if(|pending| {
             pending.generation == generation
                 && pending.token == token
                 && pending.serial == serial
@@ -135,6 +147,19 @@ impl Engine {
                         && row["inlineKeyboard"][pending.row][pending.column] == pending.button
                 })
         {
+            return;
+        }
+        if copy {
+            if !local_save_allowed(value)
+                || !self.export_allowed()
+                || (token != 0 && !self.comment_copy_allowed(token))
+            {
+                self.error(tr!("Копирование запрещено", "Copying is prohibited"));
+                return;
+            }
+            self.events.push(json!({"event":"inlineAnswer","chat":chat,"generation":self.generation,
+                "token":token,"copy":pending.button["value"],
+                "source":{"id":pending.message,"row":pending.row,"column":pending.column,"button":pending.button}}));
             return;
         }
         if ty(value) != "callbackQueryAnswer" {

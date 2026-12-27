@@ -585,7 +585,7 @@ impl Engine {
             self.forum_response(u);
             return;
         }
-        if tag == "inlineAnswer" {
+        if matches!(tag, "inlineAnswer" | "inlineCopy") {
             self.inline_answer(u);
             return;
         }
@@ -1022,7 +1022,7 @@ impl Engine {
                 if let Some(row) = self.history.rows.get(&n(&extra[2])) {
                     if u["can_be_copied"] == true
                         && self.export_allowed()
-                        && !protected_message(u)
+                        && local_save_allowed(u)
                         && row["timed"] != true
                         && row["ephemeral"] != true
                         && row["spoiler"] != true
