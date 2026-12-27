@@ -147,6 +147,26 @@ public class AlertsTest {
         assertNull(alerts.command(read,1));
     }
 
+    @Test public void newerAlertDoesNotFinishAnEarlierReadOrDisappearWithItsResult() throws Exception {
+        Push.prefs(app).edit().putInt("notificationMode.1",2).apply();
+        alerts.update(targeted(3,321));
+        Notification first=manager.getActiveNotifications()[0].getNotification();
+        android.content.Intent read=Shadow.<ShadowPendingIntent>extract(first.actions[0].actionIntent).getSavedIntent();
+        JSONObject cmd=alerts.command(read,1);
+        assertNotNull(cmd);
+        assertEquals("read",cmd.optString("action"));
+        int[] completed={0};
+        alerts.watch(cmd,()->completed[0]++,new android.os.Handler(android.os.Looper.getMainLooper()));
+        alerts.update(targeted(3,322));
+        assertEquals(0,completed[0]);
+        alerts.finish(Native.obj("event","quickResult","group",3,"ticket",321,"ok",true));
+        assertEquals(1,completed[0]);
+        Notification latest=manager.getActiveNotifications()[0].getNotification();
+        assertNotSame(first,latest);
+        read=Shadow.<ShadowPendingIntent>extract(latest.actions[0].actionIntent).getSavedIntent();
+        assertEquals(322,alerts.command(read,1).optLong("ticket"));
+    }
+
     @Test public void showsGenericTextAndQuietChannelThenRemoves() throws Exception {
         alerts.update(event(12, 3, true, true));
         StatusBarNotification[] active = manager.getActiveNotifications();

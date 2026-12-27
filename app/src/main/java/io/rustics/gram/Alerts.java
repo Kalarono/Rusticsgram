@@ -28,6 +28,7 @@ public final class Alerts {
     private final NotificationManager manager;
     private final LinkedHashMap<Integer, Boolean> groups = new LinkedHashMap<>();
     private final LinkedHashMap<Integer, AlertCommand.Target> targets = new LinkedHashMap<>();
+    private final LinkedHashMap<Long, AlertCommand.Target> pending = new LinkedHashMap<>();
     private final LinkedHashMap<Integer, LinkedHashSet<Integer>> groupIds = new LinkedHashMap<>();
     private final LinkedHashSet<Integer> seen = new LinkedHashSet<>();
     private int slot;
@@ -62,7 +63,7 @@ public final class Alerts {
         channelsCreated = true;
     }
     private void remove(int group) {
-        forget(group);
+        targets.remove(group);
         groups.remove(group);
         groupIds.remove(group);
         if (manager != null) manager.cancel(tag(group), ID);
@@ -168,13 +169,8 @@ public final class Alerts {
         }
     }
 
-    private void forget(int group) {
-        AlertCommand.Target old=targets.remove(group);
-        if(old!=null)old.complete();
-    }
-
     private void decorate(Notification.Builder builder, int group, JSONObject target) {
-        forget(group);
+        targets.remove(group);
         int mode = AlertCommand.mode(context, slot);
         if (mode == AlertCommand.GENERIC) return;
         builder.setVisibility(Notification.VISIBILITY_SECRET).setLocalOnly(true);
@@ -189,7 +185,7 @@ public final class Alerts {
     }
 
     JSONObject command(Intent intent,int account) {
-        if (intent==null || slot!=account || !allowed() || AlertCommand.mode(context,slot)!=AlertCommand.ACTIONS
+        if (pending.size()>=LIMIT || intent==null || slot!=account || !allowed() || AlertCommand.mode(context,slot)!=AlertCommand.ACTIONS
                 || Push.prefs(context).getInt("slot",1)!=slot || !AlertCommand.unlocked(context)) return null;
         for (StatusBarNotification item : manager.getActiveNotifications()) {
             Integer group=ownGroup(item);
@@ -203,9 +199,12 @@ public final class Alerts {
     void watch(JSONObject cmd, Runnable done, android.os.Handler handler) {
         int group=cmd.optInt("group");
         AlertCommand.Target t=targets.get(group);
+        // The system can replace the visible notification before this action finishes.
+        pending.put(t.ticket,t);
         Runnable timeout=()->{
-            if(targets.get(group)==t) {
-                remove(group);
+            if(pending.remove(t.ticket)==t) {
+                if(targets.get(group)==t)remove(group);
+                t.complete();
                 AlertCommand.failed(context);
             }
         };
@@ -215,10 +214,14 @@ public final class Alerts {
 
     void finish(JSONObject event) {
         int group=event.optInt("group");
+        long ticket=event.optLong("ticket");
         AlertCommand.Target t=targets.get(group);
-        if(t==null || t.ticket!=event.optLong("ticket"))return;
-        remove(group);
-        if(t.used && !event.optBoolean("ok"))AlertCommand.failed(context);
+        if(t!=null && t.ticket==ticket)remove(group);
+        AlertCommand.Target sent=pending.remove(ticket);
+        if(sent!=null){
+            sent.complete();
+            if(!event.optBoolean("ok"))AlertCommand.failed(context);
+        }
     }
 
     public void clear() {
@@ -229,7 +232,8 @@ public final class Alerts {
             }
         }
         groups.clear();
-        for(AlertCommand.Target t:targets.values())t.complete();
+        for(AlertCommand.Target t:pending.values())t.complete();
+        pending.clear();
         targets.clear();
         groupIds.clear();
         seen.clear();

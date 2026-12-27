@@ -4,7 +4,7 @@ use super::*;
 pub(super) struct QuickActions {
     pub(super) enabled: bool,
     serial: i64,
-    groups: HashMap<i64, Target>,
+    tickets: HashMap<i64, Target>,
 }
 
 impl QuickActions {
@@ -17,6 +17,7 @@ impl QuickActions {
 }
 
 struct Target {
+    group: i64,
     ticket: i64,
     owner: i64,
     notification: i64,
@@ -26,6 +27,8 @@ struct Target {
     title: String,
     waiting: &'static str,
     reply: Option<String>,
+    pending_id: i64,
+    early: Vec<(i64, bool)>,
     started: Option<std::time::Instant>,
 }
 
@@ -47,28 +50,34 @@ fn visible(m: &V, chat: i64) -> bool {
 
 impl Engine {
     pub(super) fn clear_quick_actions(&mut self) {
-        self.quick.groups.clear();
+        self.quick.tickets.clear();
     }
 
     pub(super) fn quick_target(&mut self, u: &V, alert: &mut V) {
         let group = n(&u["notification_group_id"]);
         let removed = array(&u["removed_notification_ids"]);
         let added = array(&u["added_notifications"]);
-        if self.quick.groups.get(&group).is_some_and(|t| {
-            n(&u["total_count"]) <= 0 || removed.iter().any(|id| n(id) == t.notification)
-        }) {
-            self.quick.groups.remove(&group);
-            alert["revoke"] = json!(true);
+        // A notification can be replaced while its earlier reply is still being
+        // checked. Only replace idle targets; accepted commands own their ticket.
+        let mut previous = self
+            .quick
+            .tickets
+            .values()
+            .find(|t| t.group == group && t.waiting.is_empty())
+            .map(|t| (t.ticket, t.notification));
+        if let Some((ticket, id)) = previous {
+            if n(&u["total_count"]) <= 0 || removed.iter().any(|r| n(r) == id) {
+                self.quick.tickets.remove(&ticket);
+                alert["revoke"] = json!(true);
+                previous = None;
+            }
         }
         let Some(latest) = added.last() else { return };
         let notification = n(&latest["id"]);
-        if self
-            .quick
-            .groups
-            .get(&group)
-            .is_some_and(|t| t.notification != notification)
-        {
-            self.quick.groups.remove(&group);
+        if let Some((ticket, id)) = previous {
+            if id != notification {
+                self.quick.tickets.remove(&ticket);
+            }
         }
         let kind = &latest["type"];
         let chat = n(&u["chat_id"]);
@@ -84,7 +93,13 @@ impl Engine {
             || n(&u["total_count"]) <= 0
             || !visible(m, chat)
         {
-            if self.quick.groups.remove(&group).is_some() {
+            if self
+                .quick
+                .tickets
+                .values()
+                .any(|t| t.group == group && t.notification == notification)
+            {
+                self.revoke_quick(|t| t.group == group && t.notification == notification);
                 alert["revoke"] = json!(true);
             }
             return;
@@ -98,24 +113,26 @@ impl Engine {
         }
         if self
             .quick
-            .groups
-            .get(&group)
-            .is_some_and(|t| t.notification == notification)
+            .tickets
+            .values()
+            .any(|t| t.group == group && t.notification == notification)
         {
             return;
         }
-        if self.quick.groups.len() >= 8 {
-            if let Some((&old, _)) = self.quick.groups.iter().min_by_key(|(_, t)| t.ticket) {
-                self.quick.groups.remove(&old);
+        let idle = self.quick.tickets.values().filter(|t| t.waiting.is_empty());
+        if idle.clone().count() >= 8 {
+            if let Some(old) = idle.map(|t| t.ticket).min() {
+                self.quick.tickets.remove(&old);
             }
         }
         self.quick.serial = self.quick.serial.wrapping_add(1).max(1);
         let ticket = self.quick.serial;
         alert["target"] = json!({"ticket":ticket, "title":title,
             "reply":row["write"]==true && row["channel"]!=true});
-        self.quick.groups.insert(
-            group,
+        self.quick.tickets.insert(
+            ticket,
             Target {
+                group,
                 ticket,
                 owner: self.me,
                 notification,
@@ -125,6 +142,8 @@ impl Engine {
                 title: title.to_owned(),
                 waiting: "",
                 reply: None,
+                pending_id: 0,
+                early: Vec::new(),
                 started: None,
             },
         );
@@ -133,7 +152,7 @@ impl Engine {
 
 impl QuickActions {
     pub(super) fn busy(&self) -> bool {
-        self.groups
+        self.tickets
             .values()
             .any(|target| !target.waiting.is_empty())
     }
@@ -148,26 +167,26 @@ impl Engine {
             && self.me > 0
             && self
                 .quick
-                .groups
-                .get(&group)
-                .is_some_and(|t| t.ticket == ticket && t.owner == self.me)
+                .tickets
+                .get(&ticket)
+                .is_some_and(|t| t.group == group && t.owner == self.me)
     }
 
-    fn quick_request(&mut self, group: i64, stage: &'static str, mut request: V) {
-        let t = self.quick.groups.get_mut(&group).unwrap();
+    fn quick_request(&mut self, ticket: i64, stage: &'static str, mut request: V) {
+        let t = self.quick.tickets.get_mut(&ticket).unwrap();
         t.waiting = stage;
-        request["@extra"] = json!(["quickAction", group, t.ticket, stage]);
+        request["@extra"] = json!(["quickAction", t.group, ticket, stage]);
         self.send(request);
     }
 
     fn quick_done(&mut self, group: i64, ticket: i64, ok: bool) {
         if self
             .quick
-            .groups
-            .get(&group)
-            .is_some_and(|t| t.ticket == ticket)
+            .tickets
+            .get(&ticket)
+            .is_some_and(|t| t.group == group)
         {
-            self.quick.groups.remove(&group);
+            self.quick.tickets.remove(&ticket);
         }
         self.events
             .push(json!({"event":"quickResult","group":group,"ticket":ticket,"ok":ok}));
@@ -180,8 +199,19 @@ impl Engine {
             self.quick_done(group, ticket, false);
             return;
         }
-        let target = &self.quick.groups[&group];
+        let target = &self.quick.tickets[&ticket];
         if !target.waiting.is_empty() {
+            return;
+        }
+        if self
+            .quick
+            .tickets
+            .values()
+            .filter(|t| !t.waiting.is_empty())
+            .count()
+            >= 8
+        {
+            self.quick_done(group, ticket, false);
             return;
         }
         let text = s(&c["value"]);
@@ -196,12 +226,12 @@ impl Engine {
             return;
         }
         let chat = target.chat;
-        self.quick.groups.get_mut(&group).unwrap().started = Some(std::time::Instant::now());
+        self.quick.tickets.get_mut(&ticket).unwrap().started = Some(std::time::Instant::now());
         if reply {
-            self.quick.groups.get_mut(&group).unwrap().reply = Some(text.to_owned());
+            self.quick.tickets.get_mut(&ticket).unwrap().reply = Some(text.to_owned());
         }
         self.resume_network();
-        self.quick_request(group, "chat", json!({"@type":"getChat","chat_id":chat}));
+        self.quick_request(ticket, "chat", json!({"@type":"getChat","chat_id":chat}));
     }
 
     pub(super) fn quick_response(&mut self, u: &V) -> bool {
@@ -214,15 +244,15 @@ impl Engine {
         if !self.quick_current(group, ticket) {
             if self
                 .quick
-                .groups
-                .get(&group)
-                .is_some_and(|t| t.ticket == ticket)
+                .tickets
+                .get(&ticket)
+                .is_some_and(|t| t.group == group)
             {
                 self.quick_done(group, ticket, false);
             }
             return true;
         }
-        let t = &self.quick.groups[&group];
+        let t = &self.quick.tickets[&ticket];
         if t.waiting != stage || stage.is_empty() {
             return true;
         }
@@ -248,14 +278,14 @@ impl Engine {
                         self.quick_done(group, ticket, false);
                     } else {
                         self.quick_request(
-                            group,
+                            ticket,
                             "message",
                             json!({"@type":"getMessage","chat_id":chat,"message_id":id}),
                         );
                     }
                 } else {
                     self.quick_request(
-                        group,
+                        ticket,
                         "member",
                         json!({"@type":"getChatMember","chat_id":chat,
                         "member_id":{"@type":"messageSenderUser","user_id":self.me}}),
@@ -279,7 +309,7 @@ impl Engine {
                     } =>
             {
                 self.quick_request(
-                    group,
+                    ticket,
                     "message",
                     json!({"@type":"getMessage","chat_id":chat,"message_id":id}),
                 )
@@ -287,13 +317,13 @@ impl Engine {
             "message" if visible(u, chat) && n(&u["id"]) == id && u["topic_id"] == t.topic => {
                 if t.reply.is_some() {
                     self.quick_request(
-                        group,
+                        ticket,
                         "properties",
                         json!({"@type":"getMessageProperties",
                         "chat_id":chat,"message_id":id}),
                     );
                 } else {
-                    self.quick_request(group,"read",json!({"@type":"viewMessages","chat_id":chat,
+                    self.quick_request(ticket,"read",json!({"@type":"viewMessages","chat_id":chat,
                         "message_ids":[id],"source":{"@type":"messageSourceNotification"},"force_read":true}));
                 }
             }
@@ -303,21 +333,28 @@ impl Engine {
                     && u["has_protected_content_by_other_user"] != true
                     && u["has_protected_content_by_current_user"] != true =>
             {
-                let t = self.quick.groups.get_mut(&group).unwrap();
+                let t = self.quick.tickets.get_mut(&ticket).unwrap();
                 let request = json!({"@type":"sendMessage","chat_id":chat,"topic_id":t.topic,
                    "reply_to":{"@type":"inputMessageReplyToMessage","message_id":id},
                    "input_message_content":{"@type":"inputMessageText","clear_draft":false,
                        "link_preview_options":{"@type":"linkPreviewOptions","is_disabled":true},
                        "text":{"@type":"formattedText","text":t.reply.take(),"entities":[]}}});
-                self.quick_request(group, "send", request);
+                self.quick_request(ticket, "send", request);
             }
-            "send" => self.quick_done(
-                group,
-                ticket,
-                ty(u) == "message"
-                    && n(&u["chat_id"]) == chat
-                    && ty(&u["sending_state"]) != "messageSendingStateFailed",
-            ),
+            "send" if ty(u) == "message" && n(&u["chat_id"]) == chat && n(&u["id"]) != 0 => {
+                if ty(&u["sending_state"]) == "messageSendingStatePending" {
+                    let t = self.quick.tickets.get_mut(&ticket).unwrap();
+                    t.waiting = "delivery";
+                    t.pending_id = n(&u["id"]);
+                    if let Some((_, ok)) =
+                        t.early.iter().copied().find(|&(id, _)| id == t.pending_id)
+                    {
+                        self.quick_done(group, ticket, ok);
+                    }
+                } else {
+                    self.quick_done(group, ticket, u["sending_state"].is_null());
+                }
+            }
             "read" => self.quick_done(group, ticket, ty(u) == "ok"),
             _ => self.quick_done(group, ticket, false),
         }
@@ -327,13 +364,13 @@ impl Engine {
 
 impl Engine {
     fn revoke_quick(&mut self, reject: impl Fn(&Target) -> bool) {
-        if self.quick.groups.is_empty() {
+        if self.quick.tickets.is_empty() {
             return;
         }
         let mut stale = Vec::new();
-        for (&group, t) in &self.quick.groups {
+        for t in self.quick.tickets.values() {
             if reject(t) {
-                stale.push((group, t.ticket));
+                stale.push((t.group, t.ticket));
             }
         }
         for (group, ticket) in stale {
@@ -349,11 +386,40 @@ impl Engine {
     }
 
     pub(super) fn update_quick_actions(&mut self, u: &V) {
-        if self.quick.groups.is_empty() {
+        if self.quick.tickets.is_empty() {
             return;
         }
         let chat = n(&u["chat_id"]);
         match ty(u) {
+            "updateMessageSendFailed" | "updateMessageSendSucceeded" => {
+                let chat = n(&u["message"]["chat_id"]);
+                let id = n(&u["old_message_id"]);
+                let delivered = ty(u) == "updateMessageSendSucceeded";
+                // A terminal update can precede the response that assigns the temporary ID.
+                for t in self
+                    .quick
+                    .tickets
+                    .values_mut()
+                    .filter(|t| t.chat == chat && t.waiting == "send")
+                {
+                    if t.early.len() < 16 {
+                        t.early.push((id, delivered));
+                    }
+                }
+                let matched = self
+                    .quick
+                    .tickets
+                    .iter()
+                    .find(|(_, t)| t.chat == chat && t.waiting == "delivery" && t.pending_id == id)
+                    .map(|(&ticket, t)| (t.group, ticket));
+                if let Some((group, ticket)) = matched {
+                    self.quick_done(
+                        group,
+                        ticket,
+                        delivered && self.quick_current(group, ticket),
+                    );
+                }
+            }
             "updateChatNotificationSettings"
             | "updateChatHasProtectedContent"
             | "updateChatPermissions"
@@ -569,6 +635,98 @@ mod tests {
         assert_eq!(events[0]["ticket"], targets[0]["target"]["ticket"]);
         assert_eq!(events[0]["group"], 13);
         assert_eq!(events[0]["ok"], false);
+    }
+
+    fn pending_reply() -> (Engine, V) {
+        let mut e = background();
+        let reply = command(&mut e, "reply");
+        e.command(&reply);
+        result(&mut e, "getChat", contact());
+        result(&mut e, "getMessage", original());
+        result(
+            &mut e,
+            "getMessageProperties",
+            json!({"@type":"messageProperties","can_be_replied":true}),
+        );
+        (e, reply)
+    }
+
+    fn queued() -> V {
+        json!({"@type":"message","id":12345,"chat_id":55,"sending_state":{"@type":"messageSendingStatePending"}})
+    }
+
+    #[test]
+    fn pending_quick_reply_waits_for_the_matching_delivery_failure() {
+        let (mut e, reply) = pending_reply();
+        result(&mut e, "sendMessage", queued());
+        assert!(e.flush().iter().all(|v| v["event"] != "quickResult"));
+        let mut failed = json!({"@type":"updateMessageSendFailed","old_message_id":12345,
+            "message":{"@type":"message","chat_id":56,"id":2},"error":{"@type":"error","code":400}});
+        e.update(&failed);
+        assert!(e.flush().iter().all(|v| v["event"] != "quickResult"));
+        failed["message"]["chat_id"] = json!(55);
+        e.update(&failed);
+        assert!(e.flush().iter().any(|v| v["event"] == "quickResult"
+            && v["ok"] == false
+            && v["ticket"] == reply["ticket"]));
+        e.command(&reply);
+        assert_eq!(
+            e.requests.iter().filter(|v| ty(v) == "sendMessage").count(),
+            1
+        );
+    }
+
+    #[test]
+    fn early_delivery_is_reconciled_with_the_id_from_send_message() {
+        for success in [true, false] {
+            let (mut e, reply) = pending_reply();
+            let update = if success {
+                "updateMessageSendSucceeded"
+            } else {
+                "updateMessageSendFailed"
+            };
+            e.update(&json!({"@type":update,"old_message_id":12345,
+                 "message":{"@type":"message","chat_id":55,"id":8888}}));
+            assert!(e.flush().iter().all(|v| v["event"] != "quickResult"));
+            result(&mut e, "sendMessage", queued());
+            let events = e.flush();
+            assert!(events.iter().any(|v| v["event"] == "quickResult"
+                && v["ok"] == success
+                && v["ticket"] == reply["ticket"]));
+        }
+    }
+
+    #[test]
+    fn new_alert_in_the_same_group_preserves_the_original_intended_reply() {
+        let mut e = background();
+        let reply = command(&mut e, "reply");
+        e.command(&reply);
+        let mut newer = item();
+        newer["added_notifications"][0]["id"] = json!(99);
+        newer["added_notifications"][0]["type"]["message"]["id"] = json!(889);
+        e.update(&newer);
+        let alert = e.flush().pop().unwrap();
+        let latest = &alert["target"]["ticket"];
+        assert_ne!(*latest, reply["ticket"]);
+        result(&mut e, "getChat", contact());
+        result(&mut e, "getMessage", original());
+        result(
+            &mut e,
+            "getMessageProperties",
+            json!({"@type":"messageProperties","can_be_replied":true}),
+        );
+        assert_eq!(e.requests.last().unwrap()["reply_to"]["message_id"], 888);
+        result(
+            &mut e,
+            "sendMessage",
+            json!({"@type":"message","id":890,"chat_id":55}),
+        );
+        let sent = e.flush().pop().unwrap();
+        assert_eq!(sent["ticket"], reply["ticket"]);
+        assert_eq!(sent["ok"], true);
+        e.command(&json!({"cmd":"quickAction","group":12,"ticket":latest,"action":"read"}));
+        result(&mut e, "getChat", contact());
+        assert_eq!(e.requests.last().unwrap()["message_id"], 889);
     }
 
     fn item() -> V {
