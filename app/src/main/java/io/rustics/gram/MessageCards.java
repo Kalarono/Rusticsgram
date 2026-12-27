@@ -18,6 +18,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.TextView;
 import androidx.core.location.LocationManagerCompat;
 import androidx.core.os.CancellationSignal;
 import org.json.JSONObject;
@@ -192,6 +193,12 @@ final class MessageCards {
             int pad=(int)(20*host.getResources().getDisplayMetrics().density);
             layout.setPadding(pad,0,pad,0);
             if(location){
+                if(botShare!=null){
+                    TextView recipient=new TextView(host);
+                    recipient.setTextSize(16);
+                    recipient.setText(Texts.get(R.string.bot_share_destination)+" "+botDestination);
+                    layout.addView(recipient);
+                }
                 int type=InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL|InputType.TYPE_NUMBER_FLAG_SIGNED;
                 latitude=field(layout,Texts.get(R.string.ui_latitude_from_90_to_90),type,32);
                 longitude=field(layout,Texts.get(R.string.ui_longitude_from_180_to_180),type,32);
@@ -215,7 +222,7 @@ final class MessageCards {
             ScrollView scroll=new ScrollView(host);
             scroll.addView(layout);
             AlertDialog.Builder builder=Dialogs.alert(host)
-                .setTitle(botShare!=null?Texts.get(R.string.bot_share_location_title)+"\n"+botDestination:
+                .setTitle(botShare!=null?Texts.get(R.string.bot_share_location_title):
                     location?Texts.get(R.string.ui_send_location):Texts.get(R.string.ui_send_contact)).setView(scroll)
                 .setNegativeButton(Texts.get(R.string.ui_cancel),null).setPositiveButton(Texts.get(R.string.ui_next),null);
             form=room.showDialog(builder);
@@ -256,7 +263,8 @@ final class MessageCards {
             String destination=botShare==null?room.destination():botDestination;
             AlertDialog confirm=room.showDialog(Dialogs.alert(host)
                 .setTitle(botShare==null?Texts.get(R.string.ui_send_to)+destination+"»?":
-                    Texts.get(R.string.bot_share_location_title)+"\n"+destination).setMessage(summary)
+                    Texts.get(R.string.bot_share_location_title))
+                .setMessage(botShare==null?summary:Texts.get(R.string.bot_share_destination)+" "+destination+"\n\n"+summary)
                 .setNegativeButton(Texts.get(R.string.ui_back),null).setPositiveButton(Texts.get(R.string.ui_send),(d,w)->{
                     if(!valid() || !form.isShowing() || (botShare==null && !destination.equals(room.destination())))return;
                     sent=true;

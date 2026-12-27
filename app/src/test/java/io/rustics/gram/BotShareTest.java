@@ -98,6 +98,20 @@ public class BotShareTest {
 
     @After public void stop(){controller.pause().stop().destroy();}
 
+    @Test public void showsTheEntireAccountNameIncludingSupplementaryCharacters(){
+        StringBuilder name=new StringBuilder("A");
+        for(int i=0;i<41;i++)name.appendCodePoint(0x1f600);
+        name.append("Z");
+        pressKey();
+        host.onEvent(obj("event","botShare","token",91,"chat",7,"generation",3,
+            "message",8,"revision",12,"row",0,"column",0,"kind","contact",
+            "bot",42,"firstName",name.toString(),"lastName","Lee","phone","+123456"));
+        AlertDialog form=ShadowAlertDialog.getLatestAlertDialog();
+        String shown=((TextView)form.findViewById(android.R.id.message)).getText().toString();
+        assertTrue(shown.contains(name+" Lee"));
+        assertEquals(0,host.shareCommands);
+    }
+
     @Test public void contactRequiresExplicitConsentAndPreservesDraft(){
         EditText draft=ReflectionHelpers.getField(room,"draft");
         draft.setText("Keep my draft");
@@ -135,6 +149,41 @@ public class BotShareTest {
         assertEquals("botShareCancel",host.shareCommand);
         assertEquals(92,host.shareFields.optLong("token"));
         assertFalse(ShadowAlertDialog.getLatestAlertDialog().isShowing());
+    }
+
+    private void visibleRecipient(AlertDialog dialog) {
+        View decor=dialog.getWindow().getDecorView();
+        decor.measure(View.MeasureSpec.makeMeasureSpec(280,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(460,View.MeasureSpec.EXACTLY));
+        decor.layout(0,0,280,460);
+        java.util.ArrayList<View> lines=new java.util.ArrayList<>();
+        decor.findViewsWithText(lines,"ID 42",View.FIND_VIEWS_WITH_TEXT);
+        assertEquals(1,lines.size());
+        TextView text=(TextView)lines.get(0);
+        android.text.Layout layout=text.getLayout();
+        assertTrue(text.isShown() && layout!=null && layout.getLineCount()>0);
+        for(int i=0;i<layout.getLineCount();i++){
+            assertEquals("The bot ID must be readable before sending",0,layout.getEllipsisCount(i));
+        }
+        assertEquals(text.length(),layout.getLineEnd(layout.getLineCount()-1));
+    }
+
+    @Test @Config(qualifiers="w280dp-h460dp-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void narrowLocationFormAndReviewKeepTheBotIdentityVisible(){
+        history(3,13,"location");
+        pressKey();
+        request(91,"location",42);
+        AlertDialog form=ShadowAlertDialog.getLatestAlertDialog();
+        visibleRecipient(form);
+        View decor=form.getWindow().getDecorView();
+        field(decor,Texts.get(R.string.ui_latitude_from_90_to_90)).setText("55.5");
+        field(decor,Texts.get(R.string.ui_longitude_from_180_to_180)).setText("37.5");
+        click(AlertDialog.BUTTON_POSITIVE);
+        AlertDialog review=ShadowAlertDialog.getLatestAlertDialog();
+        assertNotSame(form,review);
+        visibleRecipient(review);
+        assertEquals(0,host.shareCommands);
     }
 
     @Test public void locationIsEnteredAndConfirmedSeparately(){

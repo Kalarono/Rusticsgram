@@ -65,7 +65,8 @@ final class BotShare {
         p.token=token;
         String destination="«"+safe(room.destination())+"» (ID "+p.bot+")";
         if(p.kind.equals("contact")){
-            String name=(safe(e.optString("firstName"))+" "+safe(e.optString("lastName"))).trim();
+            // Rust supplies the reviewed, sanitised contact. Show exactly what it will send.
+            String name=(e.optString("firstName")+" "+e.optString("lastName")).trim();
             String phone=MessageCards.phone(e.optString("phone"));
             if(name.isEmpty() || phone==null){host.cmd("botShareCancel","token",token);return;}
             active=p;
@@ -89,9 +90,10 @@ final class BotShare {
 
     private static String safe(String value){
         StringBuilder out=new StringBuilder();
-        for(int i=0;i<value.length() && out.length()<80;i++){
-            char c=value.charAt(i);
-            if(!Character.isISOControl(c) && Character.getType(c)!=Character.FORMAT)out.append(c);
+        for(int i=0;i<value.length();){
+            int c=value.codePointAt(i);
+            i+=Character.charCount(c);
+            if(!Character.isISOControl(c) && Character.getType(c)!=Character.FORMAT)out.appendCodePoint(c);
         }
         return out.toString().trim();
     }
