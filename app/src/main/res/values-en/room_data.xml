@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="room_resume">Continue reading on this device</string>
+    <string name="room_review">Check previous send</string>
+    <string name="room_waiting">Waiting for confirmation…</string>
+    <string name="room_unknown">The previous message may already have been sent. Check the conversation and scheduled messages. Restoring the text only puts it back in the editor.</string>
+    <string name="room_rejected">The previous message could not be sent. You can restore the text to the editor.</string>
+    <string name="room_occupied">Clear the editor first or discard the saved copy of the previous message.</string>
+    <string name="room_restore">Restore text</string>
+    <string name="room_discard">Discard copy</string>
+    <string name="room_save_error">Could not read or save the draft. Check the free space on this device.</string>
+    <string name="room_wait_profile">Your profile is still loading. Once it loads, tap Send again.</string>
+</resources>

@@ -5,6 +5,7 @@ pub(crate) mod albums;
 mod auto_download;
 mod cache;
 pub(crate) mod cards;
+mod chat_alerts;
 mod chat_pins;
 mod chat_search;
 mod comments;
@@ -12,6 +13,7 @@ mod community;
 #[cfg(test)]
 mod community_tests;
 mod composer;
+mod devices;
 mod diagnostics;
 #[cfg(test)]
 mod diagnostics_tests;
@@ -19,13 +21,18 @@ mod forum;
 mod global_search;
 mod inline;
 mod markdown;
+mod message_links;
 mod message_pins;
 mod music;
+mod own_profile;
 pub(crate) mod polls;
+mod privacy;
 mod profile;
 mod proxy_list;
+mod quick_actions;
 mod recipients;
 mod reply_keyboard;
+mod saved;
 mod schedule;
 mod scheduled_list;
 mod secret_media;
@@ -40,6 +47,7 @@ mod sticker_catalog_tests;
 mod story_video_tests;
 #[cfg(test)]
 mod tests;
+mod transfers;
 mod unread;
 mod updates;
 
@@ -65,6 +73,18 @@ fn sticker_download_limit(info: &V, file: i64, default: i64) -> i64 {
     }
 }
 
+fn media_limit(kind: &str) -> i64 {
+    (match kind {
+        "tgs" => 2,
+        "photo" | "webp" | "gif" | "gifVideo" => 16,
+        "voice" => 24,
+        "webm" => 2,
+        "document" => 32,
+        _ => 64,
+    }) * 1024
+        * 1024
+}
+
 #[derive(Default)]
 pub struct Engine {
     pub requests: Vec<V>,
@@ -75,6 +95,7 @@ pub struct Engine {
     params: V,
     foreground: bool,
     alerts: bool,
+    quick: quick_actions::QuickActions,
     // TDLib has separate subscriptions for Simple Push and Web Push.
     pending_push: [Option<V>; 2],
     inbox_started: bool,
@@ -98,6 +119,8 @@ pub struct Engine {
     forum: Option<forum::Forum>,
     forum_online: bool,
     global_search: global_search::GlobalSearch,
+    saved: saved::Saved,
+    message_links: message_links::MessageLinks,
     checking_forum: bool,
     inline_pending: Option<inline::Pending>,
     inline_copy_pending: Option<inline::Pending>,
@@ -112,6 +135,7 @@ pub struct Engine {
     community: community::Community,
     community_serial: u64,
     history: History,
+    chat_alerts: chat_alerts::ChatAlerts,
     chat_search: chat_search::ChatSearch,
     last_attachment: u64,
     attachment_sends: std::collections::HashSet<u64>,
@@ -153,8 +177,12 @@ pub struct Engine {
     cache: cache::Cache,
     auto: auto_download::AutoDownload,
     uploads: HashMap<(i64, i64), String>,
+    transfers: transfers::Transfers,
     albums: albums::Albums,
     diagnostics: diagnostics::Diagnostics,
+    own_profile: own_profile::OwnProfile,
+    privacy: privacy::Privacy,
+    devices: devices::Devices,
     proxies: proxy_list::ProxyList,
 }
 
@@ -172,6 +200,7 @@ impl Engine {
             params,
             foreground: c["background"] != true,
             alerts: c["alerts"] == true,
+            quick: quick_actions::QuickActions::new(c["actions"] == true),
             recovering: array(&c["pending"])
                 .iter()
                 .filter_map(|row| {
@@ -245,6 +274,7 @@ impl Engine {
         );
     }
     fn clear_transient_views(&mut self) {
+        self.clear_quick_actions();
         self.forget_forum_account();
         self.selection = None;
         self.clear_panels();
@@ -257,6 +287,12 @@ impl Engine {
         self.pending_pins.clear();
     }
     fn clear_panels(&mut self) {
+        self.clear_chat_alerts();
+        self.clear_message_links();
+        self.clear_saved();
+        self.clear_own_profile();
+        self.clear_privacy();
+        self.clear_devices();
         self.clear_sticker_catalog();
         self.close_cache();
         self.reset_auto_profile();
@@ -270,10 +306,14 @@ impl Engine {
     }
     fn authorize(&mut self, a: &V) {
         if ty(a).strip_prefix("authorizationState") != Some(self.auth.as_str()) {
+            self.clear_own_profile();
+            self.clear_privacy();
+            self.clear_devices();
             self.close_proxies();
             self.diagnostics_invalidate();
         }
         if self.auth == "Ready" && ty(a) != "authorizationStateReady" {
+            self.expire_transfers(true);
             self.pending_push = Default::default();
             self.me = 0;
             self.stop_music();
@@ -435,6 +475,7 @@ impl Engine {
     }
 
     fn cancel_media(&mut self) {
+        self.transfers.end_view(self.media_token, "stopped");
         self.drop_secret_view("closed");
         self.media_token += 1;
         let file = std::mem::take(&mut self.download);
@@ -477,15 +518,7 @@ impl Engine {
             ));
             return;
         }
-        let max = match s(&info["kind"]) {
-            "tgs" => 2,
-            "photo" | "webp" | "gif" | "gifVideo" => 16,
-            "voice" => 24,
-            "webm" => 2,
-            "document" => 32,
-            _ => 64,
-        } * 1024
-            * 1024;
+        let max = media_limit(s(&info["kind"]));
         if n(&info["size"]) > max {
             self.error(tr!(
                 "Размер файла превышает лимит экономного режима",
@@ -499,8 +532,10 @@ impl Engine {
             source["topic"] = json!(self.topic_id());
         }
         info["source"] = source;
+        let tracked = self.track_viewer(&info);
         self.request_media_file(&info, limit, max);
-        self.events.push(json!({"event":"loading"}));
+        self.events
+            .push(json!({"event":"loading","transfers":tracked}));
     }
 
     // Finish the matching pending action even if the request never reaches TDLib.
@@ -520,7 +555,7 @@ impl Engine {
                 .push(json!({"event":"sent","chat":c["chat"],"token":c["token"],"ok":false}));
         } else if matches!(
             s(&c["cmd"]),
-            "voice" | "videoNote" | "photo" | "file" | "postStory"
+            "voice" | "video" | "videoNote" | "photo" | "file" | "postStory"
         ) {
             self.events
                 .push(json!({"event":"cleanup","path":c["file"]}));
@@ -608,6 +643,17 @@ impl Engine {
         }
         let quotes = !chat.is_some_and(|row| n(&row["secret"]) != 0);
         let input = match kind {
+            "video" => {
+                let prepared = chat
+                    .filter(|row| n(&row["secret"]) == 0 && c.get("sendAt").is_none())
+                    .and_then(|row| albums::input(kind, c, row, c["markdown"] != false));
+                let Some(video) = prepared else {
+                    self.reject_send(c);
+                    self.error(tr!("Не удалось отправить видео", "Could not send video"));
+                    return;
+                };
+                video
+            }
             "videoNote" => {
                 if !(1..=60).contains(&n(&c["duration"])) || !(1..=640).contains(&n(&c["length"])) {
                     self.reject_send(c);
@@ -737,6 +783,26 @@ impl Engine {
         let id = n(&c["id"]);
         let value = s(&c["value"]);
         let cmd = s(&c["cmd"]);
+        if cmd == "saved" {
+            self.saved_command(c);
+            return;
+        }
+        if cmd == "messageLink" {
+            self.message_link_command(c);
+            return;
+        }
+        if cmd.starts_with("ownProfile") {
+            self.own_profile_command(c);
+            return;
+        }
+        if cmd.starts_with("privacy") {
+            self.privacy_command(c);
+            return;
+        }
+        if cmd.starts_with("devices") {
+            self.devices_command(c);
+            return;
+        }
         if cmd.starts_with("cache") {
             self.cache_command(c);
             return;
@@ -761,10 +827,12 @@ impl Engine {
                 }
             }
             "autoDownload" => self.set_auto_download(c),
+            "transfers" => self.transfers_command(c),
             "community" if self.foreground && self.auth == "Ready" => self.community_command(c),
             "recipientsSearch" if self.foreground => self.recipients_search(c),
             "recipientsClose" => self.recipients_close(n(&c["session"])),
             "globalSearch" | "globalMore" | "globalOpen" | "globalClose" => self.global_command(c),
+            "chatAlerts" => self.chat_alerts_command(c),
             "chatSearch" | "chatSearchStep" | "chatSearchClose" => self.chat_search_command(c),
             "sharedMedia" | "sharedMediaNext" | "sharedMediaJump" | "sharedMediaClose" => self.shared_media_command(c),
             "scheduledList" | "cancelScheduled" | "reschedule" => self.scheduled_command(c),
@@ -791,6 +859,7 @@ impl Engine {
                 }
                 self.foreground = c["active"]==true;
                 if self.foreground {
+                    self.clear_quick_actions();
                     self.resume_unread();
                     self.refresh_missing_topic_counts();
                 } else { self.pause_unread(); }
@@ -826,9 +895,12 @@ impl Engine {
                 if self.auth=="Ready" && !self.foreground {self.online();}
             },
             "album" => self.send_album(c),
+            "quickAction" => self.quick_action(c),
             _ if self.auth!="Ready" => self.reject_send(c),
             "alerts" => {
                 self.alerts=c["enabled"]==true;
+                self.clear_quick_actions();
+                self.quick.enabled=c["actions"]==true;
                 self.configure_alerts();
             }
             "push" if value.is_empty() || value.starts_with("https://") => {
@@ -944,6 +1016,11 @@ impl Engine {
             "older" if self.history.older && !self.history.loading => {
                 if let Some((&first,_))=self.history.rows.first_key_value() {self.history_page(first);}
             }
+            "resumeReading" if self.unread_scope(c) && id > 0
+                && self.chats.get(&self.chat).is_some_and(|chat| n(&chat["secret"]) == 0) => {
+                self.clear_chat_search();
+                self.jump_to_message(id);
+            }
             "unread" if self.unread_scope(c) && !self.history.seeking_unread => {
                 self.seek_unread();
             }
@@ -970,7 +1047,7 @@ impl Engine {
             }
             "sendCard" => self.card_command(c),
             "votePoll"|"sendPoll" => self.poll_command(c),
-            "text"|"edit"|"voice"|"videoNote"|"sticker"|"photo"|"file" => self.compose(c),
+            "text"|"edit"|"voice"|"video"|"videoNote"|"sticker"|"photo"|"file" => self.compose(c),
             "checkStory" if self.foreground && self.chat==0 => {
                 if self.me<=0 { self.error(tr!("Профиль ещё загружается. Попробуйте через несколько секунд", "Profile is still loading. Try again in a few seconds")); return; }
                 self.send(json!({"@type":"createPrivateChat","user_id":self.me,"force":false,

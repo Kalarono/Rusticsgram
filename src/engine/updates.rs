@@ -234,6 +234,18 @@ impl Engine {
             _ => "",
         };
         let mut row = message(m, name);
+        // The display label is deliberately blank in private chats and is never an ID.
+        if self
+            .chats
+            .get(&self.chat)
+            .is_some_and(|c| n(&c["secret"]) == 0)
+        {
+            match ty(sender) {
+                "messageSenderUser" => row["senderUser"] = json!(n(&sender["user_id"])),
+                "messageSenderChat" => row["senderChat"] = json!(n(&sender["chat_id"])),
+                _ => {}
+            }
+        }
         self.mark_secret_media(&mut row, m);
         if !row["media"].is_null()
             && m["can_be_saved"] == true
@@ -280,12 +292,11 @@ impl Engine {
                 self.story_uploads
                     .insert((n(&item["poster_chat_id"]), n(&item["id"])), owned);
             } else {
-                self.uploads
-                    .insert((n(&item["chat_id"]), n(&item["id"])), owned);
+                self.own_upload(n(&item["chat_id"]), item, owned);
             }
         }
     }
-    fn done_upload(&mut self, chat: i64, id: i64) {
+    pub(super) fn done_upload(&mut self, chat: i64, id: i64) {
         self.albums.finished(chat, id);
         if let Some(path) = self.uploads.remove(&(chat, id)) {
             self.events.push(json!({"event":"cleanup","path":path}));
@@ -368,6 +379,21 @@ impl Engine {
         self.error(&clip(msg, 180));
     }
     fn handle_response(&mut self, u: &V) {
+        if self.quick_response(u) {
+            return;
+        }
+        if self.saved_response(u) || self.message_link_response(u) || self.chat_alerts_response(u) {
+            return;
+        }
+        if self.own_profile_response(u) {
+            return;
+        }
+        if self.privacy_response(u) {
+            return;
+        }
+        if self.devices_response(u) {
+            return;
+        }
         if self.composer_response(u) {
             return;
         }
@@ -435,6 +461,10 @@ impl Engine {
             return;
         }
         if tag == "me" && self.auth != "Ready" {
+            return;
+        }
+        if tag == "transfer" {
+            self.transfer_response(u);
             return;
         }
         if tag == "autoFile" {
@@ -691,10 +721,32 @@ impl Engine {
                 }
                 self.dirty_history = true;
             }
-            "download" => self.download = 0,
-            "text" => self
-                .events
-                .push(json!({"event":"sent","chat":key,"token":extra[2],"ok":ty(u)=="message"})),
+            "download" => {
+                self.download = 0;
+                let complete = ty(u) == "file"
+                    && u["id"] == extra[2]["file"]
+                    && u["local"]["is_downloading_completed"] == true
+                    && !s(&u["local"]["path"]).is_empty();
+                self.transfers
+                    .end_view(self.media_token, if complete { "done" } else { "failed" });
+            }
+            "text" => {
+                let topic = n(&extra[4]);
+                let accepted = ty(u) == "message"
+                    && n(&u["chat_id"]) == key
+                    && n(&u["id"]) != 0
+                    && (topic == 0
+                        || (ty(&u["topic_id"]) == "messageTopicForum"
+                            && n(&u["topic_id"]["forum_topic_id"]) == topic))
+                    && (u["sending_state"].is_null()
+                        || ty(&u["sending_state"]) == "messageSendingStatePending");
+                let mut ack = json!({"event":"sent","chat":key,"token":extra[2],"ok":accepted});
+                if accepted && ty(&u["sending_state"]) == "messageSendingStatePending" {
+                    // This unlocks the composer, but the server has not acknowledged delivery.
+                    ack["pendingId"] = u["id"].clone();
+                }
+                self.events.push(ack);
+            }
             _ => {}
         }
         if matches!(tag, "text" | "upload" | "sent") {
@@ -724,11 +776,7 @@ impl Engine {
                 // Keep its file until the terminal update, even when its reply is stale.
                 if tag == "upload" {
                     if ty(u) == "message" && n(&u["id"]) != 0 {
-                        let id = n(&u["id"]);
-                        self.uploads.insert((key, id), s(&extra[2]).into());
-                        if ty(&u["sending_state"]) != "messageSendingStatePending" {
-                            self.done_upload(key, id);
-                        }
+                        self.own_upload(key, u, s(&extra[2]).into());
                     } else if ty(u) == "error" {
                         self.events.push(json!({"event":"cleanup","path":extra[2]}));
                     }
@@ -990,12 +1038,8 @@ impl Engine {
                 }
             }
             "sent" | "text" | "upload" => {
-                let id = n(&u["id"]);
-                if tag == "upload" {
-                    self.uploads.insert((key, id), s(&extra[2]).into());
-                    if ty(&u["sending_state"]) != "messageSendingStatePending" {
-                        self.done_upload(key, id);
-                    }
+                if tag == "upload" && !self.own_upload(key, u, s(&extra[2]).into()) {
+                    return;
                 }
                 self.put_message(u, false);
             }
@@ -1216,12 +1260,23 @@ impl Engine {
     }
     pub fn update(&mut self, u: &V) {
         let kind = ty(u);
+        self.update_quick_actions(u);
         self.comment_update(u);
+        self.saved_update(u);
+        self.own_profile_update(u);
+        self.privacy_update(u);
         if matches!(
             kind,
             "updateMessageSendSucceeded" | "updateMessageSendFailed"
         ) {
             self.schedule_result(u);
+            let chat = n(&u["message"]["chat_id"]);
+            let old = n(&u["old_message_id"]);
+            if self.auth == "Ready" && chat != 0 && old != 0 && ty(&u["message"]) == "message" {
+                self.events
+                    .push(json!({"event":"roomDelivery","chat":chat,"pendingId":old,
+                    "ok":kind == "updateMessageSendSucceeded"}));
+            }
         }
         if matches!(
             kind,
@@ -1332,11 +1387,11 @@ impl Engine {
                         }
                     }
                 }
-                self.events.push(
-                    json!({"event":"alert","group":n(&u["notification_group_id"]),
+                let mut alert = json!({"event":"alert","group":n(&u["notification_group_id"]),
                     "count":n(&u["total_count"]),"added":added,"ids":ids,
-                    "silent":audible_ids.is_empty(),"audibleIds":audible_ids}),
-                );
+                    "silent":audible_ids.is_empty(),"audibleIds":audible_ids});
+                self.quick_target(u, &mut alert);
+                self.events.push(alert);
             }
             "updateConnectionState" => {
                 self.forum_connection(ty(&u["state"]));
@@ -1498,6 +1553,7 @@ impl Engine {
                 self.events.push(json!({"event":"typing","chat":id,"active":ty(&u["action"])=="chatActionTyping"}));
             }
             "updateFile" => {
+                self.transfers.progress(&u["file"]);
                 self.album_progress(&u["file"]);
                 if !self.recovering.is_empty() && u["file"]["remote"]["is_uploading_active"] == true
                 {
@@ -1561,6 +1617,7 @@ impl Engine {
                     self.forum_message(m);
                 }
                 let old = n(&u["old_message_id"]);
+                self.transfer_finished(m, old, kind == "updateMessageSendSucceeded");
                 self.done_upload(n(&m["chat_id"]), old);
                 if n(&m["chat_id"]) == self.chat {
                     self.history.remove(old);
@@ -1621,6 +1678,7 @@ impl Engine {
                 let ids = array(&u["message_ids"]);
                 if u["is_permanent"] == true {
                     for msg in ids {
+                        self.transfer_deleted(id, n(msg));
                         self.done_upload(id, n(msg));
                     }
                 }
@@ -1650,12 +1708,17 @@ impl Engine {
     }
 
     pub fn flush(&mut self) -> Vec<V> {
+        self.expire_transfers(false);
         self.guard_secret_media();
         self.guard_clipboard();
+        self.guard_quick_actions();
         if self.idle_requested
             && !self.foreground
             && !self.network_paused
             && !self.music.busy()
+            && !self.quick.busy()
+            && !self.transfer_downloading(None)
+            && !self.transfers.has_pending_retry()
             && self.uploads.is_empty()
             && !self.albums.waiting()
             && !self.scheduling_upload()

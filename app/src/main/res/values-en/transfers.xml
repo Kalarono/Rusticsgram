@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transfers_title">Transfers</string>
+    <string name="transfers_scope">Shows attachment transfers in ordinary chats for the current session. Background thumbnails are excluded.</string>
+    <string name="transfers_empty">No transfers yet</string>
+    <string name="transfers_photo">Photo</string>
+    <string name="transfers_document">Document</string>
+    <string name="transfers_video">Video</string>
+    <string name="transfers_voice">Voice message</string>
+    <string name="transfers_video_note">Video message</string>
+    <string name="transfers_audio">Audio</string>
+    <string name="transfers_gif">GIF</string>
+    <string name="transfers_file">File</string>
+    <string name="transfers_upload">Outgoing</string>
+    <string name="transfers_download">Incoming</string>
+    <string name="transfers_active">Transferring</string>
+    <string name="transfers_waiting">Waiting</string>
+    <string name="transfers_failed">Failed</string>
+    <string name="transfers_done">Completed</string>
+    <string name="transfers_stopped">Stopped</string>
+    <string name="transfers_unknown">Unknown status</string>
+    <string name="transfers_unknown_chat">Chat</string>
+    <string name="transfers_remaining">Remaining %1$s</string>
+    <string name="transfers_rate">%1$s/s</string>
+    <string name="transfers_progress">%1$d%% · %2$s / %3$s</string>
+    <string name="transfers_stop">Stop</string>
+    <string name="transfers_close">Close</string>
+    <string name="transfers_retry">Retry</string>
+    <string name="transfers_action_for">%1$s · %2$s</string>
+    <string name="transfers_stop_upload_confirm">Stop sending? The pending message will be cancelled.</string>
+    <string name="transfers_stop_download_confirm">Stop downloading? Local files will be kept.</string>
+    <string name="transfers_retry_upload_confirm">Retry sending this attachment?</string>
+    <string name="transfers_retry_download_confirm">Retry downloading this attachment to the cache?</string>
+</resources>

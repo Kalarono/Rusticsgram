@@ -6,8 +6,9 @@ if [[ "${1:-}" == prepare ]]; then
     work=app/src/test/resources/story-probe
     mkdir "$work"
     # A moving pattern, a silent AAC track and an independent HEVC reference.
-    ffmpeg -v error -f lavfi -i testsrc2=size=480x270:rate=30 -f lavfi -i anullsrc=r=44100:cl=mono \
-        -t 2.4 -c:v libx264 -preset ultrafast -threads 2 -c:a aac -movflags +faststart "$work/landscape.mp4"
+    ffmpeg -v error -f lavfi -i testsrc2=size=1280x720:rate=30 -f lavfi -i anullsrc=r=44100:cl=mono \
+        -t 2.4 -c:v libx264 -b:v 2M -maxrate 3M -bufsize 2M -preset ultrafast -threads 2 \
+        -c:a aac -movflags +faststart "$work/landscape.mp4"
     ffmpeg -v error -f lavfi -i testsrc2=size=720x1280:rate=30 -t 2.4 -an -c:v libx265 \
         -x265-params 'keyint=30:min-keyint=30:scenecut=0:bframes=0:pools=2:log-level=error' \
         -preset ultrafast -threads 2 -tag:v hvc1 -movflags +faststart "$work/reference.mp4"
@@ -38,4 +39,5 @@ fi
 grep -Fq 'secure=true decoded=true expired=true' <<< "$logs"
 grep -Fq 'reference=true noAudio=true' <<< "$logs"
 grep -Fq 'remux=true audio=true location=false' <<< "$logs"
+grep -Fq 'quality=true audio=true size=960x540' <<< "$logs"
 grep -Eq 'export=true audio=true|noEncoder=true export=false' <<< "$logs"

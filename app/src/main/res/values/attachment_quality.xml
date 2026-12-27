@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="attachment_quality_title">Фото или видео · качество</string>
+    <string name="attachment_quality_photo">Фото · качество</string>
+    <string name="attachment_quality_video">Видео · качество</string>
+    <string name="attachment_quality_economy">Экономный</string>
+    <string name="attachment_quality_balanced">Сбалансированный</string>
+    <string name="attachment_quality_original">Оригинал как документ</string>
+    <string name="attachment_quality_estimate">Примерный размер</string>
+    <string name="attachment_quality_unknown">Размер неизвестен</string>
+    <string name="attachment_quality_metadata">Сжатая копия может потерять метаданные. Оригинал отправляется без изменений, включая метаданные.</string>
+    <string name="attachment_quality_prepare">Подготовить</string>
+    <string name="attachment_quality_preparing">Подготовка вложения…</string>
+    <string name="attachment_quality_review">Проверить отправку</string>
+    <string name="attachment_quality_size">Размер</string>
+    <string name="attachment_quality_to">Получатель</string>
+    <string name="attachment_quality_send">Отправить</string>
+    <string name="attachment_quality_cancel">Отмена</string>
+    <string name="attachment_quality_back">Выбрать качество</string>
+    <string name="attachment_quality_caption">Подпись</string>
+    <string name="attachment_quality_error">Не удалось подготовить файл. Проверьте формат, доступ к файлу и лимит 32 МиБ. Для видео требуется поддерживаемый кодек.</string>
+    <string name="attachment_quality_denied">Право отправки или контекст чата изменились.</string>
+    <string name="attachment_quality_picker_error">Не удалось открыть выбор файла.</string>
+    <string name="attachment_quality_limit">Превышен лимит 32 МиБ</string>
+    <string name="attachment_quality_bytes">байт</string>
+</resources>

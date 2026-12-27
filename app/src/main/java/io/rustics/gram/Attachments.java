@@ -55,6 +55,7 @@ final class Attachments {
     private File storyOutput;
     private AlertDialog storyPlayer;
     private AlbumPicker album;
+    private AttachmentQuality quality;
     Attachments(MainActivity host){
         this(host,StoryVideoEncoder.DEFAULT);
     }
@@ -100,9 +101,17 @@ final class Attachments {
             items.put(Texts.get(R.string.ui_contact),()->MessageCards.compose(host,target,false));
             items.put(Texts.get(R.string.ui_location),()->MessageCards.compose(host,target,true));
         }
+        if(target.attachmentOptionsAllowed() && (target.canAlbumPhoto() || target.canAlbumVideo()))
+            items.put(AttachmentQuality.title(target),()->{
+                reset();
+                quality=new AttachmentQuality(host,target,target::sendQuality);
+                quality.open();
+            });
         return items;
     }
-    boolean albumResult(int code,int result,Intent data){return album!=null && album.result(code,result,data);}
+    boolean pickerResult(int code,int result,Intent data){
+        return (quality!=null && quality.result(code,result,data)) || (album!=null && album.result(code,result,data));
+    }
     void checkStory(){
         if(!host.canAttach(null))return;
         checkToken=SystemClock.elapsedRealtimeNanos();
@@ -148,13 +157,14 @@ final class Attachments {
     void pause(){
         checkToken=0;
         // The system picker temporarily stops our Activity.
-        if(picker==0 && (album==null || !album.choosing()))reset();
+        if(picker==0 && (album==null || !album.choosing()) && (quality==null || !quality.choosing()))reset();
     }
     void reset(){clear(false);}
     private void clear(boolean keepPermit){
         if(!keepPermit)permit=null;
         generation++;
         if(album!=null){album.cancel();album=null;}
+        if(quality!=null){quality.cancel();quality=null;}
         if(cancelVideo!=null){cancelVideo.run();cancelVideo=null;}
         if(storyJob!=null){storyJob.cancel();storyJob=null;}
         if(storyOutput!=null){discardFile(storyOutput);storyOutput=null;}

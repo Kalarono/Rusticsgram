@@ -1,0 +1,18 @@
+<resources>
+    <string name="chat_alerts_title">Chat notifications</string>
+    <string name="chat_alerts_topic_title">Topic notifications</string>
+    <string name="chat_alerts_loading">Loading…</string>
+    <string name="chat_alerts_error">Could not load or change notification settings.</string>
+    <string name="chat_alerts_retry">Retry</string>
+    <string name="chat_alerts_saved">Notification settings saved</string>
+    <string name="chat_alerts_mute">Notifications</string>
+    <string name="chat_alerts_preview">Message preview</string>
+    <string name="chat_alerts_default">Default</string>
+    <string name="chat_alerts_muted">Muted</string>
+    <string name="chat_alerts_enabled">Enabled</string>
+    <string name="chat_alerts_hour">Mute for an hour</string>
+    <string name="chat_alerts_day">Mute for a day</string>
+    <string name="chat_alerts_remaining">Remaining</string>
+    <string name="chat_alerts_show">Allow</string>
+    <string name="chat_alerts_hide">Hide</string>
+</resources>

@@ -21,6 +21,17 @@ final class Native {
         default boolean retryUpload(JSONObject event, File file) { return false; }
     }
     private static Native instance;
+    static boolean receiveAlert(android.content.Intent intent,Runnable done) {
+        Native client=instance;
+        if(client==null || client.listener!=null || !client.readyForPush(client.slot)
+                || !client.alertsEnabled() || client.profile==null || client.profile.optLong("id")<=0)return false;
+        JSONObject command=client.alerts.command(intent,client.slot);
+        if(command==null)return false;
+        client.alerts.watch(command,done,client.main);
+        client.submit(command);
+        client.idleLater(15000);
+        return true;
+    }
     static Native get(Context context) {
         if (instance == null) instance = new Native(context.getApplicationContext());
         return instance;
@@ -125,7 +136,7 @@ final class Native {
     void enableAlerts(boolean enabled){
         prefs.edit().putBoolean("alerts",enabled).apply();
         if(!enabled)alerts.clear();
-        submit(obj("cmd","alerts","enabled",enabled));
+        submit(obj("cmd","alerts","enabled",enabled,"actions",AlertCommand.mode(app,slot)==AlertCommand.ACTIONS));
     }
     void attach(Listener target) {
         main.removeCallbacks(idle);
@@ -179,6 +190,10 @@ final class Native {
     void change(int selected, boolean logout) {
         if (switching) return;
         MusicService.stopAll();
+        if(logout){
+            VoicePlaybackPositions.clear(app,slot);
+            prefs.edit().remove("notificationMode."+slot).apply();
+        }
         if(logout)Push.disconnect(app);
         else Push.pauseForProfile(app);
         Portrait.reset();
@@ -243,6 +258,10 @@ final class Native {
             }
             return;
         }
+        if(type.equals("quickResult")){
+            alerts.finish(e);
+            return;
+        }
         if(type.equals("alert")){
             if(started && !switching && listener==null && alertsEnabled())alerts.update(e);
             return;
@@ -284,6 +303,8 @@ final class Native {
                 idleLater(15000);
             }
             if("WaitPhoneNumber".equals(e.optString("stage")) || "LoggingOut".equals(e.optString("stage"))){
+                prefs.edit().remove("notificationMode."+slot).apply();
+                VoicePlaybackPositions.clear(app,slot);
                 Push.signedOut(app);
                 AutoDownload.clear(app,slot);
                 Delivery.stop(app);
@@ -343,6 +364,7 @@ final class Native {
         boolean active = false, coldStart = true;
         int generation = 0, account = 0;
         Vault vault = null;
+        RoomStore rooms = null;
         for (;;) {
             try {
                 JSONObject input = active ? queue.poll() : queue.take();
@@ -356,9 +378,11 @@ final class Native {
                     account=input.getInt("slot");
                     boolean background=input.optBoolean("background");
                     vault = new Vault(app, prefs);
+                    rooms = new RoomStore(app,vault,account,generation);
                     input = vault.account(account);
                     input.put("background",background);
                     input.put("alerts",alertsEnabled());
+                    input.put("actions",AlertCommand.mode(app,account)==AlertCommand.ACTIONS);
                     input.put("pending",UploadFile.recover(app,account,coldStart));
                     coldStart=false;
                     active = true;
@@ -381,6 +405,24 @@ final class Native {
                     }
                 }
                 if (!active) continue;
+                if(input!=null && "roomData".equals(input.optString("cmd"))){
+                    JSONObject reply=rooms.command(input);
+                    final int current=generation;
+                    if(reply!=null)main.post(()->deliver(reply,current));
+                    continue;
+                }
+                if(input!=null && "text".equals(input.optString("cmd")) && input.has("local")){
+                    // The durable copy must precede the JNI call. Never submit the local envelope to TDLib.
+                    JSONObject local=(JSONObject)input.remove("local");
+                    JSONObject failed=rooms.command(local);
+                    if(failed!=null){
+                        final int current=generation;
+                        JSONObject rejected=obj("event","sent","ok",false,"chat",local.optLong("chat"),
+                                "token",local.optLong("token"));
+                        main.post(()->{deliver(rejected,current);deliver(failed,current);});
+                        continue;
+                    }
+                }
                 if(input!=null && "qrLogin".equals(input.optString("cmd"))){
                     try{input.put("other",vault.otherUsers(account));}
                     catch(Exception unavailable){
@@ -396,6 +438,7 @@ final class Native {
                 final int current = generation;
                 for (int i = 0; i < events.length(); i++) {
                     JSONObject e = events.getJSONObject(i);
+                    JSONObject roomUpdate=rooms.event(e);
                     if("me".equals(e.optString("event")) || "auth".equals(e.optString("event"))){
                         try{vault.rememberIdentity(account,e);}
                         catch(Exception unavailable){prefs.edit().remove("qr.user."+account).apply();}
@@ -403,7 +446,8 @@ final class Native {
                     if ("auth".equals(e.optString("event")) && "Closed".equals(e.optString("stage"))) active = false;
                     if ("cleanup".equals(e.optString("event"))) UploadFile.cleanup(app,new File(e.optString("path")));
                     else if ("retryUpload".equals(e.optString("event"))) returnUpload(e,current,account);
-                    else main.post(() -> deliver(e,current));
+                    else if(!"roomDelivery".equals(e.optString("event")))main.post(() -> deliver(e,current));
+                    if(roomUpdate!=null)main.post(()->deliver(roomUpdate,current));
                 }
             } catch (InterruptedException stopped) {
                 Thread.currentThread().interrupt();

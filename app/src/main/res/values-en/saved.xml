@@ -1,0 +1,23 @@
+<resources>
+    <string name="saved_title">Saved Messages</string>
+    <string name="saved_search">Search Saved Messages</string>
+    <string name="saved_loading">Loading…</string>
+    <string name="saved_more">More</string>
+    <string name="saved_retry">Retry</string>
+    <string name="saved_open_chat">Open Saved Messages chat</string>
+    <string name="saved_close">Close</string>
+    <string name="saved_error">Could not load Saved Messages</string>
+    <string name="saved_empty">Nothing found</string>
+    <string name="saved_limit">Showing the first 200 results. Refine your search.</string>
+    <string name="saved_text">Text</string>
+    <string name="saved_photo">Photo</string>
+    <string name="saved_video">Video</string>
+    <string name="saved_audio">Audio</string>
+    <string name="saved_file">File</string>
+    <string name="saved_voice">Voice message</string>
+    <string name="saved_video_note">Video message</string>
+    <string name="saved_sticker">Sticker</string>
+    <string name="saved_animation">Animation</string>
+    <string name="saved_poll">Poll</string>
+    <string name="saved_other">Other</string>
+</resources>

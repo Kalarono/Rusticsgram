@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="devices_title">Устройства</string>
+    <string name="devices_summary">Активные сеансы Telegram</string>
+    <string name="devices_close">Закрыть</string>
+    <string name="devices_loading">Загрузка сеансов…</string>
+    <string name="devices_error">Не удалось обновить сеансы. Проверьте подключение и повторите попытку.</string>
+    <string name="devices_retry">Повторить</string>
+    <string name="devices_unknown">Неизвестное устройство</string>
+    <string name="devices_current">Текущий сеанс</string>
+    <string name="devices_terminate">Завершить сеанс</string>
+    <string name="devices_warning">Устройство потеряет доступ к аккаунту. Для входа потребуется снова авторизоваться. Завершить этот сеанс?</string>
+    <string name="devices_cancel">Отмена</string>
+</resources>

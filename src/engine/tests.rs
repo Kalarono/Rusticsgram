@@ -538,6 +538,7 @@ mod cache;
 mod proxy_list;
 mod secret_media;
 mod sign_in;
+mod transfers;
 
 fn active() -> Engine {
     let mut e = Engine::new(&json!({"dir":"account-1","api":42,"hash":"private","key":"key"}));
@@ -3219,6 +3220,58 @@ fn silent_upload_from_search_uses_the_original_permissions_before_jumping() {
     assert_eq!(send["options"]["disable_notification"], true);
     assert_ne!(send["@extra"][3], generation);
     assert!(!e.flush().iter().any(|event| event["event"] == "cleanup"));
+}
+
+#[test]
+fn ordinary_pending_text_and_final_delivery_share_the_same_temporary_id() {
+    for (outcome, ok) in [
+        ("updateMessageSendFailed", false),
+        ("updateMessageSendSucceeded", true),
+    ] {
+        let (mut e, generation) = search_result_for_composition();
+        e.command(&json!({"cmd":"text","chat":77,"generation":generation,"text":"kept","token":9}));
+        let mut pending = msg(77, 90);
+        pending["@extra"] = e.requests.last().unwrap()["@extra"].clone();
+        pending["sending_state"] = json!({"@type":"messageSendingStatePending"});
+        e.update(&pending);
+        let events = e.flush();
+        let ack = events.iter().find(|e| e["event"] == "sent").unwrap();
+        assert_eq!(ack["pendingId"], 90);
+        e.command(&json!({"cmd":"back"}));
+        e.command(&json!({"cmd":"foreground","active":false}));
+        e.update(&json!({"@type":outcome,"old_message_id":90,"message":msg(77,100)}));
+        assert!(e
+            .flush()
+            .contains(&json!({"event":"roomDelivery","chat":77,"pendingId":90,"ok":ok})));
+    }
+}
+
+#[test]
+fn rejected_text_cannot_clear_a_draft_even_if_tdlib_returns_a_message() {
+    for (chat, id, state, accepted) in [
+        (77, 90, "messageSendingStateFailed", false),
+        (88, 90, "messageSendingStatePending", false),
+        (77, 0, "messageSendingStatePending", false),
+        (77, 90, "messageSendingStatePending", true),
+    ] {
+        let (mut e, generation) = search_result_for_composition();
+        e.command(
+            &json!({"cmd":"text","chat":77,"generation":generation,"text":"keep me","token":9}),
+        );
+        let send = e.requests.last().unwrap();
+        assert_eq!(ty(send), "sendMessage");
+        let mut response = msg(chat, id);
+        response["@extra"] = send["@extra"].clone();
+        response["sending_state"] = json!({"@type":state});
+        e.update(&response);
+        let result = e
+            .flush()
+            .into_iter()
+            .find(|event| event["event"] == "sent")
+            .unwrap();
+        assert_eq!(result["ok"], accepted, "{state} from {chat}/{id}");
+        assert_eq!(result["token"], 9);
+    }
 }
 
 #[test]

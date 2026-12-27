@@ -219,6 +219,35 @@ class AutoDownload {
         return SIZES[1];
     }
 
+    /** A zero owner means no confirmed account is bound to this activity. */
+    long portableOwner() { return bound()?user:0; }
+
+    /** Only sizes travel. Media type selections and account ownership remain local. */
+    int[] portableLimits() {
+        return bound()?new int[]{size(true),size(false)}:null;
+    }
+
+    static boolean portableSize(int size) {
+        for(int allowed:SIZES) if(size==allowed) return true;
+        return false;
+    }
+
+    boolean applyPortableLimits(int wifi,int mobile) {
+        if(!bound() || !portableSize(wifi) || !portableSize(mobile)) return false;
+        SharedPreferences p=prefs();
+        String wifiKey=key(slot,"wifi.size"), mobileKey=key(slot,"mobile.size");
+        boolean hadWifi=p.contains(wifiKey), hadMobile=p.contains(mobileKey);
+        int oldWifi=size(true), oldMobile=size(false);
+        if(!p.edit().putInt(wifiKey,wifi).putInt(mobileKey,mobile).commit()) {
+            SharedPreferences.Editor restore=p.edit();
+            if(hadWifi) restore.putInt(wifiKey,oldWifi); else restore.remove(wifiKey);
+            if(hadMobile) restore.putInt(mobileKey,oldMobile); else restore.remove(mobileKey);
+            restore.commit();
+            return false;
+        }
+        refresh();
+        return true;
+    }
     String summary(boolean wifi) {
         if(!bound()) return Texts.get(R.string.ui_waiting_for_account_data);
         int mask=types(wifi);

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cs_type">Тип</string>
+    <string name="cs_sender">Автор</string>
+    <string name="cs_date">Дата</string>
+    <string name="cs_all">Все</string>
+    <string name="cs_photo">Фото</string>
+    <string name="cs_video">Видео</string>
+    <string name="cs_photo_video">Фото и видео</string>
+    <string name="cs_document">Файлы</string>
+    <string name="cs_audio">Аудио</string>
+    <string name="cs_voice">Голосовые</string>
+    <string name="cs_video_note">Видеосообщения</string>
+    <string name="cs_animation">Анимации</string>
+    <string name="cs_url">Ссылки</string>
+    <string name="cs_choose_type">Тип вложения</string>
+    <string name="cs_choose_sender">Автор сообщения</string>
+    <string name="cs_no_senders">В текущем окне нет известных авторов</string>
+    <string name="cs_go_date">Перейти к дате</string>
+    <string name="cs_search_members">Поиск участника</string>
+    <string name="cs_member_name">Имя или имя пользователя</string>
+    <string name="cs_no_members">Участники не найдены</string>
+</resources>

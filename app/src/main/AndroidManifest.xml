@@ -20,6 +20,7 @@
     <application android:name=".RusticsApp" android:allowBackup="false" android:fullBackupContent="false"
         android:label="Rusticsgram" android:theme="@style/AppTheme" android:icon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="false" android:supportsRtl="true">
+        <receiver android:name=".AlertCommand" android:exported="false"/>
         <service android:name=".MusicService" android:exported="false" android:foregroundServiceType="mediaPlayback"/>
         <service android:name=".Delivery" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
@@ -66,6 +67,26 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.NOTIFICATION_PREFERENCES"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https" android:host="t.me" android:pathPattern="/..*/..*"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="tg"/>
+                <data android:sspPattern="//resolve?domain=.*&amp;post=..*"/>
+                <data android:sspPattern="//resolve?post=.*&amp;domain=..*"/>
+                <data android:sspPattern="//privatepost?channel=.*&amp;post=..*"/>
+                <data android:sspPattern="//privatepost?post=.*&amp;channel=..*"/>
+                <data android:sspPattern="resolve?domain=.*&amp;post=..*"/>
+                <data android:sspPattern="resolve?post=.*&amp;domain=..*"/>
+                <data android:sspPattern="privatepost?channel=.*&amp;post=..*"/>
+                <data android:sspPattern="privatepost?post=.*&amp;channel=..*"/>
             </intent-filter>
         </activity>
     </application>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="devices_title">Devices</string>
+    <string name="devices_summary">Active Telegram sessions</string>
+    <string name="devices_close">Close</string>
+    <string name="devices_loading">Loading sessions…</string>
+    <string name="devices_error">Could not update sessions. Check your connection and try again.</string>
+    <string name="devices_retry">Try again</string>
+    <string name="devices_unknown">Unknown device</string>
+    <string name="devices_current">Current session</string>
+    <string name="devices_terminate">Terminate session</string>
+    <string name="devices_warning">This device will lose access to the account. It will need to sign in again. Terminate this session?</string>
+    <string name="devices_cancel">Cancel</string>
+</resources>

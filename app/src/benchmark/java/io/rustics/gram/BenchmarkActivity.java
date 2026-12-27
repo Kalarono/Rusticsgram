@@ -18,6 +18,7 @@ public final class BenchmarkActivity extends MainActivity {
     private int missedSamples;
     private boolean began;
     private StoryProbe storyProbe;
+    private RoomRecoveryProbe recovery;
 
     @Override void checkMedia(Conversation room){
         super.checkMedia(room);
@@ -26,12 +27,13 @@ public final class BenchmarkActivity extends MainActivity {
     @Override void connect() { /* No production transport in the benchmark process. */ }
     @Override boolean connectionScope(int slot,int epoch){
         // The community fixture has no running TDLib connection.
-        if(getIntent().getBooleanExtra("communityProbe",false))
+        if(recovery!=null || getIntent().getBooleanExtra("communityProbe",false))
             return !isFinishing() && client!=null && client.slot()==slot && client.epoch()==epoch;
         return super.connectionScope(slot,epoch);
     }
     @Override void cmd(String command,Object... fields){
         // Never post UI commands to a live account from a synthetic history.
+        if(recovery!=null){recovery.command(command,obj(fields));return;}
         CommunityProbe.observe(command,fields);
         if(storyProbe!=null)storyProbe.command(command,obj(fields));
         if(getIntent().getBooleanExtra("actionsProbe",false))Log.i(TAG,"actionsProbe request="+command);
@@ -54,6 +56,11 @@ public final class BenchmarkActivity extends MainActivity {
         super.onStart();
         if(began)return;
         began=true;
+        if(getIntent().hasExtra("recoveryProbe")){
+            recovery=new RoomRecoveryProbe(this,getIntent().getBooleanExtra("recoveryProbe",false));
+            recovery.start();
+            return;
+        }
         if(getIntent().getBooleanExtra("storyProbe",false)){
             storyProbe=new StoryProbe(this);
             storyProbe.run();
@@ -276,6 +283,7 @@ public final class BenchmarkActivity extends MainActivity {
         },650);
     }
     @Override public void onDestroy(){
+        if(recovery!=null)recovery.close();
         if(removeMetrics!=null){removeMetrics.run();removeMetrics=null;}
         main.removeCallbacksAndMessages(null);
         super.onDestroy();

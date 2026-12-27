@@ -86,7 +86,7 @@ final class MusicSession extends MediaSession.Callback {
                 .putLong(MediaMetadata.METADATA_KEY_DURATION,player.duration()).build());
         session.setPlaybackState(new PlaybackState.Builder().setActions(actions)
                 .setActiveQueueItemId(track.optLong("id"))
-                .setState(state,player.position(),state==STATE_PLAYING ? 1f : 0f)
+                .setState(state,player.position(),state==STATE_PLAYING ? player.speed() : 0f)
                 .addCustomAction("stop",Texts.get(R.string.ui_stop),R.drawable.ic_close).build());
 
         Intent open=new Intent(player,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);

@@ -87,15 +87,22 @@ final class Vault {
 
     private static String encode(byte[] bytes) { return Base64.encodeToString(bytes, Base64.NO_WRAP); }
     private void save(String name, String value) throws Exception {
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.ENCRYPT_MODE, key);
-        cipher.updateAAD(name.getBytes(StandardCharsets.UTF_8));
-        String record = encode(cipher.getIV()) + "." + encode(cipher.doFinal(value.getBytes(StandardCharsets.UTF_8)));
+        String record = seal(name,value);
         if (!prefs.edit().putString(name, record).commit()) throw new java.io.IOException();
     }
 
+    String seal(String name, String value) throws Exception {
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, key);
+        cipher.updateAAD(name.getBytes(StandardCharsets.UTF_8));
+        return encode(cipher.getIV()) + "." + encode(cipher.doFinal(value.getBytes(StandardCharsets.UTF_8)));
+    }
+
     private String read(String name) throws Exception {
-        String record = prefs.getString(name, "");
+        return unseal(name,prefs.getString(name,""));
+    }
+
+    String unseal(String name, String record) throws Exception {
         int dot = record.indexOf('.');
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128,

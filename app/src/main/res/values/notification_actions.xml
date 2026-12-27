@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="alert_action_mode">На экране блокировки и быстрые действия</string>
+    <string name="alert_action_generic">Только «Новое сообщение», без кнопок</string>
+    <string name="alert_action_hide">Скрывать уведомления на экране блокировки</string>
+    <string name="alert_action_actions">Название чата и действия после разблокировки</string>
+    <string name="alert_action_details">Название чата будет видно в шторке уведомлений после разблокировки. Можно отметить сообщение прочитанным и ответить на него. Действия недоступны для секретных чатов и скрытых уведомлений. Быстрый ответ требует Android 7 или новее.</string>
+    <string name="alert_action_read">Отметить прочитанным</string>
+    <string name="alert_action_reply">Ответить</string>
+    <string name="alert_action_failed">Проверьте чат. Действие из уведомления не подтверждено.</string>
+</resources>

@@ -53,6 +53,10 @@ final class RichText {
     }
 
     static void openWebUrl(Context context,String url){
+        if(context instanceof MainActivity && (MessageLinks.supported(url) || MessageLinks.external(url))){
+            ((MainActivity)context).openUrl(url);
+            return;
+        }
         if(!safeUrl(url))return;
         try {
             context.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url))
@@ -80,6 +84,19 @@ final class RichText {
 
         @Override public void onClick(View view){
             if(!current(view))return;
+            if(view.getContext() instanceof MainActivity){
+                MainActivity host=(MainActivity)view.getContext();
+                if(MessageLinks.supported(url)){
+                    if(view.isShown() && view.isAttachedToWindow())host.messageLinks.open(url);
+                    return;
+                }
+                if(MessageLinks.external(url)){
+                    if(view.isShown() && view.isAttachedToWindow())host.messageLinks.offerExternal(url,()->{
+                        if(view.isShown() && view.isAttachedToWindow() && current(view))host.openUrl(url);
+                    });
+                    return;
+                }
+            }
             new AlertDialog.Builder(view.getContext()).setTitle(Texts.get(R.string.ui_open_link))
                     .setMessage(url).setNegativeButton(android.R.string.cancel,null)
                     .setPositiveButton(Texts.get(R.string.ui_open),(dialog,which)->{
@@ -354,7 +371,9 @@ final class RichText {
                 case "textEntityTypeTextUrl":
                     String url = "textEntityTypeUrl".equals(type.optString("@type"))
                             ? value.substring(start, end) : type.optString("url", "");
-                    if (allowLinks && safeUrl(url) && !item.optBoolean("timed") && !item.optBoolean("ephemeral")) {
+                    if (allowLinks && (safeUrl(url) || MessageLinks.supported(url)
+                            || (url.startsWith("tg:") && MessageLinks.external(url)))
+                            && !item.optBoolean("timed") && !item.optBoolean("ephemeral")) {
                         span(result, new Link(url), start, end);
                         if(ui!=null)span(result,new ForegroundColorSpan(ui.accent),start,end);
                         span(result, new UnderlineSpan(), start, end);

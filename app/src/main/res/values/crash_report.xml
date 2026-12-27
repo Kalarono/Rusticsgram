@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="crash_report_title">Отчёт о сбое</string>
+    <string name="crash_report_summary">Просмотреть, экспортировать или удалить локальный обезличенный отчёт</string>
+    <string name="crash_report_empty">Локального отчёта о сбое нет.</string>
+    <string name="crash_report_export">Экспортировать</string>
+    <string name="crash_report_delete">Удалить</string>
+    <string name="crash_report_close">Закрыть</string>
+    <string name="crash_report_export_failed">Не удалось экспортировать отчёт.</string>
+    <string name="crash_report_exported">Отчёт экспортирован.</string>
+    <string name="crash_report_deleted">Отчёт удалён.</string>
+    <string name="crash_report_busy">Предыдущий экспорт ещё не завершён.</string>
+    <string name="crash_report_delete_confirm">Удалить просмотренный локальный отчёт?</string>
+    <string name="crash_report_delete_failed">Не удалось удалить отчёт.</string>
+</resources>

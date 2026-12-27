@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="room_resume">Продолжить чтение на этом устройстве</string>
+    <string name="room_review">Проверить отправку</string>
+    <string name="room_wait_profile">Профиль ещё загружается. Дождитесь загрузки и нажмите «Отправить» ещё раз.</string>
+    <string name="room_waiting">Ждём подтверждения отправки…</string>
+    <string name="room_unknown">Предыдущее сообщение могло уйти. Проверьте переписку и запланированные сообщения. Если вернуть текст в поле ввода, он останется черновиком.</string>
+    <string name="room_rejected">Не удалось отправить предыдущий текст. Его можно вернуть в поле ввода.</string>
+    <string name="room_occupied">Сначала освободите поле ввода или уберите сохранённую копию предыдущего сообщения.</string>
+    <string name="room_restore">Вернуть текст</string>
+    <string name="room_discard">Убрать копию</string>
+    <string name="room_save_error">Не удалось прочитать или сохранить черновик. Проверьте свободное место на устройстве.</string>
+</resources>

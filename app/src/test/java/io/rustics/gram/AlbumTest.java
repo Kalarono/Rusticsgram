@@ -106,6 +106,96 @@ public class AlbumTest {
         return -1;
     }
 
+    private AlertDialog quality(int profile) throws Exception {
+        host.attachments.offer(room);
+        AlertDialog menu=ShadowAlertDialog.getLatestAlertDialog();
+        int item=option(menu,Texts.get(R.string.attachment_quality_title));
+        assertTrue("Quality picker missing",item>=0);
+        Shadow.<ShadowAlertDialog>extract(menu).clickOnItem(item);
+        ShadowActivity.IntentForResult picker=Shadow.<ShadowActivity>extract(host).getNextStartedActivityForResult();
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT,picker.intent.getAction());
+        host.attachments.pause();
+        host.onActivityResult(picker.requestCode,Host.RESULT_OK,new Intent().setData(Uri.parse("content://album-test/0")));
+        finishPreparation();
+        AlertDialog choices=ShadowAlertDialog.getLatestAlertDialog();
+        View root=choices.getWindow().getDecorView();
+        View choice=find(root,Texts.get(profile));
+        assertNotNull(host.notice,choice);
+        assertNotNull(find(root,Texts.get(R.string.attachment_quality_estimate)));
+        choice.performClick();
+        choices.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        finishPreparation();
+        AlertDialog review=ShadowAlertDialog.getLatestAlertDialog();
+        root=review.getWindow().getDecorView();
+        assertNotNull(host.notice,find(root,"Группа"));
+        assertNotNull(find(root,Texts.get(R.string.attachment_quality_bytes)));
+        return review;
+    }
+
+    @Test public void qualityOriginalConfirmsAnUnmodifiedPrivateCopy() throws Exception {
+        AlertDialog review=quality(R.string.attachment_quality_original);
+        assertEquals(0,host.uploads);
+        review.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertEquals(1,host.uploads);
+        assertEquals(0,host.submitted.optInt("width"));
+        assertEquals(77,host.submitted.optLong("chat"));
+        File copy=new File(host.submitted.getString("file"));
+        try{
+            assertNotEquals(source,copy);
+            assertArrayEquals(java.nio.file.Files.readAllBytes(source.toPath()),java.nio.file.Files.readAllBytes(copy.toPath()));
+        }finally{UploadFile.discardDraft(host,copy);}
+    }
+
+    @Test public void qualityCancelOrChatChangeDiscardsOnlyThePreparedCopy() throws Exception {
+        byte[] before=java.nio.file.Files.readAllBytes(source.toPath());
+        AlertDialog review=quality(R.string.attachment_quality_economy);
+        review.cancel();
+        ShadowLooper.idleMainLooper();
+        finishPreparation();
+        assertEquals(0,host.uploads);
+        assertArrayEquals(before,java.nio.file.Files.readAllBytes(source.toPath()));
+        File[] pending=new File(host.getNoBackupFilesDir(),"uploads").listFiles();
+        assertTrue(pending==null || pending.length==0);
+        review=quality(R.string.attachment_quality_balanced);
+        history(4,obj("id",79,"title","Other","write",true),new JSONArray());
+        review.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        finishPreparation();
+        assertEquals(0,host.uploads);
+        assertArrayEquals(before,java.nio.file.Files.readAllBytes(source.toPath()));
+        pending=new File(host.getNoBackupFilesDir(),"uploads").listFiles();
+        assertTrue(pending==null || pending.length==0);
+    }
+
+    @Test public void qualityReviewNamesTheChosenProfileAndSendsAPhoto() throws Exception {
+        AlertDialog review=quality(R.string.attachment_quality_economy);
+        assertNotNull(find(review.getWindow().getDecorView(),Texts.get(R.string.attachment_quality_economy)));
+        review.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertEquals(1,host.uploads);
+        assertEquals(96,host.submitted.optInt("width"));
+        assertEquals(64,host.submitted.optInt("height"));
+        File copy=new File(host.submitted.getString("file"));
+        try{
+            assertNotEquals(source,copy);
+            assertTrue(copy.length()>0);
+        }finally{UploadFile.discardDraft(host,copy);}
+    }
+
+    @Test public void qualityReviewRechecksPhotoRightsBeforeSending() throws Exception {
+        AlertDialog review=quality(R.string.attachment_quality_balanced);
+        history(3,obj("id",77,"title","Группа","write",true,"deniedMedia",new JSONArray().put("can_send_photos")),new JSONArray());
+        review.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        finishPreparation();
+        assertEquals(0,host.uploads);
+        assertTrue(source.isFile());
+        File[] pending=new File(host.getNoBackupFilesDir(),"uploads").listFiles();
+        assertTrue(pending==null || pending.length==0);
+    }
+
     private ShadowActivity.IntentForResult pick(){
         host.attachments.offer(room);
         AlertDialog menu=ShadowAlertDialog.getLatestAlertDialog();

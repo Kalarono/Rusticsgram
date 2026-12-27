@@ -1,0 +1,23 @@
+<resources>
+    <string name="saved_title">Избранное</string>
+    <string name="saved_search">Поиск в избранном</string>
+    <string name="saved_loading">Загрузка…</string>
+    <string name="saved_more">Ещё</string>
+    <string name="saved_retry">Повторить</string>
+    <string name="saved_open_chat">Открыть чат «Избранное»</string>
+    <string name="saved_close">Закрыть</string>
+    <string name="saved_error">Не удалось загрузить избранное</string>
+    <string name="saved_empty">Ничего не найдено</string>
+    <string name="saved_limit">Показаны первые 200 результатов. Уточните поиск.</string>
+    <string name="saved_text">Текст</string>
+    <string name="saved_photo">Фото</string>
+    <string name="saved_video">Видео</string>
+    <string name="saved_audio">Аудио</string>
+    <string name="saved_file">Файл</string>
+    <string name="saved_voice">Голосовое сообщение</string>
+    <string name="saved_video_note">Видеосообщение</string>
+    <string name="saved_sticker">Стикер</string>
+    <string name="saved_animation">Анимация</string>
+    <string name="saved_poll">Опрос</string>
+    <string name="saved_other">Другое</string>
+</resources>

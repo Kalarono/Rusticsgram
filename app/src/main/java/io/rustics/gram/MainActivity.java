@@ -21,8 +21,20 @@ public class MainActivity extends Activity implements Native.Listener {
     private boolean imeVisible;
     Ui ui;
     final ConnectionDiagnostics diagnostics = new ConnectionDiagnostics(this);
+    final SettingsTransfer transfer=new SettingsTransfer(this);
+    final CrashReport crashReport=new CrashReport(this);
+    final Devices devices=new Devices(this);
+    final Privacy privacy=new Privacy(this);
+    final OwnProfile ownProfile=new OwnProfile(this);
+    final Saved saved=new Saved(this);
+    final MessageLinks messageLinks=new MessageLinks(this);
+    final ChatAlerts chatAlerts=new ChatAlerts(this);
+    final Transfers transfers=new Transfers(this);
+    private String incomingMessage;
+    private int incomingSlot,incomingEpoch;
+    private long incomingUser;
     Native client;
-    private AutoDownload downloads;
+    AutoDownload downloads;
     private MediaCache cache;
     Calls calls;
     Voice voice;
@@ -35,6 +47,7 @@ public class MainActivity extends Activity implements Native.Listener {
     private LinearLayout page;
     private MusicBar musicBar;
     private String screen = "", status = "", currentName = "";
+    long currentUser;
     private SignIn signIn;
     private TextView error, connection, empty;
     private Button more;
@@ -112,9 +125,11 @@ public class MainActivity extends Activity implements Native.Listener {
         if(Build.VERSION.SDK_INT>=33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::back);
         loading();
+        if(state==null)receiveMessageLink(getIntent());
     }
     @Override protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);
+        receiveMessageLink(intent);
         openNotificationSettings=intent.hasCategory("android.intent.category.NOTIFICATION_PREFERENCES");
         if(started && (conversation!=null || screen.equals("list")))showSettingsIfRequested();
     }
@@ -124,12 +139,44 @@ public class MainActivity extends Activity implements Native.Listener {
             toggleAlerts();
         }
     }
+    private void receiveMessageLink(Intent intent){
+        if(!Intent.ACTION_VIEW.equals(intent.getAction()))return;
+        messageLinks.close();
+        incomingMessage=null;
+        String link=intent.getDataString();
+        if(link==null || !MessageLinks.supported(link)){
+            if(MessageLinks.external(link)){messageLinks.offerExternal(link);return;}
+            notice(Texts.get(R.string.ui_link_not_supported));
+            return;
+        }
+        incomingMessage=link;
+        incomingSlot=client.slot();
+        incomingEpoch=started?client.epoch():-1;
+        incomingUser=currentUser;
+        resolveIncomingMessage();
+    }
+    private void resolveIncomingMessage(){
+        if(!started || incomingMessage==null)return;
+        if(incomingEpoch<0)incomingEpoch=client.epoch();
+        if(currentUser<=0)return;
+        if(incomingUser==0)incomingUser=currentUser;
+        String link=incomingMessage;
+        // attach() can synchronously replay the profile before restoring the visible chat.
+        main.post(()->{
+            if(incomingMessage!=link)return;
+            if(conversation==null && forum==null && !screen.equals("list"))return;
+            incomingMessage=null;
+            if(incomingUser==currentUser && connectionScope(incomingSlot,incomingEpoch))messageLinks.open(link);
+        });
+    }
     @Override protected void onStart(){
         super.onStart();
         started=true;
         Portrait.scrolling(false);
         MotionSettings.scrolling(false);
         connect();
+        resolveIncomingMessage();
+        ownProfile.resume();
         downloads.start();
         calls.background(false);
         calls.resumeIncoming();
@@ -141,11 +188,30 @@ public class MainActivity extends Activity implements Native.Listener {
         if(Delivery.direct(this))Delivery.start(this);
     }
     @Override protected void onPause(){
-        if(conversation!=null)conversation.closeSecret();
+        if(conversation!=null){
+            conversation.closeSecret();
+            conversation.saveDraft();
+        }
         super.onPause();
     }
+    @Override public void onTrimMemory(int level){
+        if(conversation!=null)conversation.saveDraft();
+        super.onTrimMemory(level);
+    }
+    @Override public void onLowMemory(){
+        if(conversation!=null)conversation.saveDraft();
+        super.onLowMemory();
+    }
     @Override protected void onStop(){
+        incomingMessage=null;
         if(signIn!=null)signIn.close();
+        ownProfile.pause();
+        transfers.close();
+        chatAlerts.close();
+        saved.close();
+        messageLinks.close();
+        devices.close();
+        privacy.close();
         cache.close();
         downloads.stop();
         closeCommunity();
@@ -167,11 +233,22 @@ public class MainActivity extends Activity implements Native.Listener {
         super.onStop();
     }
     @Override protected void onDestroy(){
+        closeAccountSettings();
         cardPicker.reset();
         attachments.reset();
         calls.stop();
         super.onDestroy();
     }
+    private void closeAccountSettings(){
+        transfers.close();
+        chatAlerts.close();
+        saved.close();
+        messageLinks.close();
+        devices.close();
+        privacy.close();
+        ownProfile.close();
+    }
+
     private void pauseMedia() {
         voice.cancel();
         media.close();
@@ -199,7 +276,7 @@ public class MainActivity extends Activity implements Native.Listener {
         try {data.put("cmd",command);
             if(command.equals("sendCard") || command.equals("sendPoll"))
                 data.put("token",++attachmentToken);
-            if(command.equals("text") || command.equals("edit") || command.equals("file") || command.equals("photo") || command.equals("album"))
+            if(!data.has("markdown") && (command.equals("text") || command.equals("edit") || command.equals("file") || command.equals("photo") || command.equals("video") || command.equals("album")))
                 data.put("markdown",markdown());
             if(roomTopic!=0)data.put("topic",roomTopic);
         } catch(JSONException e){throw new AssertionError(e);}
@@ -233,6 +310,7 @@ public class MainActivity extends Activity implements Native.Listener {
 
     private void reset(String name,boolean secure){
         if(signIn!=null){signIn.close();signIn=null;}
+        closeAccountSettings();
         closeCommunity();
         diagnostics.close();
         if(musicBar!=null){musicBar.close();musicBar=null;}
@@ -330,9 +408,12 @@ public class MainActivity extends Activity implements Native.Listener {
 
     private void auth(JSONObject e){
         String stage=e.optString("stage");
+        if(!stage.equals("Ready") && !stage.equals("WaitTdlibParameters") && !stage.equals("WaitEncryptionKey"))
+            incomingMessage=null;
         if(stage.equals("Ready")){
             downloads.refresh();
             if(!screen.equals("list") && conversation==null) inbox();
+            resolveIncomingMessage();
             showSettingsIfRequested();
             return;
         }
@@ -416,6 +497,7 @@ public class MainActivity extends Activity implements Native.Listener {
     }
 
     private void switchTo(int selected,boolean logout){
+        incomingMessage=null;
         cache.close();
         downloads.account(0);
         if(logout)AutoDownload.clear(this,client.slot());
@@ -425,10 +507,12 @@ public class MainActivity extends Activity implements Native.Listener {
         status=currentName=lastQuery="";
         firstChat=firstOffset=filter=0;
         loading();
+        currentUser=0;
         client.change(selected,logout);
     }
     private void accounts(){
         int menuSlot=client.slot(),menuEpoch=client.epoch();
+        long menuOwner=currentUser;
         ArrayList<String> entries=new ArrayList<>();
         for(int i=1;i<=3;i++)entries.add((i==client.slot()?"✓  ":"     ")+Texts.get(R.string.ui_account)+i+
                 (i==client.slot()&&!currentName.isEmpty()?" · "+currentName:""));
@@ -438,6 +522,8 @@ public class MainActivity extends Activity implements Native.Listener {
             entries.add(Texts.get(R.string.ui_folders));
             entries.add(Texts.get(R.string.ui_chat_filter));
             entries.add(Texts.get(R.string.ui_new_group_or_channel));
+            entries.add(Texts.get(R.string.saved_title));
+            entries.add(Texts.get(R.string.transfers_title));
             entries.add(Texts.get(R.string.ui_log_out));
         }
         new AlertDialog.Builder(this).setTitle("Rusticsgram").setItems(entries.toArray(new String[0]),(d,i)->{
@@ -453,9 +539,17 @@ public class MainActivity extends Activity implements Native.Listener {
                     community=new Community(this,0);
                 }
             }
-            else new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_log_out_of_account))
+            else if(i==8){
+                if(screen.equals("list") && menuOwner==currentUser && connectionScope(menuSlot,menuEpoch))saved.show();
+            }
+            else if(i==9 && screen.equals("list") && menuOwner==currentUser && connectionScope(menuSlot,menuEpoch))
+                transfers.show();
+            else if(i==10 && screen.equals("list") && menuOwner==currentUser && connectionScope(menuSlot,menuEpoch))
+                new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_log_out_of_account))
                 .setMessage(Texts.get(R.string.ui_secret_chats_for_this_account_on_this))
-                .setNegativeButton(Texts.get(R.string.ui_cancel),null).setPositiveButton(Texts.get(R.string.ui_log_out_2),(dd,w)->switchTo(client.slot(),true)).show();
+                .setNegativeButton(Texts.get(R.string.ui_cancel),null).setPositiveButton(Texts.get(R.string.ui_log_out_2),(dd,w)->{
+                    if(menuOwner==currentUser && connectionScope(menuSlot,menuEpoch))switchTo(menuSlot,true);
+                }).show();
         }).show();
     }
     boolean markdown(){return client.prefs.getBoolean("markdown",true);}
@@ -505,9 +599,15 @@ public class MainActivity extends Activity implements Native.Listener {
         String mode=Delivery.direct(this)?Texts.get(R.string.ui_direct_connection):client.alertsEnabled()?Texts.get(R.string.ui_while_the_app_is_running):Texts.get(R.string.ui_disabled);
         String state=Push.statusText(this,mode);
         if(Delivery.direct(this) && !mode.equals(state))state+=Texts.get(R.string.ui_direct_delivery_active);
-        String[] options={Texts.get(R.string.ui_direct_connection),Texts.get(R.string.ui_unifiedpush_other_providers),Texts.get(R.string.ui_android_settings),Texts.get(R.string.ui_disable),"microG / Google Play"};
+        String[] options={Texts.get(R.string.ui_direct_connection),Texts.get(R.string.ui_unifiedpush_other_providers),Texts.get(R.string.ui_android_settings),Texts.get(R.string.ui_disable),"microG / Google Play",Texts.get(R.string.alert_action_mode)};
+        long owner=currentUser;
+        int slot=client.slot(),epoch=client.epoch();
         if(Push.legacy(this))state+=Texts.get(R.string.ui_legacy_gcompat_up_method);
         new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_notifications)+state).setItems(options,(dialog,i)->{
+            if(i==5){
+                if(owner>0 && owner==currentUser && connectionScope(slot,epoch))AlertCommand.chooseMode(this);
+                return;
+            }
             if(i==4){
                 if(!Push.hasGoogleServices(this)){
                     new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_cloud_delivery_unavailable))
@@ -894,11 +994,15 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
+        if(ownProfile.result(requestCode,resultCode,data) || transfer.result(requestCode,resultCode,data)
+                || crashReport.result(requestCode,resultCode,data))return;
         if(cardPicker.result(requestCode,resultCode,data))return;
-        if(attachments.albumResult(requestCode,resultCode,data))return;
+        if(attachments.pickerResult(requestCode,resultCode,data))return;
         attachments.result(requestCode,resultCode==RESULT_OK && data!=null ? data.getData() : null);
     }
     boolean openUrl(String link){
+        if(messageLinks.open(link))return true;
+        if(MessageLinks.external(link))return messageLinks.openExternal(link);
         Uri uri=Uri.parse(link);
         if(!"https".equalsIgnoreCase(uri.getScheme()) && !"tg".equalsIgnoreCase(uri.getScheme())){notice(Texts.get(R.string.ui_link_not_supported));return false;}
         try {startActivity(new Intent(Intent.ACTION_VIEW,uri).addCategory(Intent.CATEGORY_BROWSABLE));return true;}
@@ -982,6 +1086,8 @@ public class MainActivity extends Activity implements Native.Listener {
                 !"Ready".equals(e.optString("stage")))){
             cache.close();
             downloads.account(0);
+            closeAccountSettings();
+            currentUser=0;
             if(calls.active())calls.stop();
             voice.cancel();
         }
@@ -1001,10 +1107,21 @@ public class MainActivity extends Activity implements Native.Listener {
             case "error": endDownload();notice(e.optString("text"));break;
             case "notice":notice(e.optString("text"));break;
             case "me":
+                if(currentUser!=e.optLong("id"))closeAccountSettings();
                 currentName=e.optString("name");
-                downloads.account(e.optLong("id"));
+                currentUser=e.optLong("id");
+                resolveIncomingMessage();
+                downloads.account(currentUser);
+                if(conversation!=null)conversation.bindRoom();
                 cache.refreshProfiles();
                 break;
+            case "devices":devices.event(e);break;
+            case "saved":saved.event(e);break;
+            case "messageLink":messageLinks.event(e);break;
+            case "chatAlerts":chatAlerts.event(e);break;
+            case "transfers":transfers.event(e);break;
+            case "privacy":privacy.event(e);break;
+            case "ownProfile":ownProfile.event(e);break;
             case "cache":case "cacheError":cache.render(e);break;
             case "proxy":Toast.makeText(this,e.optBoolean("active")?Texts.get(R.string.ui_proxy_enabled):Texts.get(R.string.ui_proxy_disabled),Toast.LENGTH_SHORT).show();break;
             case "proxyError":notice(ConnectionDiagnostics.reason(e.optString("reason")));break;
@@ -1031,7 +1148,7 @@ public class MainActivity extends Activity implements Native.Listener {
                     conversation=new Conversation(this,page,chat);
                 }
                 conversation.render(e);break;
-            case "secretMedia":case "chatSearch":case "sharedMedia":case "selectionResult":case "selectionDeleteChoices":
+            case "roomData":case "secretMedia":case "chatSearch":case "sharedMedia":case "selectionResult":case "selectionDeleteChoices":
             case "sent":case "stickerSent":case "typing":case "stickers":case "copied":case "forwardChoices":case "forwardResult":
             case "reactionChoices":case "reactionPeople":case "deleteChoices":case "stickerSets":case "stickerCatalog":
             case "emojiSets":case "emojiSet":case "scheduledList":case "scheduledCancelResult":case "scheduledMoveResult":
@@ -1078,8 +1195,12 @@ public class MainActivity extends Activity implements Native.Listener {
                 break;
             case "loading":
                 endDownload();
-                downloading=new AlertDialog.Builder(this).setMessage(Texts.get(R.string.ui_loading_media))
-                    .setNegativeButton(Texts.get(R.string.ui_cancel),(d,i)->cmd("cancel")).setOnCancelListener(d->cmd("cancel")).show();break;
+                AlertDialog.Builder progress=new AlertDialog.Builder(this).setMessage(Texts.get(R.string.ui_loading_media))
+                    .setNegativeButton(Texts.get(R.string.ui_cancel),(d,i)->cmd("cancel")).setOnCancelListener(d->cmd("cancel"));
+                if(e.optBoolean("transfers"))progress.setNeutralButton(Texts.get(R.string.transfers_title),null);
+                downloading=progress.show();
+                if(e.optBoolean("transfers"))downloading.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->transfers.show());
+                break;
             case "mediaCancelled":endDownload();break;
             case "media":viewMedia(e);break;
         }

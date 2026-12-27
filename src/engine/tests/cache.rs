@@ -172,6 +172,17 @@ fn cache_clear_consumes_a_confirmed_snapshot_and_never_uses_empty_filters() {
 }
 
 #[test]
+fn cache_clear_respects_explicit_transfer_retries() {
+    let mut e = active();
+    let snapshot = cache_snapshot(&mut e, 3);
+    e.send(json!({"@type":"downloadFile","file_id":202,"synchronous":true,"@extra":["transfer",1,2,"cache",7]}));
+    e.requests.clear();
+    e.command(&json!({"cmd":"cacheClear","token":3,"snapshot":snapshot,"confirmed":true,"types":["audio"]}));
+    assert!(e.requests.is_empty());
+    assert_eq!(e.events.pop().unwrap()["event"], "cacheError");
+}
+
+#[test]
 fn cache_blocks_cleanup_during_transfers_and_discards_obsolete_responses() {
     let mut e = active();
     let snapshot = cache_snapshot(&mut e, 3);

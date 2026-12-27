@@ -7,6 +7,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.*;
 import org.json.JSONObject;
+import java.text.NumberFormat;
 import static io.rustics.gram.Ui.*;
 
 /** Activity-owned controls. Closing a screen leaves the service playing. */
@@ -79,13 +80,14 @@ final class MusicBar {
         private final AlertDialog dialog;
         private final ImageButton previous,pause,forward;
         private final TextView name,artist,time,caption;
+        private final Button speed;
         private final SeekBar position=new SeekBar(host);
         private final Runnable tick=this::progress;
         private JSONObject dragging;
 
         QueueDialog(){
             ListView list=new ListView(host);
-            list.setContentDescription(Texts.get(R.string.ui_tracks));
+            list.setContentDescription(Texts.get(player.voice()?R.string.voice_playback_title:R.string.ui_tracks));
             LinearLayout header=ui.col();
             ui.pad(header,16,12);
             name=ui.text("",18,ui.ink,true);
@@ -112,12 +114,31 @@ final class MusicBar {
             actions.addView(pause);
             actions.addView(forward);
             header.addView(actions,FILL,WRAP);
+            if(player.voice()){
+                LinearLayout voiceActions=ui.row();
+                voiceActions.setGravity(Gravity.CENTER);
+                Button rewind=new Button(host);
+                rewind.setText(Texts.get(R.string.voice_playback_rewind));
+                rewind.setContentDescription(Texts.get(R.string.voice_playback_rewind));
+                rewind.setOnClickListener(v->player.seek((long)player.position()-10000));
+                Button jump=new Button(host);
+                jump.setText(Texts.get(R.string.voice_playback_forward));
+                jump.setContentDescription(Texts.get(R.string.voice_playback_forward));
+                jump.setOnClickListener(v->player.seek((long)player.position()+10000));
+                voiceActions.addView(rewind);
+                voiceActions.addView(jump);
+                header.addView(voiceActions,FILL,WRAP);
+                speed=new Button(host);
+                speed.setContentDescription(Texts.get(R.string.voice_playback_speed));
+                speed.setOnClickListener(v->{player.cycleSpeed();update();});
+                header.addView(speed,FILL,WRAP);
+            }else speed=null;
             caption=ui.text("",15,ui.ink,false);
             header.addView(caption,FILL,WRAP);
             list.addHeaderView(header,null,false);
             list.setAdapter(this);
             list.setOnItemClickListener((parent,row,i,id)->player.select(i-list.getHeaderViewsCount()));
-            dialog=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_queue)).setView(list)
+            dialog=new AlertDialog.Builder(host).setTitle(Texts.get(player.voice()?R.string.voice_playback_title:R.string.ui_queue)).setView(list)
                     .setPositiveButton(Texts.get(R.string.ui_collapse),null)
                     .setNegativeButton(Texts.get(R.string.ui_stop),(d,i)->player.stop()).create();
             dialog.setOnDismissListener(d->{
@@ -139,6 +160,13 @@ final class MusicBar {
             forward.setEnabled(player.index()+1<player.size());
             forward.setAlpha(forward.isEnabled()?1f:.3f);
             updateToggle(pause);
+            if(speed!=null){
+                NumberFormat format=NumberFormat.getNumberInstance(Texts.locale());
+                format.setMaximumFractionDigits(1);
+                speed.setText(String.format(Texts.locale(),Texts.get(R.string.voice_playback_speed_value),
+                        format.format(player.speed())));
+                speed.setContentDescription(Texts.get(R.string.voice_playback_speed)+", "+speed.getText());
+            }
             position.setMax(player.duration());
             position.setEnabled(player.duration()>0);
             progress();

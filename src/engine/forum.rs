@@ -431,6 +431,7 @@ impl Engine {
                 }
             }
             self.global_forum_checked();
+            self.message_link_forum_checked();
             return;
         }
         let Some(forum) = &mut self.forum else { return };

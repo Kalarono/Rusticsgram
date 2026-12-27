@@ -555,6 +555,41 @@ mod tests {
     }
 
     #[test]
+    fn local_position_is_a_bounded_jump_not_a_new_read_receipt() {
+        let mut engine = engine();
+        engine.command(&json!({"cmd":"open","id":77}));
+        let generation = engine.generation;
+        engine.requests.clear();
+        for (chat, view, topic) in [
+            (77, generation + 1, 0),
+            (55, generation, 0),
+            (77, generation, 8),
+        ] {
+            engine.command(
+                &json!({"cmd":"resumeReading","chat":chat,"generation":view,"topic":topic,"id":80}),
+            );
+        }
+        assert!(engine.requests.is_empty());
+        engine.command(
+            &json!({"cmd":"resumeReading","chat":77,"generation":generation,"topic":0,"id":80}),
+        );
+        assert_eq!(engine.requests.len(), 1);
+        let jump = engine.requests[0].clone();
+        assert_eq!(ty(&jump), "getChatHistory");
+        assert_eq!(jump["from_message_id"], 80);
+        assert_eq!(jump["limit"], 40);
+        engine.update(
+            &json!({"@type":"messages","@extra":jump["@extra"],"messages":[message(80,false)]}),
+        );
+        let result = history(&mut engine);
+        assert_eq!(result["focus"], 80);
+        assert_ne!(result["unreadFocus"], true);
+        assert_eq!(result["chat"]["readInbox"], 100);
+        assert_eq!(result["chat"]["unread"], 3);
+        assert!(engine.requests.iter().all(|q| ty(q) != "viewMessages"));
+    }
+
+    #[test]
     fn open_unread_focuses_first_incoming_after_read_inbox() {
         let mut engine = engine();
         engine.command(&json!({"cmd":"open","id":77,"openUnread":true}));

@@ -133,6 +133,8 @@ impl Engine {
             types.extend(names.iter().map(|name| json!({"@type":name})));
         }
         if self.download != 0
+            || self.transfer_downloading(None)
+            || self.transfers.has_pending_retry()
             || self.music.has_session()
             || !self.uploads.is_empty()
             || !self.story_uploads.is_empty()
