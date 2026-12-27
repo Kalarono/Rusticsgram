@@ -151,7 +151,7 @@ final class IncomingShares {
         AlertDialog prompt=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.incoming_confirm))
                 .setView(scroll).setNegativeButton(android.R.string.cancel,null)
                 .setPositiveButton(Texts.get(R.string.incoming_send),(d,which)->{
-                    if(d!=dialog || !valid(ticket) || copy==null || !copy.file.isFile()){
+                    if(d!=dialog || !dialog.isShowing() || !valid(ticket) || copy==null || !copy.file.isFile()){
                         if(ticket==request)cancel();
                         return;
                     }

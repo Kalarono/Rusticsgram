@@ -75,8 +75,8 @@ final class SharedSource {
             if (clip != null) {
                 if (clip.getItemCount() != 1) throw invalid();
                 ClipData.Item item = clip.getItemAt(0);
-                if (item == null || !uri.equals(item.getUri()) || item.getIntent() != null
-                        || item.getText() != null || item.getHtmlText() != null) throw invalid();
+                // Android may copy EXTRA_TEXT into this item. Only its URI is used.
+                if (item == null || !uri.equals(item.getUri()) || item.getIntent() != null) throw invalid();
                 ClipDescription description = clip.getDescription();
                 if (description == null || description.getMimeTypeCount() == 0) throw invalid();
                 for (int i = 0; i < description.getMimeTypeCount(); i++) {
@@ -123,7 +123,9 @@ final class SharedSource {
                 || path == null || !path.startsWith("/") || path.length() < 2)
             throw invalid();
         String lower = path.toLowerCase(Locale.US);
-        if (lower.contains("%2f") || lower.contains("%5c") || lower.contains("%25")
+        // A DocumentsProvider may use the encoded path within a volume as its document ID.
+        boolean documentId = path.startsWith("/document/") && path.indexOf('/', 10) < 0;
+        if ((!documentId && lower.contains("%2f")) || lower.contains("%5c") || lower.contains("%25")
                 || lower.contains("%3f") || lower.contains("%23")) throw invalid();
         String decoded = uri.getPath();
         if (decoded == null || decoded.indexOf('\\') >= 0 || decoded.contains("//")) throw invalid();

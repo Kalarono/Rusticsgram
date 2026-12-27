@@ -144,6 +144,11 @@ public class MainActivity extends Activity implements Native.Listener {
         }
     }
     private void receiveMessageLink(Intent intent){
+        if(Intent.ACTION_SEND.equals(intent.getAction())){
+            messageLinks.close();
+            incomingMessage=null;
+            return;
+        }
         if(!Intent.ACTION_VIEW.equals(intent.getAction()))return;
         messageLinks.close();
         incomingMessage=null;
@@ -504,6 +509,7 @@ public class MainActivity extends Activity implements Native.Listener {
 
     private void switchTo(int selected,boolean logout){
         incomingMessage=null;
+        incomingShares.stop();
         cache.close();
         downloads.account(0);
         if(logout)AutoDownload.clear(this,client.slot());

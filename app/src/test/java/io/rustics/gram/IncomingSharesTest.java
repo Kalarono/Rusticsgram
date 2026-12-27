@@ -196,6 +196,37 @@ public class IncomingSharesTest {
         assertFalse(copy.exists());
     }
 
+    @Test public void aShareCancelsAnUnrelatedLinkBeforeEitherCanBeConfirmed(){
+        ready();
+        host.onNewIntent(new Intent(Intent.ACTION_VIEW,Uri.parse("https://t.me/addstickers/SomePack")));
+        AlertDialog confirm=ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(confirm.isShowing());
+        host.onNewIntent(share());
+        assertFalse(confirm.isShowing());
+        assertNotNull(host.search);
+        assertEquals(0,reads);
+    }
+
+    @Test public void coldStartUsesTheRestoredAccountOnlyAndNeverReplaysTheShare(){
+        ActivityController<Host> another=Robolectric.buildActivity(Host.class,share()).setup();
+        Host cold=another.get();
+        try{
+            assertNull(cold.search);
+            cold.onEvent(obj("event","auth","stage","Ready"));
+            assertNull(cold.search);
+            cold.onEvent(obj("event","me","id",9,"name","Restored"));
+            assertNotNull(cold.search);
+            cold.recipients.dismiss();
+            ShadowLooper.idleMainLooper();
+            cold.search=null;
+            another.pause().stop().start().resume();
+            cold.onEvent(obj("event","auth","stage","Ready"));
+            cold.onEvent(obj("event","me","id",9,"name","Restored"));
+            assertNull(cold.search);
+            assertEquals(0,cold.sends);
+        }finally{another.pause().stop().destroy();}
+    }
+
     @Test public void invalidGrantAndTaskHistoryCannotOpenPicker(){
         ready();
         host.onNewIntent(share().setFlags(0));

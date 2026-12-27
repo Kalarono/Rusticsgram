@@ -159,6 +159,25 @@ impl Engine {
 
     pub(super) fn share_response(&mut self, u: &V) -> bool {
         let extra = &u["@extra"];
+        if extra[0] == "upload" && extra[5] == "sharedDocument" {
+            let valid = ty(u) == "message" && n(&u["id"]) != 0 && u["chat_id"] == extra[1];
+            if self.foreground && self.auth == "Ready" && self.me == n(&extra[6]) {
+                if valid && ty(&u["sending_state"]) != "messageSendingStateFailed" {
+                    self.events.push(json!({"event":"notice","text":tr!(
+                        "Telegram принял файл к отправке",
+                        "Telegram accepted the file for sending"
+                    )}));
+                } else {
+                    self.error(tr!("Не удалось отправить файл", "Could not send file"));
+                }
+            }
+            if !valid {
+                self.events.push(json!({"event":"cleanup","path":extra[2]}));
+                return true;
+            }
+            // Let the regular upload handler own the file until its terminal update.
+            return false;
+        }
         if s(&extra[0]) != "shareDocument" {
             return false;
         }
@@ -279,7 +298,7 @@ mod tests {
         let mut e = setup(&private());
         e.command(&command());
         assert_eq!(e.requests[0]["chat_id"], 43);
-        assert!(e.requests[0].to_string().find(FILE).is_none());
+        assert!(!e.requests[0].to_string().contains(FILE));
         answer(&mut e, "getChat", private());
         assert_eq!(e.requests[0]["user_id"], 43);
         assert_eq!(e.requests[0]["only_local"], false);
@@ -316,6 +335,67 @@ mod tests {
     }
 
     #[test]
+    fn successful_offscreen_upload_is_visible_in_transfers_without_exposing_a_path() {
+        let mut e = setup(&private());
+        e.command(&command());
+        answer(&mut e, "getChat", private());
+        answer(
+            &mut e,
+            "canSendMessageToUser",
+            json!({"@type":"canSendMessageToUserResultOk"}),
+        );
+        answer(
+            &mut e,
+            "sendMessage",
+            json!({"@type":"message","id":400,"chat_id":43,"is_outgoing":true,
+            "sender_id":{"@type":"messageSenderUser","user_id":8},
+            "content":{"@type":"messageDocument","document":{"document":{"id":91,"size":1048576}}},
+            "sending_state":{"@type":"messageSendingStatePending"}}),
+        );
+        assert!(e
+            .events
+            .iter()
+            .any(|v| v["event"] == "notice" && !v.to_string().contains(FILE)));
+        e.command(&json!({"cmd":"transfers","ticket":52,"action":"list"}));
+        let row = &e.events.last().unwrap()["items"][0];
+        assert_eq!(row["upload"], true);
+        assert_eq!(row["kind"], "document");
+        assert_eq!(row["title"], "Chosen");
+        assert!(!row.to_string().contains(FILE));
+    }
+
+    #[test]
+    fn offscreen_refusal_and_preflight_timeout_report_failure_without_leaking_details() {
+        for expired in [true, false] {
+            let mut e = setup(&private());
+            e.command(&command());
+            if expired {
+                e.shares.pending.as_mut().unwrap().deadline = Instant::now();
+                e.expire_share();
+                answer(&mut e, "getChat", private());
+            } else {
+                answer(&mut e, "getChat", private());
+                answer(
+                    &mut e,
+                    "canSendMessageToUser",
+                    json!({"@type":"canSendMessageToUserResultOk"}),
+                );
+                answer(
+                    &mut e,
+                    "sendMessage",
+                    json!({"@type":"error","message":FILE}),
+                );
+            }
+            rejected(&e);
+            assert!(e
+                .events
+                .iter()
+                .any(|v| v["event"] == "error" && !v.to_string().contains(FILE)));
+        }
+    }
+
+    #[test]
+
     fn rejects_changed_destination_secret_sender_or_paid_private_messages() {
         for (field, value) in [
             ("id", json!(67)),

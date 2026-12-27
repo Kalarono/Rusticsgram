@@ -135,6 +135,21 @@ public class SharedSourceTest {
         assertEquals(0, opens);
     }
 
+    @Test public void acceptsStandardDocumentIdsAndIgnoresAndroidCaptionCopies() throws Exception {
+        Uri document=Uri.parse("content://external-test/document/primary%3ADownload%2Fpaper.pdf");
+        Intent request=intent().putExtra(Intent.EXTRA_STREAM,document);
+        assertEquals("application/pdf",SharedSource.parse(request).mime);
+        ClipData data=new ClipData("paper",new String[]{"application/pdf"},
+                new ClipData.Item("not a caption",null,null,document));
+        request.setClipData(data);
+        assertEquals("application/pdf",SharedSource.parse(request).mime);
+        assertEquals(0,opens);
+        for(String encoded:new String[]{"primary%3ADownload%2F..%2Frestricted","primary%3ADownload%2F%2Ffile"}){
+            Intent unsafe=intent().putExtra(Intent.EXTRA_STREAM,Uri.parse("content://external-test/document/"+encoded));
+            assertThrows(IOException.class,()->SharedSource.parse(unsafe));
+        }
+    }
+
     @Test public void rejectsWrongMimeAndEmptyOrInvalidContent() throws Exception {
         granted = true;
         providerMime = "image/png";
