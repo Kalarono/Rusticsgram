@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dv_download">Скачать</string>
+    <string name="dv_limited">Показано только начало файла</string>
+    <string name="dv_unreadable">Не удалось прочитать файл как текст</string>
+    <string name="dv_empty">Файл пуст</string>
+    <string name="dv_previous">Предыдущая страница</string>
+    <string name="dv_next">Следующая страница</string>
+    <string name="dv_page">Страница %1$d из %2$d</string>
+    <string name="dv_source">Исходник</string>
+    <string name="dv_error">Файл недоступен. Откройте сообщение ещё раз.</string>
+</resources>

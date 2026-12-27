@@ -635,6 +635,7 @@ final class Conversation {
         }
     }
     boolean mediaOnly(){return mediaOnly!=null;}
+    boolean canReadText(){return !secret;}
     boolean cardsExportAllowed(){return !secret && !protectedContent;}
     boolean canSendPoll(){return allowPoll && host.canAttach(this);}
     boolean canSendSticker(){return allowSticker && editId==0 && host.canAttach(this);}

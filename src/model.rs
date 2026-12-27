@@ -94,7 +94,17 @@ pub fn media(c: &V) -> V {
         "messagePhoto" | "storyContentPhoto" => file_info("photo", photo(&c["photo"])),
         "messageDocument" => {
             let mut info = file_info("document", &c["document"]["document"]);
-            info["name"] = json!(clip(s(&c["document"]["file_name"]), 128));
+            let name = s(&c["document"]["file_name"]);
+            info["name"] = json!(clip(name, 128));
+            if let Some((base, suffix)) = name.rsplit_once('.') {
+                if !base.is_empty() && !base.contains(['/', '\\']) {
+                    if suffix.eq_ignore_ascii_case("txt") {
+                        info["textFormat"] = json!("txt");
+                    } else if suffix.eq_ignore_ascii_case("md") {
+                        info["textFormat"] = json!("md");
+                    }
+                }
+            }
             info
         }
         "messageVoiceNote" => file_info("voice", &c["voice_note"]["voice"]),
@@ -654,6 +664,9 @@ pub fn message(m: &V, sender: &str) -> V {
     crate::engine::albums::annotate(&mut row, m);
     if row["media"]["kind"] == "audio" {
         row["backgroundAudio"] = json!(m["can_be_saved"] == true);
+    }
+    if row["media"]["kind"] == "document" && m["can_be_saved"] == false {
+        row["documentRestricted"] = json!(true);
     }
     if row["media"]["kind"] == "video"
         && row["pending"] != true

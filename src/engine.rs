@@ -502,18 +502,33 @@ impl Engine {
             "offset":0,"limit":limit,"synchronous":true,"@extra":["download",self.media_token,info,max]}));
     }
 
-    fn can_export_document(&self, id: i64, file: &V) -> bool {
-        self.foreground
+    fn current_document(&self, id: i64, file: &V) -> Option<&V> {
+        let row = self.history.rows.get(&id)?;
+        (self.foreground
             && self.auth == "Ready"
-            && self.export_allowed()
+            && self
+                .chats
+                .get(&self.chat)
+                .is_some_and(|chat| n(&chat["secret"]) == 0)
             && n(file) > 0
-            && self.history.rows.get(&id).is_some_and(|row| {
-                row["media"]["kind"] == "document"
-                    && row["media"]["file"] == *file
-                    && row["timed"] != true
-                    && row["ephemeral"] != true
-                    && row["pending"] != true
-            })
+            && row["media"]["kind"] == "document"
+            && row["media"]["file"] == *file
+            && row["timed"] != true
+            && row["ephemeral"] != true
+            && row["pending"] != true)
+            .then_some(row)
+    }
+
+    fn can_preview_document(&self, id: i64, file: &V) -> bool {
+        self.current_document(id, file)
+            .is_some_and(|row| matches!(s(&row["media"]["textFormat"]), "txt" | "md"))
+    }
+
+    fn can_export_document(&self, id: i64, file: &V) -> bool {
+        self.export_allowed()
+            && self
+                .current_document(id, file)
+                .is_some_and(|row| row["documentRestricted"] != true)
     }
 
     fn download(&mut self, mut info: V, mut source: V) {
@@ -539,7 +554,7 @@ impl Engine {
             source["topic"] = json!(self.topic_id());
         }
         info["source"] = source;
-        let tracked = self.track_viewer(&info);
+        let tracked = info["source"]["canSave"] != false && self.track_viewer(&info);
         self.request_media_file(&info, limit, max);
         self.events
             .push(json!({"event":"loading","transfers":tracked}));
@@ -1199,7 +1214,7 @@ impl Engine {
                 if let Some(row)=self.history.rows.get(&id) {
                     if row["ephemeral"] == true || row["timed"] == true {return;}
                     if row["media"]["kind"]=="document" {
-                        if !self.can_export_document(id, &row["media"]["file"]) {
+                        if !self.can_export_document(id, &row["media"]["file"]) && !self.can_preview_document(id, &row["media"]["file"]) {
                             self.error(tr!("Сохранение этого файла недоступно", "Saving this file is unavailable"));
                             return;
                         }
