@@ -155,6 +155,68 @@ public class RowAccessibilityTest {
         }
     }
 
+    private static int action(TextView view,String label){
+        AccessibilityNodeInfo node=view.createAccessibilityNodeInfo();
+        try {
+            for(AccessibilityNodeInfo.AccessibilityAction action:node.getActionList())
+                if(label.contentEquals(String.valueOf(action.getLabel())))return action.getId();
+            return 0;
+        } finally {node.recycle();}
+    }
+
+    @Test @Config(sdk={23,34}) public void messageLinksRequireConfirmationAndDoNotBypassSpoilers(){
+        try(ActivityController<ScreenTest.OfflineActivity> controller=Robolectric.buildActivity(ScreenTest.OfflineActivity.class).setup()){
+            ScreenTest.OfflineActivity host=controller.get();
+            Ui ui=new Ui(host);
+            Ui.Rows rows=ui.new Rows(true);
+            JSONArray links=new JSONArray().put(obj("offset",0,"length",4,
+                    "type",obj("@type","textEntityTypeTextUrl","url","https://example.org")));
+            rows.set(new JSONArray()
+                    .put(obj("id",1,"text","Сайт","spoiler",true,"entities",new JSONArray().put(links.opt(0))
+                            .put(obj("offset",0,"length",4,"type",obj("@type","textEntityTypeSpoiler")))))
+                    .put(obj("id",2,"text","Сайт","timed",true,"entities",links))
+                    .put(obj("id",3,"text","Текст")));
+            FrameLayout parent=new FrameLayout(host);
+            View row=rows.getView(0,null,parent);
+            TextView target=textViewWith(row,"Сайт");
+            assertEquals(0,action(target,"Ссылки"));
+            assertTrue(target.performAccessibilityAction(action(target,"Показать скрытый текст"),null));
+            int open=action(target,"Ссылки");
+            assertNotEquals(0,open);
+            assertTrue(target.performAccessibilityAction(open,null));
+            android.app.AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+            assertNotNull(textViewWith(dialog.getWindow().getDecorView(),"https://example.org"));
+            assertNull(org.robolectric.shadow.api.Shadow.<org.robolectric.shadows.ShadowActivity>extract(host).getNextStartedActivity());
+            dialog.dismiss();
+            for(int i=1;i<3;i++){
+                assertSame(row,rows.getView(i,row,parent));
+                assertEquals(0,action(target,"Ссылки"));
+                assertFalse(target.performAccessibilityAction(open,null));
+            }
+        }
+    }
+
+    @Test public void disappearingQuotesDoNotRestoreLinksWhenSplitIntoSegments(){
+        try(ActivityController<ScreenTest.OfflineActivity> controller=Robolectric.buildActivity(ScreenTest.OfflineActivity.class).setup()){
+            ScreenTest.OfflineActivity host=controller.get();
+            Ui ui=new Ui(host);
+            Ui.Rows rows=ui.new Rows(true);
+            JSONArray links=new JSONArray().put(obj("offset",0,"length",4,
+                    "type",obj("@type","textEntityTypeTextUrl","url","https://example.org")));
+            JSONArray entities=new JSONArray().put(links.opt(0)).put(obj("offset",0,"length",4,
+                    "type",obj("@type","textEntityTypeExpandableBlockQuote")));
+            rows.set(new JSONArray().put(obj("id",3,"timed",true,"text","Сайт","entities",entities,
+                    "reply",obj("quote",obj("text","Блог","entities",links)))));
+            View row=rows.getView(0,null,new FrameLayout(host));
+            for(String label:new String[]{"Сайт","Блог"}){
+                TextView view=textViewWith(row,label);
+                assertNotNull(view);
+                assertEquals(0,action(view,"Ссылки"));
+            }
+            assertFalse(rows.tap(row));
+        }
+    }
+
     @Test public void spoilerTextIsAbsentFromAccessibilityNodesUntilRevealed() {
         ActivityController<ScreenTest.OfflineActivity> controller=Robolectric.buildActivity(ScreenTest.OfflineActivity.class).setup();
         ScreenTest.OfflineActivity activity=controller.get();

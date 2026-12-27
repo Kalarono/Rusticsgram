@@ -28,7 +28,7 @@ import static org.robolectric.util.ReflectionHelpers.ClassParameter.from;
 @Config(sdk=34, qualifiers="w320dp-h640dp-mdpi")
 public class MessageActionsTest {
     public static class Host extends ScreenTest.OfflineActivity {
-        JSONObject pin, media, jump, selection, chooserRequest;
+        JSONObject pin, media, jump, selection, chooserRequest, openedMedia;
         String notice;
         boolean connected;
         @Override void connect(){
@@ -42,6 +42,7 @@ public class MessageActionsTest {
             else if(command.equals("selection"))selection=obj(fields);
             else if(command.equals("recipientsSearch"))chooserRequest=obj(fields);
             else if(command.equals("sharedMedia"))media=obj(fields);
+            else if(command.equals("media"))openedMedia=obj(fields);
             else if(command.equals("sharedMediaJump"))jump=obj(fields);
             else super.cmd(command,fields);
         }
@@ -126,6 +127,57 @@ public class MessageActionsTest {
     private void tapMessage(int position){
         View row=list.getAdapter().getView(position,null,list);
         list.performItemClick(row,position,list.getItemIdAtPosition(position));
+    }
+
+    @Test public void enterLetsTheReaderChooseAVisibleLinkBeforeConfirmingItsAddress(){
+        JSONArray links=new JSONArray();
+        for(int i=0;i<3;i++)links.put(obj("offset",i*4,"length",3,"type",
+                obj("@type","textEntityTypeTextUrl","url","https://example.org/"+i)));
+        links.put(obj("offset",8,"length",3,"type",obj("@type","textEntityTypeSpoiler")));
+        history(4,new JSONArray().put(obj("id",1,"text","one two hid","entities",links)));
+        ShadowLooper.idleMainLooper();
+        assertTrue(list.requestFocusFromTouch());
+        list.setSelection(1);
+        ShadowLooper.idleMainLooper();
+        assertNotNull(list.getSelectedView());
+        int enter=android.view.KeyEvent.KEYCODE_ENTER;
+        list.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,enter));
+        list.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,enter));
+        ShadowLooper.idleMainLooper();
+        AlertDialog choices=ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(choices);
+        assertNotNull(choices.getListView());
+        assertEquals(2,choices.getListView().getCount());
+        choose("two");
+        AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(find(dialog.getWindow().getDecorView(),"https://example.org/1"));
+        org.robolectric.shadows.ShadowActivity activity=Shadow.extract(host);
+        assertNull(activity.getNextStartedActivity());
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertEquals("https://example.org/1",activity.getNextStartedActivity().getDataString());
+    }
+
+    @Test public void captionLinksKeepAnAttachmentActionOnlyForTheCurrentMessage(){
+        JSONArray messages=new JSONArray().put(obj("id",42,"text","link","media",obj("kind","audio"),
+                "entities",new JSONArray().put(obj("offset",0,"length",4,
+                "type",obj("@type","textEntityTypeTextUrl","url","https://example.org")))));
+        history(4,messages);
+        tapMessage(1);
+        AlertDialog choices=ShadowAlertDialog.getLatestAlertDialog();
+        assertNull(host.openedMedia);
+        assertEquals("Открыть сообщение",choices.getButton(AlertDialog.BUTTON_NEUTRAL).getText().toString());
+        choices.getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
+        ShadowLooper.idleMainLooper();
+        assertEquals(42,host.openedMedia.optLong("id"));
+        assertTrue(host.openedMedia.optBoolean("playlist"));
+        host.openedMedia=null;
+        tapMessage(1);
+        AlertDialog previous=ShadowAlertDialog.getLatestAlertDialog();
+        history(5,messages);
+        previous.getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
+        ShadowLooper.idleMainLooper();
+        assertNull(host.openedMedia);
     }
 
     private void selectPair(){

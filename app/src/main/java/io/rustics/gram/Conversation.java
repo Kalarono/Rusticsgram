@@ -145,11 +145,17 @@ final class Conversation {
         if(!secret)rows.openReactions=this::chooseReaction;
         if(channel)rows.openComments=post->host.comments(id,post);
         list.setAdapter(rows);
-        list.setOnTouchListener((v,e)->{rows.captureTap(e);return false;});
+        rows.bindInput(list);
         list.setOnItemClickListener((parent,v,pos,key)->{
             JSONObject row=rows.getItem(pos-1);
             if(selection.active()){selection.toggle(row);return;}
-            if(row==null || rows.tap(v))return;
+            if(row==null)return;
+            long gen=generation;
+            boolean attachment=row.has("media") || row.has("card") || row.has("poll");
+            if(rows.tap(v,attachment?()->{
+                if(host.showsConversation(this) && generation==gen && !selection.active()
+                        && rows.getItem(rows.index(row.optLong("id")))==row)openItem(row);
+            }:null))return;
             if(row.optBoolean("ephemeral")){
                 long message=row.optLong("id");
                 if(canShowSecret(message)){
@@ -159,12 +165,7 @@ final class Conversation {
                 }
                 return;
             }
-            if(!row.optBoolean("ad") && MessageCards.open(host,this,row))return;
-            if(!row.optBoolean("ad") && Polls.open(host,this,row))return;
-            JSONObject media=row.optJSONObject("media");
-            if(!row.optBoolean("ad") && media!=null)
-                host.cmd("media","id",row.optLong("id"),"chat",id,"generation",generation,
-                    "playlist","audio".equals(media.optString("kind")));
+            openItem(row);
         });
         list.setOnItemLongClickListener((parent,v,pos,key)->{
             JSONObject item=rows.getItem(pos-1);
@@ -293,6 +294,13 @@ final class Conversation {
         String[] result=new String[actions.length];
         for(int i=0;i<actions.length;i++)result[i]=Texts.get(actions[i].label);
         return result;
+    }
+
+    private void openItem(JSONObject row){
+        if(row.optBoolean("ad") || MessageCards.open(host,this,row) || Polls.open(host,this,row))return;
+        JSONObject media=row.optJSONObject("media");
+        if(media!=null)host.cmd("media","id",row.optLong("id"),"chat",id,"generation",generation,
+                "playlist","audio".equals(media.optString("kind")));
     }
 
     private void chatMenu(){
