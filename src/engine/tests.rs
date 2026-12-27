@@ -535,6 +535,9 @@ fn add(e: &mut Engine, id: i64, order: i64) {
 }
 mod auto_download;
 mod cache;
+mod proxy_list;
+mod secret_media;
+mod sign_in;
 
 fn active() -> Engine {
     let mut e = Engine::new(&json!({"dir":"account-1","api":42,"hash":"private","key":"key"}));
@@ -888,7 +891,9 @@ fn visible_receipts_only_when_active_and_no_self_destruct_download() {
     temp["content"] = json!({"@type":"messageVoiceNote","voice_note":{"voice":{"id":123}}});
     post(&mut e, temp);
     post(&mut e, msg(77, 8));
-    e.command(&json!({"cmd":"media","id":9}));
+    e.command(
+        &json!({"cmd":"media","id":9,"chat":e.chat,"generation":e.generation,"topic":e.topic_id()}),
+    );
     assert!(e.requests.iter().all(|v| ty(v) != "downloadFile"));
     e.command(&json!({"cmd":"foreground","active":false}));
     let seen = json!({"cmd":"seen","chat":77,"ids":[8,9,10]});
@@ -923,7 +928,9 @@ fn rejected_text_always_releases_the_matching_composer() {
     }
     assert!(e.requests.is_empty());
     e.command(&json!({"cmd":"text","chat":77,"text":"Повтор","token":49}));
-    assert_eq!(e.requests[0]["@extra"], json!(["text", 77, 49]));
+    assert_eq!(e.requests[0]["@extra"][0], "text");
+    assert_eq!(e.requests[0]["@extra"][1], 77);
+    assert_eq!(e.requests[0]["@extra"][2], 49);
     state(&mut e, "Closing");
     e.flush();
     e.command(&json!({"cmd":"text","chat":77,"text":"Поздно","token":50}));
@@ -1005,8 +1012,10 @@ fn pinned_search_and_message_actions_follow_the_selected_topic() {
     e.requests.clear();
     e.events.clear();
     for req in [pin, copy] {
-        e.update(&json!({"@type":"messageProperties","can_be_copied":true,
-            "can_be_pinned":true,"@extra":req["@extra"]}));
+        e.update(
+            &json!({"@type":"messageProperties","can_be_copied":true,"can_be_saved":true,
+            "can_be_pinned":true,"@extra":req["@extra"]}),
+        );
     }
     assert!(e.requests.is_empty());
     assert!(e.events.is_empty());
@@ -1617,7 +1626,7 @@ fn animations_download_only_on_tap_with_a_bound_and_a_separate_caption() {
         post(&mut e, m);
         e.flush();
         assert!(!e.requests.iter().any(|r| ty(r) == "downloadFile"));
-        e.command(&json!({"cmd":"media","id":42}));
+        e.command(&json!({"cmd":"media","id":42,"chat":e.chat,"generation":e.generation,"topic":e.topic_id()}));
         let req = e.requests.last().expect("GIF tap should start a download");
         assert_eq!(ty(req), "downloadFile");
         assert_eq!(req["file_id"], 12);
@@ -1660,7 +1669,7 @@ fn animation_does_not_open_after_replacement_or_with_mismatched_downloads() {
         post(&mut e, m);
         e.flush();
         e.requests.clear();
-        e.command(&json!({"cmd":"media","id":42}));
+        e.command(&json!({"cmd":"media","id":42,"chat":e.chat,"generation":e.generation,"topic":e.topic_id()}));
         if matches!(reason, "large_before" | "hidden") {
             assert!(!e.requests.iter().any(|r| ty(r) == "downloadFile"));
             continue;
@@ -1760,7 +1769,9 @@ fn audio_download_propagates_metadata_and_honors_limits_and_spoilers() {
         e.history.rows[&8]["text"],
         "Аудио · Артист — Трек\nОписание"
     );
-    e.command(&json!({"cmd":"media","id":8}));
+    e.command(
+        &json!({"cmd":"media","id":8,"chat":e.chat,"generation":e.generation,"topic":e.topic_id()}),
+    );
     let request = e.requests.last().unwrap();
     assert_eq!(ty(request), "downloadFile");
     assert_eq!(request["limit"], 64 * 1024 * 1024);
@@ -1775,7 +1786,9 @@ fn audio_download_propagates_metadata_and_honors_limits_and_spoilers() {
         {"offset":0,"length":8,"type":{"@type":"textEntityTypeSpoiler"}}
     ]);
     post(&mut e, track.clone());
-    e.command(&json!({"cmd":"media","id":9}));
+    e.command(
+        &json!({"cmd":"media","id":9,"chat":e.chat,"generation":e.generation,"topic":e.topic_id()}),
+    );
     let request = e.requests.last().unwrap();
     assert_eq!(ty(request), "downloadFile");
     assert_eq!(request["@extra"][2]["source"]["caption"], "");
@@ -1784,7 +1797,7 @@ fn audio_download_propagates_metadata_and_honors_limits_and_spoilers() {
     track["content"]["audio"]["audio"]["size"] = json!(64 * 1024 * 1024 + 1);
     post(&mut e, track);
     e.requests.clear();
-    e.command(&json!({"cmd":"media","id":10}));
+    e.command(&json!({"cmd":"media","id":10,"chat":e.chat,"generation":e.generation,"topic":e.topic_id()}));
     assert!(!e.requests.iter().any(|v| ty(v) == "downloadFile"));
 }
 
@@ -1796,7 +1809,9 @@ fn document_export_requires_fresh_permission_for_same_file() {
     m["content"] = json!({"@type":"messageDocument","document":{"document":{"id":12,"size":150},"file_name":"report.pdf"}});
     post(&mut e, m);
     e.flush();
-    e.command(&json!({"cmd":"media","id":8}));
+    e.command(
+        &json!({"cmd":"media","id":8,"chat":e.chat,"generation":e.generation,"topic":e.topic_id()}),
+    );
     let check = e.requests.last().unwrap();
     assert_eq!(ty(check), "getMessageProperties");
     let tag = check["@extra"].clone();
@@ -1808,10 +1823,13 @@ fn document_export_requires_fresh_permission_for_same_file() {
     assert_eq!(ty(get), "downloadFile");
     assert_eq!(get["file_id"], 12);
     assert_eq!(get["limit"], 33554432);
-    e.update(&json!({"@type":"file","@extra":get["@extra"],"local":{"is_downloading_completed":true,"path":"/tmp/test"}}));
+    e.update(&json!({"@type":"file","id":12,"@extra":get["@extra"],"local":{"is_downloading_completed":true,"path":"/tmp/test"}}));
     let event = e.flush().pop().unwrap();
     assert_eq!(event["source"]["name"], "report.pdf");
-    e.command(&json!({"cmd":"export","id":8,"file":12,"chat":77,"ticket":567}));
+    e.command(
+        &json!({"cmd":"export","id":8,"file":12,"chat":77,"ticket":567,
+        "generation":event["source"]["generation"],"topic":event["source"]["topic"]}),
+    );
     let second = e.requests.last().unwrap()["@extra"].clone();
     e.update(&json!({"@type":"messageProperties","can_be_saved":true,"@extra":second}));
     assert_eq!(e.flush()[0], json!({"event":"export","ticket":567}));
@@ -1861,11 +1879,38 @@ fn background_start_stays_offline_and_registers_only_selected_endpoint() {
     assert_eq!(ty(&req["device_token"]), "deviceTokenSimplePush");
     assert_eq!(req["device_token"]["endpoint"], "https://host.example/a");
     e.update(&json!({"@type":"pushReceiverId","id":123,"@extra":req["@extra"]}));
-    assert!(e
-        .flush()
-        .contains(&json!({"event":"push","ok":true,"token":"m","revision":null})));
+    assert!(e.flush().contains(
+        &json!({"event":"push","ok":true,"retryable":false,"token":"m","revision":null})
+    ));
     e.command(&json!({"cmd":"push","value":""}));
     assert_eq!(e.requests.last().unwrap()["device_token"]["endpoint"], "");
+}
+#[test]
+fn push_registration_retries_rate_limits_and_server_errors() {
+    let mut e = active();
+    let command = json!({"cmd":"push","value":"https://host.example/a","token":"token","revision":"revision"});
+    for (code, retryable) in [
+        (500, true),
+        (502, true),
+        (400, false),
+        (401, false),
+        (403, false),
+        (429, true),
+    ] {
+        e.command(&command);
+        let tag = e.requests.last().unwrap()["@extra"].clone();
+        e.update(&json!({"@type":"error","code":code,"message":"synthetic","@extra":tag}));
+        assert_eq!(e.flush()[0]["retryable"], retryable, "error {code}");
+    }
+    e.command(&command);
+    let tag = e.requests.last().unwrap()["@extra"].clone();
+    e.update(
+        &json!({"@type":"error","code":429,"message":"Too Many Requests: retry after 90",
+        "@extra":tag}),
+    );
+    let response = e.flush().pop().unwrap();
+    assert_eq!(response["retryAfter"], 90);
+    assert!(!response.to_string().contains("Too Many Requests"));
 }
 #[test]
 fn deletion_checks_permissions_again_and_ignores_stale_chat() {
@@ -1919,9 +1964,13 @@ fn closing_window_releases_open_chat_and_copy_checks_permissions() {
     let req = e.requests.last().unwrap();
     assert_eq!(ty(req), "getMessageProperties");
     let tag = req["@extra"].clone();
-    e.update(&json!({"@type":"messageProperties","can_be_copied":false,"@extra":tag}));
+    e.update(&json!({"@type":"messageProperties","can_be_copied":false,"can_be_saved":true,"@extra":tag}));
     assert_eq!(e.flush()[0]["event"], "error");
-    e.update(&json!({"@type":"messageProperties","can_be_copied":true,"@extra":tag}));
+    e.update(&json!({"@type":"messageProperties","can_be_copied":true,"can_be_saved":false,"@extra":tag}));
+    assert_eq!(e.flush()[0]["event"], "error");
+    e.update(
+        &json!({"@type":"messageProperties","can_be_copied":true,"can_be_saved":true,"@extra":tag}),
+    );
     assert_eq!(e.flush()[0]["event"], "copied");
     e.requests.clear();
     e.command(&json!({"cmd":"foreground","active":false}));
@@ -1934,7 +1983,7 @@ fn alerts_are_opt_in_background_only_and_never_contain_chat_data() {
     let mut e = active();
     let mut item = json!({"@type":"updateNotificationGroup","notification_group_id":12,"chat_id":55,
       "notification_sound_id":"-1","total_count":2,"type":{"@type":"notificationGroupTypeMessages"},
-      "added_notifications":[{"is_silent":false,"type":{"@type":"notificationTypeNewMessage","message":msg(55,123)}}]});
+      "added_notifications":[{"id":100,"is_silent":false,"type":{"@type":"notificationTypeNewMessage","message":msg(55,123)}}]});
     e.command(&json!({"cmd":"foreground","active":false}));
     e.update(&item);
     assert!(e.flush().is_empty());
@@ -1945,7 +1994,9 @@ fn alerts_are_opt_in_background_only_and_never_contain_chat_data() {
     e.update(&item);
     assert_eq!(
         e.flush(),
-        vec![json!({"event":"alert","group":12,"count":2,"silent":false,"added":true})]
+        vec![
+            json!({"event":"alert","group":12,"count":2,"silent":false,"added":true,"ids":[100],"audibleIds":[100]})
+        ]
     );
     item["added_notifications"][0]["is_silent"] = json!(true);
     e.update(&item);
@@ -1957,6 +2008,26 @@ fn alerts_are_opt_in_background_only_and_never_contain_chat_data() {
     e.command(&json!({"cmd":"foreground","active":true}));
     e.update(&item);
     assert!(e.flush().is_empty());
+}
+#[test]
+fn alert_events_identify_only_new_message_notifications_without_chat_data() {
+    let mut e = active();
+    e.command(&json!({"cmd":"foreground","active":false}));
+    e.command(&json!({"cmd":"alerts","enabled":true}));
+    let mut item = json!({"@type":"updateNotificationGroup","notification_group_id":12,"chat_id":55,
+        "notification_sound_id":"-1","total_count":1,"type":{"@type":"notificationGroupTypeMessages"},
+        "added_notifications":[{"id":101,"is_silent":false,"type":{"@type":"notificationTypeNewMessage","message":msg(55,123)}},
+            {"id":102,"is_silent":false,"type":{"@type":"notificationTypeNewCall"}}]});
+    e.update(&item);
+    assert_eq!(
+        e.flush(),
+        vec![
+            json!({"event":"alert","group":12,"count":1,"silent":false,"added":true,"ids":[101],"audibleIds":[101]})
+        ]
+    );
+    item["added_notifications"][0]["id"] = json!(103);
+    e.update(&item);
+    assert_eq!(e.flush()[0]["ids"], json!([103]));
 }
 #[test]
 fn restart_rebinds_queued_uploads_and_only_sweeps_unclaimed_old_copies() {
@@ -2199,7 +2270,7 @@ fn sticker_download_is_explicit_and_cancel_ignores_late_completion() {
     m["content"] = json!({"@type":"messageSticker","sticker":{"format":{"@type":"stickerFormatTgs"},"sticker":{"id":20,"size":65536}}});
     post(&mut e, m);
     assert!(e.requests.iter().all(|v| ty(v) != "downloadFile"));
-    e.command(&json!({"cmd":"media","id":19}));
+    e.command(&json!({"cmd":"media","id":19,"chat":e.chat,"generation":e.generation,"topic":e.topic_id()}));
     let tag = e.requests.last().unwrap()["@extra"].clone();
     assert_eq!(tag[2]["kind"], "tgs");
     e.command(&json!({"cmd":"cancel"}));
@@ -2250,7 +2321,7 @@ fn reject_cross_chat_actions_and_oversized_downloads() {
     m["content"] =
         json!({"@type":"messageVideo","video":{"video":{"id":7,"expected_size":100_000_000}}});
     post(&mut e, m);
-    e.command(&json!({"cmd":"media","id":10}));
+    e.command(&json!({"cmd":"media","id":10,"chat":e.chat,"generation":e.generation,"topic":e.topic_id()}));
     assert!(e.requests.is_empty());
     assert_eq!(e.flush()[0]["event"], "error");
 }
@@ -2388,6 +2459,139 @@ fn inline_keyboard_is_bounded_and_replaced_on_edit() {
 }
 
 #[test]
+fn bot_copy_button_waits_for_current_message_permissions() {
+    let mut e = active();
+    open(&mut e, 77);
+    let mut message = msg(77, 42);
+    message["can_be_saved"] = json!(false);
+    message["reply_markup"] = json!({"@type":"replyMarkupInlineKeyboard","rows":[[
+        {"text":"Код","type":{"@type":"inlineKeyboardButtonTypeCopyText","text":"private code"}}
+    ]]});
+    post(&mut e, message);
+    e.flush();
+    let click = json!({"cmd":"inlineButton","chat":77,"id":42,"generation":e.generation,
+        "row":0,"column":0,"button":e.history.rows[&42]["inlineKeyboard"][0][0]});
+    let request = |e: &mut Engine| {
+        e.requests.clear();
+        e.command(&click);
+        assert!(!e.flush().iter().any(|ev| ev["copy"].is_string()));
+        let query = e.requests.last().unwrap();
+        assert_eq!(ty(query), "getMessageProperties");
+        assert_eq!(query["chat_id"], 77);
+        assert_eq!(query["message_id"], 42);
+        assert!(!query.to_string().contains("private code"));
+        query["@extra"].clone()
+    };
+    for mut reply in [
+        json!({"@type":"messageProperties","can_be_saved":false}),
+        json!({"@type":"messageProperties","can_be_saved":true,"has_protected_content_by_other_user":true}),
+        json!({"@type":"messageProperties"}),
+        json!({"@type":"error","code":400}),
+    ] {
+        reply["@extra"] = request(&mut e);
+        e.update(&reply);
+        let events = e.flush();
+        assert!(events.iter().any(|ev| ev["event"] == "error"));
+        assert!(!events.iter().any(|ev| ev["copy"].is_string()));
+    }
+    let allowed = |tag: V| json!({"@type":"messageProperties","can_be_saved":true,"@extra":tag});
+    let old = request(&mut e);
+    let latest = request(&mut e);
+    e.update(&allowed(old));
+    assert!(!e.flush().iter().any(|ev| ev["copy"].is_string()));
+    e.update(&json!({"@type":"messageProperties","can_be_saved":false,"@extra":latest}));
+    assert!(e.flush().iter().any(|ev| ev["event"] == "error"));
+    let paused = request(&mut e);
+    e.command(&json!({"cmd":"foreground","active":false}));
+    e.command(&json!({"cmd":"foreground","active":true}));
+    e.update(&allowed(paused));
+    assert!(!e.flush().iter().any(|ev| ev["copy"].is_string()));
+    let edited = request(&mut e);
+    e.update(&json!({"@type":"updateMessageEdited","chat_id":77,"message_id":42}));
+    e.update(&allowed(edited));
+    assert!(!e.flush().iter().any(|ev| ev["copy"].is_string()));
+}
+
+#[test]
+fn bot_copy_button_stops_when_the_chat_becomes_protected() {
+    let mut e = active();
+    let generation = open(&mut e, 77)[1].clone();
+    let mut message = msg(77, 42);
+    message["reply_markup"] = json!({"@type":"replyMarkupInlineKeyboard","rows":[[
+        {"text":"Код","type":{"@type":"inlineKeyboardButtonTypeCopyText","text":"button value"}}
+    ]]});
+    post(&mut e, message);
+    e.flush();
+    let click = json!({"cmd":"inlineButton","chat":77,"id":42,"generation":generation,
+        "row":0,"column":0,"button":{"text":"Код","type":"inlineKeyboardButtonTypeCopyText",
+        "value":"button value"}});
+    let queue = |e: &mut Engine| {
+        e.requests.clear();
+        e.command(&click);
+        let req = e.requests.last().unwrap();
+        assert_eq!(ty(req), "getMessageProperties");
+        e.update(&json!({"@type":"messageProperties","can_be_saved":true,"@extra":req["@extra"]}));
+    };
+    queue(&mut e);
+    assert!(e.flush().iter().any(|e| e["copy"] == "button value"));
+    queue(&mut e);
+    e.update(
+        &json!({"@type":"updateChatHasProtectedContent","chat_id":77,"has_protected_content":true}),
+    );
+    assert!(!e.flush().iter().any(|e| e.get("copy").is_some()));
+    e.requests.clear();
+    e.command(&click);
+    assert!(e.requests.is_empty());
+    assert!(!e.flush().iter().any(|e| e.get("copy").is_some()));
+    e.update(&json!({"@type":"updateChatHasProtectedContent","chat_id":77,"has_protected_content":false}));
+    queue(&mut e);
+    e.update(&json!({"@type":"updateMessageEdited","chat_id":77,"message_id":42}));
+    assert!(!e.flush().iter().any(|e| e.get("copy").is_some()));
+}
+
+#[test]
+fn inline_urls_identify_the_button_and_drop_replaced_callbacks() {
+    let mut e = active();
+    open(&mut e, 77);
+    let mut message = msg(77, 42);
+    message["reply_markup"] = json!({"@type":"replyMarkupInlineKeyboard","rows":[[
+        {"text":"Кнопка","type":{"@type":"inlineKeyboardButtonTypeCallback","data":"YWJj"}},
+        {"text":"Сайт","type":{"@type":"inlineKeyboardButtonTypeUrl","url":"https://example.org"}}
+    ]]});
+    post(&mut e, message);
+    e.flush();
+    let buttons = e.history.rows[&42]["inlineKeyboard"][0].clone();
+    let click = |col: usize| {
+        json!({"cmd":"inlineButton","chat":77,"id":42,"generation":e.generation,
+        "row":0,"column":col,"button":buttons[col]})
+    };
+    let url = click(1);
+    let callback = click(0);
+    e.command(&url);
+    assert!(e
+        .flush()
+        .iter()
+        .any(|event| event["event"] == "inlineAnswer"
+            && event["source"] == json!({"id":42,"row":0,"column":1,"button":buttons[1]})));
+    e.command(&callback);
+    let extra = e.requests.last().unwrap()["@extra"].clone();
+    e.update(&json!({"@type":"callbackQueryAnswer","url":"https://example.org/1","@extra":extra}));
+    assert!(e
+        .flush()
+        .iter()
+        .any(|event| event["source"] == json!({"id":42,"row":0,"column":0,"button":buttons[0]})));
+    e.command(&callback);
+    let extra = e.requests.last().unwrap()["@extra"].clone();
+    e.history.rows.get_mut(&42).unwrap()["inlineKeyboard"] = json!([]);
+    e.update(&json!({"@type":"callbackQueryAnswer","url":"https://example.org/2","@extra":extra}));
+    assert!(!e
+        .flush()
+        .iter()
+        .any(|event| event["event"] == "inlineAnswer"));
+    assert!(e.inline_pending.is_none());
+}
+
+#[test]
 fn inline_callback_uses_current_button_and_ignores_stale_chat() {
     let mut e = active();
     open(&mut e, 77);
@@ -2429,7 +2633,7 @@ fn inline_callback_uses_current_button_and_ignores_stale_chat() {
         .iter()
         .any(|event| event["event"] == "inlineAnswer"));
     assert_eq!(
-        e.inline_pending.map(|(_, _, serial)| serial),
+        e.inline_pending.as_ref().map(|pending| pending.serial),
         request["@extra"][5].as_u64()
     );
     e.command(&json!({"cmd":"open","id":55}));
@@ -2462,4 +2666,884 @@ fn archiving_and_restoring_waits_for_server_positions() {
     assert!(e.requests.is_empty());
     e.command(&json!({"cmd":"archiveChat","id":77,"restore":true}));
     assert_eq!(ty(&e.requests.last().unwrap()["chat_list"]), "chatListMain");
+}
+
+#[test]
+fn document_export_rejects_protected_message_properties() {
+    let mut e = active();
+    let generation = open(&mut e, 77)[1].clone();
+    let mut m = msg(77, 8);
+    m["content"] = json!({"@type":"messageDocument","document":{"document":{"id":12,"size":150},"file_name":"report.pdf"}});
+    post(&mut e, m);
+    e.flush();
+    e.command(
+        &json!({"cmd":"export","id":8,"file":12,"chat":77,"ticket":567,"generation":generation}),
+    );
+    assert_eq!(ty(e.requests.last().unwrap()), "getMessageProperties");
+    let tag = e.requests.last().unwrap()["@extra"].clone();
+    e.update(&json!({"@type":"messageProperties","can_be_saved":true,
+        "has_protected_content_by_other_user":true,"@extra":tag}));
+    assert!(!e.flush().iter().any(|event| event["event"] == "export"));
+}
+
+#[test]
+fn document_export_rechecks_chat_and_message_protection() {
+    let mut leaked = Vec::new();
+    for protection in ["chat", "secret", "timed", "ephemeral", "pending"] {
+        let mut e = active();
+        if protection == "secret" {
+            e.update(
+                &json!({"@type":"updateNewChat","chat":{"id":77,"title":"Secret",
+                "type":{"@type":"chatTypeSecret","secret_chat_id":9,"user_id":42}}}),
+            );
+        }
+        let generation = open(&mut e, 77)[1].clone();
+        let mut m = msg(77, 8);
+        m["content"] = json!({"@type":"messageDocument","document":{"document":{"id":12,"size":150},"file_name":"report.pdf"}});
+        match protection {
+            "timed" => {
+                m["self_destruct_type"] =
+                    json!({"@type":"messageSelfDestructTypeTimer","self_destruct_time":10})
+            }
+            "ephemeral" => m["ephemeral_content"] = json!({"@type":"ephemeralMessageContent"}),
+            "pending" => m["sending_state"] = json!({"@type":"messageSendingStatePending"}),
+            _ => {}
+        }
+        post(&mut e, m);
+        e.flush();
+        let before = e.requests.len();
+        e.command(&json!({"cmd":"export","id":8,"file":12,"chat":77,"ticket":567,"generation":generation}));
+        if e.requests.len() > before {
+            let tag = e.requests.last().unwrap()["@extra"].clone();
+            if protection == "chat" {
+                e.update(&json!({"@type":"updateChatHasProtectedContent","chat_id":77,"has_protected_content":true}));
+            }
+            e.update(&json!({"@type":"messageProperties","can_be_saved":true,"@extra":tag}));
+        }
+        if e.flush().iter().any(|event| event["event"] == "export") {
+            leaked.push(protection);
+        }
+    }
+    assert!(leaked.is_empty(), "exported {leaked:?}");
+}
+
+#[test]
+fn history_from_previous_authorization_is_not_rendered() {
+    let mut e = active();
+    let history = open(&mut e, 77);
+    e.flush();
+    state(&mut e, "LoggingOut");
+    e.flush();
+    e.update(&json!({"@type":"messages","messages":[msg(77, 8)],"@extra":history}));
+    assert!(!e.flush().iter().any(|event| event["event"] == "history"));
+}
+
+#[test]
+fn send_reply_from_an_earlier_visit_does_not_change_the_current_screen() {
+    let mut e = active();
+    open(&mut e, 77);
+    e.command(&json!({"cmd":"text","chat":77,"text":"first","token":1}));
+    let sent = e.requests.last().unwrap()["@extra"].clone();
+    open(&mut e, 55);
+    open(&mut e, 77);
+    e.flush();
+    let mut result = msg(77, 80);
+    result["@extra"] = sent;
+    e.update(&result);
+    let events = e.flush();
+    assert!(events
+        .iter()
+        .any(|event| event["event"] == "sent" && event["token"] == 1));
+    assert!(!events.iter().any(|event| event["event"] == "history"
+        && array(&event["items"]).iter().any(|row| row["id"] == 80)));
+}
+
+#[test]
+fn stale_composition_cannot_send_after_returning_to_the_same_chat() {
+    let mut e = active();
+    let history = open(&mut e, 77);
+    let generation = history[1].clone();
+    open(&mut e, 55);
+    open(&mut e, 77);
+    e.requests.clear();
+    e.command(&json!({"cmd":"text","chat":77,"generation":generation,"text":"old","token":1}));
+    e.command(&json!({"cmd":"file","chat":77,"generation":generation,"file":"old.pdf"}));
+    assert!(!e
+        .requests
+        .iter()
+        .any(|request| ty(request) == "sendMessage"));
+    assert!(e
+        .flush()
+        .iter()
+        .any(|event| event["event"] == "cleanup" && event["path"] == "old.pdf"));
+}
+
+#[test]
+fn returned_document_picker_cannot_reauthorize_an_older_visit() {
+    let mut e = active();
+    let generation = open(&mut e, 77)[1].clone();
+    open(&mut e, 55);
+    let current = open(&mut e, 77)[1].clone();
+    let mut m = msg(77, 8);
+    m["content"] = json!({"@type":"messageDocument","document":{"document":{"id":12,"size":150},"file_name":"report.pdf"}});
+    post(&mut e, m);
+    e.requests.clear();
+    for (generation, topic) in [(generation, 0), (current.clone(), 42)] {
+        e.command(
+            &json!({"cmd":"export","chat":77,"id":8,"file":12,"ticket":1,
+                          "generation":generation,"topic":topic}),
+        );
+        assert!(e.requests.is_empty());
+    }
+    e.command(
+        &json!({"cmd":"export","chat":77,"id":8,"file":12,"ticket":2,
+                      "generation":current,"topic":0}),
+    );
+    assert_eq!(ty(e.requests.last().unwrap()), "getMessageProperties");
+}
+
+#[test]
+fn document_download_does_not_open_after_chat_becomes_protected() {
+    let mut e = active();
+    open(&mut e, 77);
+    let mut m = msg(77, 8);
+    m["content"] = json!({"@type":"messageDocument","document":{"document":{"id":12,"size":150},"file_name":"report.pdf"}});
+    post(&mut e, m);
+    e.flush();
+    e.command(&json!({"cmd":"media","id":8,"chat":77,"generation":e.generation}));
+    assert_eq!(ty(e.requests.last().unwrap()), "getMessageProperties");
+    let check = e.requests.last().unwrap()["@extra"].clone();
+    e.update(&json!({"@type":"messageProperties","can_be_saved":true,"@extra":check}));
+    assert_eq!(ty(e.requests.last().unwrap()), "downloadFile");
+    let download = e.requests.last().unwrap()["@extra"].clone();
+    e.update(
+        &json!({"@type":"updateChatHasProtectedContent","chat_id":77,"has_protected_content":true}),
+    );
+    e.update(&json!({"@type":"file","id":12,"@extra":download,
+        "local":{"is_downloading_completed":true,"path":"/tmp/test"}}));
+    let events = e.flush();
+    assert!(!events.iter().any(|event| event["event"] == "media"));
+    assert!(events
+        .iter()
+        .any(|event| event["event"] == "mediaCancelled"));
+}
+
+#[test]
+fn offline_upload_survives_a_late_reply_until_the_terminal_update() {
+    let mut e = active();
+    open(&mut e, 77);
+    e.command(&json!({"cmd":"file","chat":77,"file":"draft.pdf"}));
+    let upload = e.requests.last().unwrap()["@extra"].clone();
+    e.update(&json!({"@type":"updateConnectionState","state":{"@type":"connectionStateWaitingForNetwork"}}));
+    open(&mut e, 55);
+    open(&mut e, 77);
+    e.flush();
+    let mut pending = msg(77, 80);
+    pending["sending_state"] = json!({"@type":"messageSendingStatePending"});
+    pending["@extra"] = upload;
+    e.update(&pending);
+    let events = e.flush();
+    assert!(!events.iter().any(|event| event["event"] == "cleanup"
+        || (event["event"] == "history"
+            && array(&event["items"]).iter().any(|row| row["id"] == 80))));
+    e.update(&json!({"@type":"updateConnectionState","state":{"@type":"connectionStateReady"}}));
+    e.update(
+        &json!({"@type":"updateMessageSendFailed","old_message_id":80,"message":msg(77, 81),
+        "error":{"@type":"error","code":400,"message":"NETWORK"}}),
+    );
+    assert_eq!(
+        e.flush()
+            .iter()
+            .filter(|event| event["event"] == "cleanup" && event["path"] == "draft.pdf")
+            .count(),
+        1
+    );
+    assert_eq!(
+        e.requests
+            .iter()
+            .filter(|request| ty(request) == "sendMessage")
+            .count(),
+        1
+    );
+}
+
+fn open_limited_group(supergroup: bool) -> (Engine, V) {
+    let mut e = active();
+    let kind = if supergroup {
+        json!({"@type":"chatTypeSupergroup","supergroup_id":42,"is_channel":false})
+    } else {
+        json!({"@type":"chatTypeBasicGroup","basic_group_id":42})
+    };
+    e.update(&json!({"@type":"updateNewChat","chat":{"id":77,"type":kind,
+        "permissions":{"can_send_basic_messages":false,"can_send_photos":false,"can_send_documents":true}}}));
+    open(&mut e, 77);
+    let request = if supergroup {
+        "getSupergroup"
+    } else {
+        "getBasicGroup"
+    };
+    let extra = e.requests.iter().find(|r| ty(r) == request).unwrap()["@extra"].clone();
+    e.requests.clear();
+    (e, extra)
+}
+
+fn composer_snapshot(e: &mut Engine) -> V {
+    e.flush()
+        .into_iter()
+        .find(|r| r["event"] == "history")
+        .unwrap()["chat"]
+        .take()
+}
+
+#[test]
+fn composer_exempts_group_administrators_without_changing_the_defaults() {
+    for supergroup in [true, false] {
+        let (mut e, extra) = open_limited_group(supergroup);
+        let mut group = json!({"@type":if supergroup {"supergroup"} else {"basicGroup"},
+            "id":42,"is_channel":false,"is_active":true,
+            "status":{"@type":"chatMemberStatusAdministrator","rights":{}}});
+        let mut answer = group.clone();
+        answer["@extra"] = extra;
+        e.update(&answer);
+        let row = composer_snapshot(&mut e);
+        assert_eq!(row["write"], true);
+        assert!(row["mediaOnly"].is_null() && array(&row["deniedMedia"]).is_empty());
+        assert_eq!(e.chats[&77]["write"], false);
+        e.requests.clear();
+        let photo = json!({"cmd":"photo","chat":77,"generation":e.generation,"file":"local","width":12,"height":10});
+        e.command(&photo);
+        assert_eq!(ty(e.requests.last().unwrap()), "sendMessage");
+        e.requests.clear();
+        e.update(&json!({"@type":"updateChatPermissions","chat_id":77,
+            "permissions":{"can_send_basic_messages":true,"can_send_photos":false}}));
+        assert!(array(&composer_snapshot(&mut e)["deniedMedia"]).is_empty());
+        let update = |g: &V| {
+            if supergroup {
+                json!({"@type":"updateSupergroup","supergroup":g})
+            } else {
+                json!({"@type":"updateBasicGroup","basic_group":g})
+            }
+        };
+        group["status"] = json!({"@type":"chatMemberStatusMember"});
+        e.update(&update(&group));
+        assert_eq!(
+            composer_snapshot(&mut e)["deniedMedia"],
+            json!(["can_send_photos"])
+        );
+        e.command(&photo);
+        assert!(!e.requests.iter().any(|r| ty(r) == "sendMessage"));
+        group["status"] = json!({"@type":"chatMemberStatusCreator","is_member":true});
+        e.update(&update(&group));
+        assert!(array(&composer_snapshot(&mut e)["deniedMedia"]).is_empty());
+        group["status"]["is_member"] = json!(false);
+        e.update(&update(&group));
+        let row = composer_snapshot(&mut e);
+        assert!(row["write"] == false && row["mediaOnly"].is_null());
+    }
+}
+
+#[test]
+fn composer_uses_personal_limits_and_ignores_late_group_lookups() {
+    let (mut e, extra) = open_limited_group(true);
+    let group = json!({"@type":"supergroup","id":42,"is_channel":false,
+        "status":{"@type":"chatMemberStatusRestricted","is_member":true,
+        "permissions":{"can_send_basic_messages":true,"can_send_photos":true,"can_send_documents":false}}});
+    e.update(&json!({"@type":"updateSupergroup","supergroup":group}));
+    e.update(
+        &json!({"@type":"supergroup","@extra":extra,"id":42,"is_channel":false,
+        "status":{"@type":"chatMemberStatusAdministrator"}}),
+    );
+    let row = composer_snapshot(&mut e);
+    assert!(row["write"] == false && row["mediaOnly"].is_null());
+    let info = e
+        .requests
+        .iter()
+        .find(|r| ty(r) == "getSupergroupFullInfo")
+        .unwrap()["@extra"]
+        .clone();
+    e.update(
+        &json!({"@type":"updateSupergroupFullInfo","supergroup_id":42,
+        "supergroup_full_info":{"my_boost_count":2,"unrestrict_boost_count":2}}),
+    );
+    e.update(&json!({"@type":"supergroupFullInfo","@extra":info,"my_boost_count":0,"unrestrict_boost_count":2}));
+    let row = composer_snapshot(&mut e);
+    assert_eq!(row["write"], true);
+    assert_eq!(row["deniedMedia"], json!(["can_send_documents"]));
+    e.update(
+        &json!({"@type":"updateSupergroupFullInfo","supergroup_id":42,
+        "supergroup_full_info":{"my_boost_count":0,"unrestrict_boost_count":2}}),
+    );
+    assert_eq!(composer_snapshot(&mut e)["write"], false);
+    e.command(&json!({"cmd":"file","chat":77,"generation":e.generation,"file":"local"}));
+    assert!(!e.requests.iter().any(|r| ty(r) == "sendMessage"));
+}
+
+#[test]
+fn failed_boost_check_retries_once_on_reconnection_even_after_a_late_error() {
+    for late in [false, true] {
+        let (mut e, extra) = open_limited_group(true);
+        e.update(&json!({"@type":"supergroup","@extra":extra,"id":42,
+            "status":{"@type":"chatMemberStatusMember"}}));
+        assert_eq!(composer_snapshot(&mut e)["write"], false);
+        let first = e
+            .requests
+            .iter()
+            .find(|r| ty(r) == "getSupergroupFullInfo")
+            .unwrap()["@extra"]
+            .clone();
+        e.requests.clear();
+        let connection =
+            |state: &str| json!({"@type":"updateConnectionState","state":{"@type":state}});
+        let error = json!({"@type":"error","code":500,"message":"Network","@extra":first});
+        e.update(&connection("connectionStateWaitingForNetwork"));
+        if !late {
+            e.update(&error);
+        }
+        e.flush();
+        assert!(e.requests.is_empty());
+        e.update(&connection("connectionStateReady"));
+        if late {
+            e.flush();
+            assert!(e.requests.is_empty());
+            e.update(&error);
+        }
+        e.flush();
+        e.update(&connection("connectionStateReady"));
+        e.flush();
+        assert_eq!(e.requests.len(), 1);
+        let retry = e.requests.pop().unwrap();
+        assert_eq!(ty(&retry), "getSupergroupFullInfo");
+        assert_ne!(retry["@extra"], first);
+        e.update(&error);
+        e.update(
+            &json!({"@type":"supergroupFullInfo","@extra":retry["@extra"],
+            "unrestrict_boost_count":1,"my_boost_count":1}),
+        );
+        assert_eq!(composer_snapshot(&mut e)["write"], true);
+        assert!(e.requests.is_empty());
+    }
+}
+
+#[test]
+fn failing_boost_check_never_spins_on_history_refreshes_or_repeated_ready_events() {
+    let (mut e, extra) = open_limited_group(true);
+    e.update(&json!({"@type":"supergroup","@extra":extra,"id":42,
+        "status":{"@type":"chatMemberStatusMember"}}));
+    e.flush();
+    let first = e
+        .requests
+        .iter()
+        .find(|r| ty(r) == "getSupergroupFullInfo")
+        .unwrap()["@extra"]
+        .clone();
+    e.requests.clear();
+    e.update(&json!({"@type":"error","code":500,"message":"Network","@extra":first}));
+    for _ in 0..3 {
+        e.update(
+            &json!({"@type":"updateConnectionState","state":{"@type":"connectionStateReady"}}),
+        );
+        e.dirty_history = true;
+        e.flush();
+    }
+    assert!(e.requests.is_empty());
+}
+
+#[test]
+fn boost_lookup_waits_for_a_visible_composer_and_runs_once() {
+    let (mut e, extra) = open_limited_group(true);
+    e.update(
+        &json!({"@type":"supergroup","@extra":extra,"id":42,"is_forum":true,
+        "status":{"@type":"chatMemberStatusMember"}}),
+    );
+    let page = e
+        .requests
+        .iter()
+        .find(|r| ty(r) == "getForumTopics")
+        .unwrap()["@extra"]
+        .clone();
+    e.update(&json!({"@type":"forumTopics","topics":[
+        {"info":{"chat_id":77,"forum_topic_id":12,"name":"Topic"}}],"@extra":page}));
+    e.flush();
+    assert!(!e.requests.iter().any(|r| ty(r) == "getSupergroupFullInfo"));
+    e.open_topic(12);
+    e.flush();
+    e.update(&json!({"@type":"updateChatPermissions","chat_id":77,
+        "permissions":{"can_send_basic_messages":true,"can_send_photos":false}}));
+    e.flush();
+    assert_eq!(
+        e.requests
+            .iter()
+            .filter(|r| ty(r) == "getSupergroupFullInfo")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn discussion_guests_and_broadcast_members_follow_the_group_type() {
+    let (mut e, extra) = open_limited_group(true);
+    e.update(&json!({"@type":"updateChatPermissions","chat_id":77,
+        "permissions":{"can_send_basic_messages":true}}));
+    let mut group = json!({"@type":"supergroup","id":42,"join_to_send_messages":false,
+        "status":{"@type":"chatMemberStatusLeft"}});
+    let mut response = group.clone();
+    response["@extra"] = extra;
+    e.update(&response);
+    assert_eq!(composer_snapshot(&mut e)["write"], true);
+    group["join_to_send_messages"] = json!(true);
+    e.update(&json!({"@type":"updateSupergroup","supergroup":group}));
+    assert_eq!(composer_snapshot(&mut e)["write"], false);
+    group["is_broadcast_group"] = json!(true);
+    group["status"] = json!({"@type":"chatMemberStatusMember"});
+    e.update(&json!({"@type":"updateSupergroup","supergroup":group}));
+    assert_eq!(composer_snapshot(&mut e)["write"], false);
+    group["status"] = json!({"@type":"chatMemberStatusAdministrator"});
+    e.update(&json!({"@type":"updateSupergroup","supergroup":group}));
+    assert_eq!(composer_snapshot(&mut e)["write"], true);
+}
+
+#[test]
+fn old_basic_group_rights_cannot_reopen_a_closed_or_replaced_composer() {
+    let (mut e, extra) = open_limited_group(false);
+    open(&mut e, 55);
+    open(&mut e, 77);
+    let response = json!({"@type":"basicGroup","id":42,"is_active":true,"@extra":extra,
+        "status":{"@type":"chatMemberStatusAdministrator"}});
+    e.update(&response);
+    assert_eq!(composer_snapshot(&mut e)["write"], false);
+    e.update(&json!({"@type":"updateBasicGroup","basic_group":{"@type":"basicGroup","id":42,"is_active":false,
+        "status":{"@type":"chatMemberStatusAdministrator"}}}));
+    let row = composer_snapshot(&mut e);
+    assert!(row["write"] == false && row["mediaOnly"].is_null());
+}
+
+fn search_result_for_composition() -> (Engine, V) {
+    let mut e = active();
+    let first = open(&mut e, 77);
+    let generation = first[1].clone();
+    e.command(
+        &json!({"cmd":"chatSearch","chat":77,"generation":generation,"token":1,"query":"found"}),
+    );
+    let search = e.requests.last().unwrap()["@extra"].clone();
+    e.update(&json!({"@type":"foundChatMessages","@extra":search,"messages":[msg(77, 42)]}));
+    let jump = e.requests.last().unwrap()["@extra"].clone();
+    e.update(&json!({"@type":"messages","@extra":jump,"messages":[msg(77, 42)]}));
+    e.requests.clear();
+    (e, generation)
+}
+
+#[test]
+fn revoked_permissions_keep_the_search_result_and_reject_the_original_composition() {
+    for (kind, flag) in [
+        ("text", "can_send_basic_messages"),
+        ("photo", "can_send_photos"),
+        ("file", "can_send_documents"),
+        ("voice", "can_send_voice_notes"),
+        ("videoNote", "can_send_video_notes"),
+    ] {
+        for delivery in ["ordinary", "silent", "scheduled"] {
+            let (mut e, generation) = search_result_for_composition();
+            e.chats.get_mut(&77).unwrap()["user"] = json!(0);
+            let mut permissions = json!({"can_send_basic_messages":true});
+            permissions[flag] = json!(false);
+            e.update(
+                &json!({"@type":"updateChatPermissions","chat_id":77,"permissions":permissions}),
+            );
+            let mut command = json!({"cmd":kind,"chat":77,"generation":generation,"latest":true,
+                "text":"keep draft","token":7,"file":"local","duration":5,"length":240,
+                "width":42,"height":42,"silent":delivery=="silent"});
+            if delivery == "scheduled" {
+                command["sendAt"] =
+                    json!(std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() + 3600);
+            }
+            e.command(&command);
+            assert!(
+                e.requests
+                    .iter()
+                    .all(|r| !matches!(ty(r), "getChatHistory" | "sendMessage")),
+                "{kind} {delivery}"
+            );
+            assert!(e.history.detached && generation == e.generation);
+            let events = e.flush();
+            assert!(
+                events.iter().any(|event| if kind == "text" {
+                    event["event"] == "sent" && event["token"] == 7 && event["ok"] == false
+                } else {
+                    event["event"]
+                        == if delivery == "scheduled" {
+                            "retryUpload"
+                        } else {
+                            "cleanup"
+                        }
+                        && event["path"] == "local"
+                }),
+                "{kind} {delivery}"
+            );
+        }
+    }
+}
+
+#[test]
+fn recent_stickers_follow_their_media_permission_independently_of_text() {
+    let (mut e, generation) = search_result_for_composition();
+    e.chats.get_mut(&77).unwrap()["user"] = json!(0);
+    e.update(&json!({"@type":"updateChatPermissions","chat_id":77,
+        "permissions":{"can_send_basic_messages":false,"can_send_other_messages":true}}));
+    assert_eq!(composer_snapshot(&mut e)["mediaOnly"]["sticker"], true);
+    e.command(&json!({"cmd":"sticker","chat":77,"generation":generation,"latest":true,"file":56,"width":200,"height":200}));
+    assert_eq!(ty(e.requests.last().unwrap()), "sendMessage");
+}
+
+#[test]
+fn photo_only_group_can_still_send_from_search() {
+    let (mut e, generation) = search_result_for_composition();
+    e.chats.get_mut(&77).unwrap()["user"] = json!(0);
+    e.update(&json!({"@type":"updateChatPermissions","chat_id":77,
+        "permissions":{"can_send_basic_messages":false,"can_send_photos":true}}));
+    e.command(
+        &json!({"cmd":"photo","chat":77,"generation":generation,"latest":true,
+        "file":"local","width":42,"height":42}),
+    );
+    let send = e.requests.last().unwrap();
+    assert_eq!(ty(send), "sendMessage");
+    assert_eq!(ty(&send["input_message_content"]), "inputMessagePhoto");
+    assert_ne!(generation, e.generation);
+}
+
+#[test]
+fn silent_upload_from_search_uses_the_original_permissions_before_jumping() {
+    let (mut e, generation) = search_result_for_composition();
+    e.command(&json!({"cmd":"file","chat":77,"generation":generation,"latest":true,"file":"note.txt","silent":true}));
+    let send = e.requests.last().unwrap();
+    assert_eq!(ty(send), "sendMessage");
+    assert_eq!(send["options"]["disable_notification"], true);
+    assert_ne!(send["@extra"][3], generation);
+    assert!(!e.flush().iter().any(|event| event["event"] == "cleanup"));
+}
+
+#[test]
+fn sending_from_search_returns_to_latest_after_validating_the_old_generation() {
+    let (mut e, generation) = search_result_for_composition();
+    e.command(&json!({"cmd":"text","chat":77,"generation":generation,"latest":true,"text":"hello","token":2}));
+    assert!(e
+        .requests
+        .iter()
+        .any(|request| ty(request) == "getChatHistory" && request["from_message_id"] == 0));
+    let send = e.requests.last().unwrap();
+    assert_eq!(ty(send), "sendMessage");
+    assert_ne!(send["@extra"][3], generation);
+    let mut response = msg(77, 90);
+    response["@extra"] = send["@extra"].clone();
+    e.update(&response);
+    assert!(e
+        .flush()
+        .iter()
+        .any(|event| event["event"] == "sent" && event["token"] == 2 && event["ok"] == true));
+}
+
+#[test]
+fn recent_sticker_checks_the_original_view_permissions_and_connection_before_leaving_search() {
+    for case in ["missing", "stale", "blocked", "offline", "other", "ok"] {
+        let (mut e, generation) = search_result_for_composition();
+        let mut cmd = json!({"cmd":"sticker","chat":77,"generation":generation,"latest":true,"file":56,"width":200,"height":200,"emoji":"🙂"});
+        match case {
+            "missing" => { cmd.as_object_mut().unwrap().remove("generation"); }
+            "stale" => cmd["generation"]=json!(99),
+            "blocked" => e.chats.get_mut(&77).unwrap()["deniedMedia"]=json!(["can_send_other_messages"]),
+            "offline" => e.update(&json!({"@type":"updateConnectionState","state":{"@type":"connectionStateWaitingForNetwork"}})),
+            "other" => cmd["topic"]=json!(4),
+            _=>{}
+        }
+        e.command(&cmd);
+        if case == "ok" {
+            let req = e.requests.last().unwrap();
+            assert_eq!(ty(req), "sendMessage");
+            assert_eq!(req["input_message_content"]["sticker"]["sticker"]["id"], 56);
+            assert_ne!(req["@extra"][2], generation);
+        } else {
+            assert!(
+                e.requests
+                    .iter()
+                    .all(|r| !matches!(ty(r), "sendMessage" | "getChatHistory")),
+                "{case}"
+            );
+            assert!(e.history.detached, "{case}");
+        }
+    }
+}
+
+#[test]
+fn push_same_registration_waits_for_a_nonzero_receiver_and_only_issues_one_request() {
+    for web in [false, true] {
+        let mut e = active();
+        let push = json!({"cmd":"push","value":"https://host.example/a","web":web,
+            "token":"key","revision":"rev"});
+        e.command(&push);
+        e.command(&push);
+        assert_eq!(
+            e.requests
+                .iter()
+                .filter(|r| ty(r) == "registerDevice")
+                .count(),
+            1
+        );
+        let tag = e.requests[0]["@extra"].clone();
+        e.update(&json!({"@type":"pushReceiverId","id":"0","@extra":tag}));
+        let result = e.flush().pop().unwrap();
+        assert_eq!(result["ok"], false);
+        assert_eq!(result["retryable"], true);
+        e.command(&push);
+        assert_eq!(e.requests.len(), 2);
+        let second = e.requests[1]["@extra"].clone();
+        e.update(&json!({"@type":"pushReceiverId","id":"-71547477777771001","@extra":second}));
+        assert_eq!(e.flush()[0]["ok"], true);
+        e.command(&json!({"cmd":"push","value":"","web":web,"token":"","revision":"ticket"}));
+        let revoke = e.requests.last().unwrap()["@extra"].clone();
+        e.update(&json!({"@type":"pushReceiverId","id":"0","@extra":revoke}));
+        assert_eq!(e.flush()[0]["ok"], true);
+    }
+}
+
+#[test]
+fn push_superseded_registration_never_marks_a_new_subscription_as_ready() {
+    let mut e = active();
+    for rev in ["a", "b"] {
+        e.command(
+            &json!({"cmd":"push","value":format!("https://host.example/{rev}"),
+            "token":"current","revision":rev}),
+        );
+    }
+    let old = e.requests[0]["@extra"].clone();
+    let new = e.requests[1]["@extra"].clone();
+    e.update(&json!({"@type":"pushReceiverId","id":0,"@extra":old}));
+    assert!(e.flush().iter().all(|v| v["ok"] != true));
+    e.command(
+        &json!({"cmd":"push","value":"https://host.example/b","token":"current","revision":"b"}),
+    );
+    assert_eq!(e.requests.len(), 2);
+    e.update(&json!({"@type":"error","code":503,"message":"synthetic","@extra":new}));
+    let event = e.flush().pop().unwrap();
+    assert_eq!(event["revision"], "b");
+    assert_eq!(event["ok"], false);
+    assert_eq!(event["retryable"], true);
+}
+
+#[test]
+fn sticker_reply_is_acknowledged_only_on_acceptance_in_the_original_chat() {
+    for case in ["error", "late", "accepted"] {
+        let (mut e, generation) = search_result_for_composition();
+        e.command(
+            &json!({"cmd":"sticker","chat":77,"generation":generation,"latest":true,"file":56,
+            "width":200,"height":200,"emoji":"🙂","reply":42,"replyToken":11}),
+        );
+        let sent = e.requests.last().unwrap().clone();
+        assert_eq!(sent["reply_to"]["message_id"], 42);
+        let mut response = if case == "error" {
+            json!({"@type":"error","code":400,"message":"CHAT_WRITE_FORBIDDEN"})
+        } else {
+            msg(77, 62)
+        };
+        response["@extra"] = sent["@extra"].clone();
+        if case == "late" {
+            e.command(&json!({"cmd":"back"}));
+        }
+        e.update(&response);
+        let events = e.flush();
+        let receipt = events.iter().find(|row| row["event"] == "stickerSent");
+        if case == "accepted" {
+            let receipt = receipt.unwrap();
+            assert_eq!(receipt["reply"], 42);
+            assert_eq!(receipt["replyToken"], 11);
+            assert_eq!(receipt["generation"], e.generation);
+            assert_eq!(receipt["origin"], generation);
+        } else {
+            assert!(receipt.is_none(), "{case}");
+        }
+    }
+}
+
+#[test]
+fn mixed_alerts_keep_per_notification_sound_flags_outside_chat_content() {
+    let mut e = active();
+    e.command(&json!({"cmd":"foreground","active":false}));
+    e.command(&json!({"cmd":"alerts","enabled":true}));
+    let mut update = json!({"@type":"updateNotificationGroup","notification_group_id":7,"chat_id":55,
+        "type":{"@type":"notificationGroupTypeMessages"},"total_count":2,"notification_sound_id":"-1",
+        "added_notifications":[{"id":101,"is_silent":false,"type":{"@type":"notificationTypeNewMessage","message":msg(55,123)}},
+        {"id":102,"is_silent":true,"type":{"@type":"notificationTypeNewMessage","message":msg(55,124)}}]});
+    e.update(&update);
+    let alert = &e.flush()[0];
+    assert_eq!(alert["ids"], json!([101, 102]));
+    assert_eq!(alert["audibleIds"], json!([101]));
+    update["notification_sound_id"] = json!("0");
+    e.update(&update);
+    let alert = &e.flush()[0];
+    assert_eq!(alert["silent"], true);
+    assert_eq!(alert["audibleIds"], json!([]));
+}
+
+#[test]
+fn stale_media_commands_cannot_fetch_a_matching_message_or_cancel_the_current_file() {
+    let mut e = active();
+    open(&mut e, 77);
+    let previous = e.generation;
+    open(&mut e, 55);
+    let mut m = msg(55, 19);
+    m["content"] = json!({"@type":"messageSticker","sticker":{"format":{"@type":"stickerFormatTgs"},"sticker":{"id":20,"size":65536}}});
+    post(&mut e, m);
+    e.requests.clear();
+    e.download = 88;
+    let token = e.media_token;
+    for command in [
+        json!({"cmd":"media","id":19,"chat":77,"generation":previous}),
+        json!({"cmd":"media","id":19,"chat":77,"generation":e.generation}),
+        json!({"cmd":"media","id":19,"chat":55,"generation":previous}),
+        json!({"cmd":"media","id":19,"chat":55,"generation":e.generation,"topic":33}),
+        json!({"cmd":"media","id":19,"chat":55}),
+    ] {
+        e.command(&command);
+        assert!(e.requests.is_empty(), "{command}");
+        assert_eq!(e.media_token, token);
+        assert_eq!(e.download, 88);
+    }
+    e.command(&json!({"cmd":"media","id":19,"chat":55,"generation":e.generation}));
+    let req = e.requests.last().unwrap();
+    assert_eq!(ty(req), "downloadFile");
+    assert_eq!(req["file_id"], 20);
+}
+
+#[test]
+fn stale_secret_creation_does_not_replace_the_conversation_or_its_media() {
+    let mut e = active();
+    open(&mut e, 55);
+    e.command(&json!({"cmd":"secret","id":55}));
+    let tag = e.requests.last().unwrap()["@extra"].clone();
+    open(&mut e, 77);
+    let current = e.generation;
+    e.requests.clear();
+    e.update(&json!({"@type":"chat","@extra":tag,"id":91,"type":{"@type":"chatTypeSecret","secret_chat_id":4,"user_id":55},
+        "last_message":msg(91,1)}));
+    assert_eq!(e.chat, 77);
+    assert_eq!(e.generation, current);
+    assert!(!e.chats.contains_key(&91));
+    assert!(e.requests.iter().all(|r| ty(r) != "getChatHistory"));
+}
+
+#[test]
+fn language_changes_local_labels_without_translating_telegram_content() {
+    let mut e = Engine::new(&json!({"uiLanguage":"en","lang":"ru"}));
+    let message = |content: V| json!({"@type":"message","id":9,"chat_id":77,"content":content});
+    assert_eq!(preview(&message(json!({"@type":"messagePhoto"}))), "Photo");
+    assert_eq!(
+        preview(&message(
+            json!({"@type":"messageText","text":{"text":"Фото"}})
+        )),
+        "Фото"
+    );
+    assert_eq!(
+        preview(&message(
+            json!({"@type":"messageDocument","document":{"file_name":"Фото"}})
+        )),
+        "File · Фото"
+    );
+    e.command(&json!({"cmd":"language","value":"ru"}));
+    assert_eq!(preview(&message(json!({"@type":"messagePhoto"}))), "Фото");
+    e.command(&json!({"cmd":"language","value":"en"}));
+    assert_eq!(
+        preview(&message(
+            json!({"@type":"messageVoiceNote","voice_note":{"duration":8}})
+        )),
+        "Voice message · 8 s"
+    );
+    e.command(&json!({"cmd":"language","value":"unknown"}));
+    assert_eq!(preview(&message(json!({"@type":"messagePhoto"}))), "Фото");
+}
+
+#[test]
+fn chat_preview_tracks_the_last_messages_own_protection() {
+    let mut e = active();
+    let mut last = msg(77, 42);
+    last["can_be_saved"] = json!(false);
+    e.remember_chat(&json!({"id":77,"has_protected_content":false,"last_message":last}));
+    assert_eq!(e.chats[&77]["lastProtected"], true);
+    assert_eq!(e.chats[&77]["protected"], false);
+    for allowed in [true, false] {
+        last["can_be_saved"] = json!(allowed);
+        e.update(&json!({"@type":"updateChatLastMessage","chat_id":77,"last_message":last,"positions":[]}));
+        assert_eq!(e.chats[&77]["lastProtected"], !allowed);
+        assert_eq!(e.chats[&77]["protected"], false);
+    }
+    e.update(&json!({"@type":"updateChatLastMessage","chat_id":77,"positions":[]}));
+    assert_eq!(e.chats[&77]["lastProtected"], false);
+}
+
+#[test]
+fn language_changes_cached_previews_and_keeps_secret_and_custom_names_private() {
+    let mut e = Engine::new(&json!({"uiLanguage":"ru"}));
+    let photo = json!({"content":{"@type":"messagePhoto","caption":{"text":"Фото"}}});
+    e.remember_chat(&json!({"id":7,"title":"Фото","last_message":photo}));
+    e.remember_chat(&json!({"id":8,"title":"Настройки","type":{"@type":"chatTypeSecret","secret_chat_id":1},"last_message":photo}));
+    e.remember_chat(
+        &json!({"id":9,"last_message":{"content":{"@type":"messageText","text":{"text":"Фото"}}}}),
+    );
+    e.command(&json!({"cmd":"language","value":"en"}));
+    assert_eq!(e.chats[&7]["text"], "Photo Фото");
+    assert_eq!(e.chats[&7]["title"], "Фото");
+    assert_eq!(e.chats[&8]["text"], "Secret chat");
+    assert_eq!(e.chats[&9]["text"], "Фото");
+    e.update(&json!({"@type":"updateChatLastMessage","chat_id":7,"last_message":{"content":{"@type":"messageText","text":{"text":"Photo"}}}}));
+    e.command(&json!({"cmd":"language","value":"ru"}));
+    assert_eq!(e.chats[&7]["text"], "Photo");
+    assert_eq!(e.chats[&8]["text"], "Секретный чат");
+    assert_eq!(e.chats[&9]["text"], "Фото");
+}
+
+#[test]
+fn language_follows_the_latest_send_permission_error() {
+    let (mut e, generation) = search_result_for_composition();
+    e.command(&json!({"cmd":"language","value":"en"}));
+    e.update(&json!({"@type":"updateChatPermissions","chat_id":77,
+        "permissions":{"can_send_basic_messages":false}}));
+    e.command(
+        &json!({"cmd":"text","chat":77,"generation":generation,"latest":true,
+        "text":"keep draft","token":7}),
+    );
+    assert!(e.history.detached);
+    let events = e.flush();
+    let error = events.iter().find(|r| r["event"] == "error").unwrap();
+    assert_eq!(error["text"], "No permission to send messages");
+}
+
+#[test]
+fn language_reports_download_errors_in_the_correct_direction() {
+    let mut e = active();
+    e.command(&json!({"cmd":"language","value":"en"}));
+    e.update(
+        &json!({"@type":"error","code":400,"message":"FILE_NOT_FOUND",
+        "@extra":["download",e.media_token,{},0]}),
+    );
+    let events = e.flush();
+    let error = events.iter().find(|r| r["event"] == "error").unwrap();
+    assert_eq!(error["text"], "Couldn't download file");
+}
+
+#[test]
+fn sticker_quote_acceptance_survives_backgrounding_before_tdlib_answers() {
+    let (mut e, generation) = search_result_for_composition();
+    e.command(
+        &json!({"cmd":"sticker","chat":77,"generation":generation,"latest":true,"file":56,
+        "width":200,"height":200,"emoji":"🙂","reply":42,"replyToken":11}),
+    );
+    let mut m = msg(77, 62);
+    m["@extra"] = e.requests.last().unwrap()["@extra"].clone();
+    m["sending_state"] = json!({"@type":"messageSendingStatePending"});
+    e.command(&json!({"cmd":"foreground","active":false}));
+    e.flush();
+    e.update(&m);
+    let events = e.flush();
+    let receipt = events.iter().find(|r| r["event"] == "stickerSent").unwrap();
+    assert_eq!(receipt["replyToken"], 11);
+    assert_eq!(receipt["reply"], 42);
+    assert_eq!(receipt["chat"], 77);
+    assert!(events.iter().all(|r| r["event"] != "history"));
 }

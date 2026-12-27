@@ -14,8 +14,15 @@ public final class BenchmarkActivity extends MainActivity {
     private static final String TAG="RusticsBench";
     private final ArrayList<Long> frames=new ArrayList<>();
     private boolean sampling;
-    private Window.OnFrameMetricsAvailableListener metrics;
+    private Runnable removeMetrics;
+    private int missedSamples;
     private boolean began;
+    private StoryProbe storyProbe;
+
+    @Override void checkMedia(Conversation room){
+        super.checkMedia(room);
+        if(storyProbe!=null)storyProbe.room(room);
+    }
     @Override void connect() { /* No production transport in the benchmark process. */ }
     @Override boolean connectionScope(int slot,int epoch){
         // The community fixture has no running TDLib connection.
@@ -26,6 +33,7 @@ public final class BenchmarkActivity extends MainActivity {
     @Override void cmd(String command,Object... fields){
         // Never post UI commands to a live account from a synthetic history.
         CommunityProbe.observe(command,fields);
+        if(storyProbe!=null)storyProbe.command(command,obj(fields));
         if(getIntent().getBooleanExtra("actionsProbe",false))Log.i(TAG,"actionsProbe request="+command);
         if(getIntent().getBooleanExtra("layoutProbe",false) || getIntent().getBooleanExtra("cacheProbe",false))
             LayoutProbe.command(this,command,obj(fields));
@@ -44,8 +52,13 @@ public final class BenchmarkActivity extends MainActivity {
 
     @Override public void onStart(){
         super.onStart();
-        if(began || Build.VERSION.SDK_INT<24)return;
+        if(began)return;
         began=true;
+        if(getIntent().getBooleanExtra("storyProbe",false)){
+            storyProbe=new StoryProbe(this);
+            storyProbe.run();
+            return;
+        }
         if(getIntent().getBooleanExtra("layoutProbe",false)){
             LayoutProbe.run(this);
             return;
@@ -81,20 +94,34 @@ public final class BenchmarkActivity extends MainActivity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         new Thread(()->{
             long begin=SystemClock.elapsedRealtime();
+            logResources("start");
             try {
                 System.loadLibrary("tdjson");
                 System.loadLibrary("rustics");
                 // This package has no INTERNET permission. Exercise real key generation and
                 // encrypted database initialization using the selected build's API settings.
-                Vault vault=new Vault(this,getSharedPreferences("offline-benchmark",MODE_PRIVATE));
+                android.content.SharedPreferences prefs=getSharedPreferences("offline-benchmark",MODE_PRIVATE);
+                boolean existing=prefs.contains("db.1") && prefs.contains("db.2") && prefs.contains("db.3");
+                Vault vault=new Vault(this,prefs);
                 JSONObject params=vault.account(1);
-                boolean isolated=!params.getString("key").equals(vault.account(2).getString("key"));
-                boolean reuse=params.getString("key").equals(vault.account(1).getString("key"));
+                java.util.Set<String> keys=new java.util.HashSet<>(),dirs=new java.util.HashSet<>();
+                for(int slot=1;slot<=3;slot++){
+                    JSONObject account=vault.account(slot);
+                    keys.add(account.getString("key"));
+                    dirs.add(new java.io.File(account.getString("dir")).getCanonicalPath());
+                }
+                boolean isolated=keys.size()==3 && dirs.size()==3;
+                Vault reopened=new Vault(this,prefs);
+                boolean reuse=params.getString("key").equals(reopened.account(1).getString("key"));
+                java.io.File marker=new java.io.File(params.getString("dir"),"benchmark.marker");
+                boolean persisted=existing && marker.isFile();
                 boolean initial=awaitStage(params,"WaitPhoneNumber");
                 boolean closed=awaitStage(obj("cmd","close"),"Closed");
+                if(initial && closed && !marker.exists() && !marker.createNewFile())
+                    throw new java.io.IOException();
                 Log.i(TAG,"TDLib waitPhone="+initial+" isolated="+isolated+" reuse="+reuse+" closed="+closed+
-                        " roundtripMs="+(SystemClock.elapsedRealtime()-begin));
-            }catch(Throwable err){Log.e(TAG,"JNI failure",err);}
+                        " persisted="+persisted+" roundtripMs="+(SystemClock.elapsedRealtime()-begin));
+            }catch(Throwable err){Log.e(TAG,"JNI failure "+err.getClass().getSimpleName());}
             if(Calls.available() && calls.prepare()){
                 try {
                     Class<?> api=Class.forName("io.github.pytgcalls.NTgCalls");
@@ -105,8 +132,33 @@ public final class BenchmarkActivity extends MainActivity {
                     Log.i(TAG,"NTgCalls protocol="+(protocol!=null)+" micRoutes="+mic+" speakerRoutes="+spk);
                 }catch(Throwable err){Log.e(TAG,"NTgCalls failure",err);}
             }
-            runOnUiThread(this::inboxBench);
+            runOnUiThread(()->{
+                if(isDestroyed())return;
+                if(Build.VERSION.SDK_INT>=24)inboxBench();
+                else finishBench("FrameMetrics requires API 24");
+            });
         },"bench-td").start();
+    }
+    // Sample outside the scrolling interval. This isolated UID has no Internet permission.
+    private void logResources(String phase){
+        android.content.Intent battery=registerReceiver(null,
+            new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+        int uid=android.os.Process.myUid();
+        long bytes=android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE);
+        BatteryManager manager=getSystemService(BatteryManager.class);
+        int charge=manager==null?-1:manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER);
+        Log.i(TAG,phase+" sdk="+Build.VERSION.SDK_INT+" process64="+android.os.Process.is64Bit()
+            +" pageBytes="+bytes+" pssKiB="+Debug.getPss()
+            +" rxBytes="+android.net.TrafficStats.getUidRxBytes(uid)
+            +" txBytes="+android.net.TrafficStats.getUidTxBytes(uid)
+            +" batteryTenthsC="+(battery==null?"n/a":battery.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,-1))
+            +" chargeUAh="+(charge<0?"n/a":charge));
+    }
+    private void finishBench(String status){
+        if(removeMetrics!=null){removeMetrics.run();removeMetrics=null;}
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        logResources("end");
+        Log.i(TAG,status);
     }
     private void probeVideoNote(){
         java.io.File directory=getExternalFilesDir(null);
@@ -153,10 +205,11 @@ public final class BenchmarkActivity extends MainActivity {
     }
     private void inboxBench(){
         if(isDestroyed())return;
-        metrics=(w,m,dropped)->{
-            if(sampling)frames.add(m.getMetric(FrameMetrics.TOTAL_DURATION));
+        Window.OnFrameMetricsAvailableListener metrics=(w,m,dropped)->{
+            if(sampling){frames.add(m.getMetric(FrameMetrics.TOTAL_DURATION));missedSamples+=dropped;}
         };
         getWindow().addOnFrameMetricsAvailableListener(metrics,main);
+        removeMetrics=()->getWindow().removeOnFrameMetricsAvailableListener(metrics);
         JSONArray chats=new JSONArray();
         long date=System.currentTimeMillis()/1000;
         for(int i=0;i<512;i++)chats.put(obj("title","Тестовый чат "+(i+1),"id",i+1,
@@ -184,11 +237,7 @@ public final class BenchmarkActivity extends MainActivity {
         }catch(JSONException bad){throw new AssertionError(bad);}
         onEvent(obj("event","history","chat",obj("id",2,"user",2,"title","Маша Климова","outbox",96,"write",true),
                 "items",rows,"generation",1,"ads",new JSONArray()));
-        sample("messages96",-1,()->{
-            getWindow().removeOnFrameMetricsAvailableListener(metrics);
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            Log.i(TAG,"DONE");
-        });
+        sample("messages96",-1,()->finishBench("DONE"));
     }
     private void sample(String name,int direction,Runnable next){
         if(getIntent().getBooleanExtra("preview",false)){
@@ -209,14 +258,17 @@ public final class BenchmarkActivity extends MainActivity {
             if(isDestroyed())return;
             ListView list=listIn(findViewById(android.R.id.content));
             int first=list.getFirstVisiblePosition();
-            frames.clear();sampling=true;
+            frames.clear();missedSamples=0;sampling=true;
+            long startMs=SystemClock.elapsedRealtime();
             list.smoothScrollBy(direction*ui.dp(3600),3000);
             main.postDelayed(()->{
                 sampling=false;
+                long sampleMs=Math.max(1,SystemClock.elapsedRealtime()-startMs);
                 Collections.sort(frames);
                 int n=frames.size(), late=0;
                 for(long dt:frames)if(dt>16666667)late++;
                 Log.i(TAG,name+" start="+first+" end="+list.getFirstVisiblePosition()+" frames="+n+
+                    " sampleMs="+sampleMs+" sampledFps="+(1000f*n/sampleMs)+" missedSamples="+missedSamples+
                     " gt16.67ms="+late+" medianUs="+(n==0?0:frames.get(n/2)/1000)+
                     " p95Us="+(n==0?0:frames.get((n*95-1)/100)/1000));
                 if(!isDestroyed())next.run();
@@ -224,6 +276,7 @@ public final class BenchmarkActivity extends MainActivity {
         },650);
     }
     @Override public void onDestroy(){
+        if(removeMetrics!=null){removeMetrics.run();removeMetrics=null;}
         main.removeCallbacksAndMessages(null);
         super.onDestroy();
     }

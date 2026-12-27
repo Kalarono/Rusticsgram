@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.AtomicLong;
 final class SharedMedia {
     private static final AtomicLong TOKENS=new AtomicLong();
     private static final String[] KEYS={"media","files","links","audio","voice","pinned"};
-    private static final String[] LABELS={"Медиа","Файлы","Ссылки","Аудио","Голосовые","Закреплённые сообщения"};
+    private static final int[] LABELS={R.string.ui_media,R.string.ui_files,R.string.ui_links,R.string.ui_audio,R.string.ui_voice_messages_2,R.string.ui_pinned_messages};
     private static final int PINNED=KEYS.length-1;
     private final MainActivity host;
     private final Conversation room;
@@ -39,7 +39,7 @@ final class SharedMedia {
             LinearLayout row=host.ui.row();
             for(int i=0;i<PINNED;i++) {
                 final int selected=i;
-                row.addView(host.ui.button(LABELS[i],false,()->select(selected)));
+                row.addView(host.ui.button(Texts.get(LABELS[i]),false,()->select(selected)));
             }
             categories.addView(row); box.addView(categories);
         }
@@ -54,9 +54,9 @@ final class SharedMedia {
         });
         box.addView(items,new LinearLayout.LayoutParams(-1,host.ui.dp(200)));
         LinearLayout controls=host.ui.row();
-        next=host.ui.button("Старее",false,this::next); next.setEnabled(false); host.ui.flex(controls,next);
-        retry=host.ui.button("Повторить",false,this::retry); retry.setEnabled(false); host.ui.flex(controls,retry);
-        host.ui.flex(controls,host.ui.button("Закрыть",false,this::close)); box.addView(controls);
+        next=host.ui.button(Texts.get(R.string.ui_older),false,this::next); next.setEnabled(false); host.ui.flex(controls,next);
+        retry=host.ui.button(Texts.get(R.string.ui_retry),false,this::retry); retry.setEnabled(false); host.ui.flex(controls,retry);
+        host.ui.flex(controls,host.ui.button(Texts.get(R.string.ui_close),false,this::close)); box.addView(controls);
         page.addView(box,1);
         select(pinned?PINNED:0);
     }
@@ -85,15 +85,15 @@ final class SharedMedia {
             if(item==null)continue;
             long id=item.optLong("id"), date=item.optLong("date");
             if(id<=0)continue;
-            String when=date>0?DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT).format(new Date(date*1000L)):"Дата неизвестна";
-            String text=item.optString("text",LABELS[category]);
+            String when=date>0?DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT,Texts.locale()).format(new Date(date*1000L)):Texts.get(R.string.ui_date_unknown);
+            String text=item.optString("text",Texts.get(LABELS[category]));
             ids.add(id); adapter.add(text+" · "+when);
         }
         adapter.notifyDataSetChanged();
         if(!loading && error.isEmpty())items.setSelection(0);
         items.setEnabled(!loading);
         int count=found==null?0:found.length();
-        status.setText(!error.isEmpty()?error:loading?"Загрузка…":count==0?(more?"На этой странице ничего нет":"Сообщений нет"):LABELS[category]);
+        status.setText(!error.isEmpty()?error:loading?Texts.get(R.string.ui_loading):count==0?(more?Texts.get(R.string.ui_nothing_on_this_page):Texts.get(R.string.ui_no_messages)):Texts.get(LABELS[category]));
         next.setEnabled(!loading && error.isEmpty() && more);
         retry.setEnabled(!loading && !error.isEmpty());
     }

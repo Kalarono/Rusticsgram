@@ -29,7 +29,7 @@ class AutoDownload {
     private static final String PREFS="auto_download";
     private static final int[] SIZES={1048576,5242880,10485760};
     private static final String[] TYPES={"photo","video","audio","document"};
-    private static final String[] LABELS={"Фото","Видео и GIF","Аудио и голосовые","Файлы"};
+    private static final int[] LABELS={R.string.ui_photo,R.string.ui_video_and_gif,R.string.ui_audio_and_voice_messages,R.string.ui_files};
 
     private final MainActivity host;
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -220,16 +220,16 @@ class AutoDownload {
     }
 
     String summary(boolean wifi) {
-        if(!bound()) return "Ждём данные аккаунта";
+        if(!bound()) return Texts.get(R.string.ui_waiting_for_account_data);
         int mask=types(wifi);
-        if(mask==0) return "Выключено";
-        String[] names={"Фото","Видео","Аудио","Файлы"};
+        if(mask==0) return Texts.get(R.string.ui_off);
+        String[] names={Texts.get(R.string.ui_photo),Texts.get(R.string.ui_video),Texts.get(R.string.ui_audio),Texts.get(R.string.ui_files)};
         StringBuilder result=new StringBuilder();
         for(int i=0;i<names.length;i++) if((mask & (1<<i))!=0) {
             if(result.length()>0) result.append(", ");
             result.append(names[i]);
         }
-        return result+" · до "+(size(wifi)/1048576)+" МиБ";
+        return result+Texts.get(R.string.ui_up_to)+(size(wifi)/1048576)+Texts.get(R.string.ui_mib);
     }
 
     private void dismissEditor() {
@@ -248,9 +248,9 @@ class AutoDownload {
     void edit(boolean wifi,Runnable changed) {
         dismissEditor();
         if(!started || !bound()) {
-            show(new AlertDialog.Builder(host).setTitle("Автозагрузка")
-                    .setMessage("Дождитесь загрузки данных аккаунта, чтобы настроить автозагрузку.")
-                    .setPositiveButton("ОК",null).create());
+            show(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_auto_download))
+                    .setMessage(Texts.get(R.string.ui_wait_for_account_data_to_load_to))
+                    .setPositiveButton(Texts.get(R.string.ui_ok),null).create());
             return;
         }
         final int editSlot=slot, editEpoch=epoch;
@@ -262,7 +262,7 @@ class AutoDownload {
         ui.pad(content,20,8);
         scroll.addView(content);
         TextView heading=new TextView(host);
-        heading.setText("Типы медиа");
+        heading.setText(Texts.get(R.string.ui_media_types));
         heading.setTextColor(ui.muted);
         content.addView(heading);
         CheckBox[] checks=new CheckBox[TYPES.length];
@@ -270,17 +270,17 @@ class AutoDownload {
         for(int i=0;i<checks.length;i++) {
             CheckBox check=new CheckBox(host);
             checks[i]=check;
-            check.setText(LABELS[i]);
+            check.setText(Texts.get(LABELS[i]));
             check.setMinHeight(ui.dp(48));
             check.setTextColor(ui.ink);
             check.setButtonTintList(accent);
             check.setChecked((mask & (1<<i))!=0);
-            if(i==1) check.setContentDescription("Видео, GIF и видеокружки");
+            if(i==1) check.setContentDescription(Texts.get(R.string.ui_video_gifs_and_video_messages));
             content.addView(check);
         }
         ui.gap(content,12);
         TextView limit=new TextView(host);
-        limit.setText("Максимальный размер файла");
+        limit.setText(Texts.get(R.string.ui_maximum_file_size));
         limit.setTextColor(ui.muted);
         content.addView(limit);
         RadioGroup sizes=new RadioGroup(host);
@@ -291,16 +291,16 @@ class AutoDownload {
             choices[i]=radio;
             radio.setId(View.generateViewId());
             radio.setMinHeight(ui.dp(48));
-            radio.setText((SIZES[i]/1048576)+" МиБ");
+            radio.setText((SIZES[i]/1048576)+Texts.get(R.string.ui_mib));
             radio.setTextColor(ui.ink);
             radio.setButtonTintList(accent);
             sizes.addView(radio);
             if(SIZES[i]==max) sizes.check(radio.getId());
         }
         content.addView(sizes);
-        show(new AlertDialog.Builder(host).setTitle(wifi?"Автозагрузка по Wi-Fi":"Автозагрузка в мобильной сети")
-                .setView(scroll).setNegativeButton("Отмена",null)
-                .setPositiveButton("Сохранить",(dialog,which)->{
+        show(new AlertDialog.Builder(host).setTitle(wifi?Texts.get(R.string.ui_auto_download_over_wi_fi):Texts.get(R.string.ui_auto_download_on_mobile_data))
+                .setView(scroll).setNegativeButton(Texts.get(R.string.ui_cancel),null)
+                .setPositiveButton(Texts.get(R.string.ui_save),(dialog,which)->{
                     if(!started || !bound(editSlot,editEpoch,editUser)) return;
                     int selected=0, selectedSize=SIZES[1];
                     for(int i=0;i<checks.length;i++) if(checks[i].isChecked()) selected|=1<<i;

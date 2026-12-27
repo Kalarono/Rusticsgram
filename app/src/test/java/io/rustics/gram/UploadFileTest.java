@@ -17,6 +17,12 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -117,6 +123,83 @@ public class UploadFileTest {
         assertTrue(a.isFile() && b.isFile());
         assertEquals(2,UploadFile.recover(context,1,true).length());
         assertEquals(1,UploadFile.recover(context,2,true).length());
+    }
+
+    @Test public void aConfirmedUploadCannotBeClaimedByAnotherAccount() throws Exception {
+        try(FileOutputStream out=new FileOutputStream(source)){out.write(42);}
+        File file=prepare(false,false).file;
+        assertTrue(UploadFile.mark(context,file,1));
+        assertFalse("A confirmed file must keep its original account",UploadFile.mark(context,file,2));
+        assertFalse(UploadFile.reclaim(context,file,2));
+        assertEquals(file.getPath(),UploadFile.recover(context,1,false).getJSONObject(0).getString("path"));
+        assertEquals(0,UploadFile.recover(context,2,false).length());
+    }
+
+    @Test public void ambiguousLegacyUploadIsNotRecoveredOrReclaimedByEitherAccount() throws Exception {
+        try(FileOutputStream out=new FileOutputStream(source)){out.write(42);}
+        File file=prepare(false,false).file;
+        assertTrue(UploadFile.mark(context,file,1));
+        File secondMarker=new File(file.getParentFile(),".pending-2");
+        assertTrue(secondMarker.createNewFile()); // State left by an older version.
+        try {
+            assertEquals(0,UploadFile.recover(context,1,true).length());
+            assertEquals(0,UploadFile.recover(context,2,true).length());
+            assertFalse(UploadFile.reclaim(context,file,1));
+            assertFalse(UploadFile.reclaim(context,file,2));
+            UploadFile.cleanup(context,file);
+            assertTrue(file.isFile());
+            assertTrue(secondMarker.isFile());
+            assertTrue(new File(file.getParentFile(),".pending-1").isFile());
+        } finally {
+            secondMarker.delete();
+        }
+    }
+
+    @Test public void discardingADraftCannotDeleteAConcurrentlyConfirmedUpload() throws Exception {
+        try(FileOutputStream out=new FileOutputStream(source)){out.write(42);}
+        File file=prepare(false,false).file;
+        CountDownLatch snapshot=new CountDownLatch(1), resume=new CountDownLatch(1);
+        CountDownLatch marking=new CountDownLatch(1), marked=new CountDownLatch(1);
+        AtomicBoolean first=new AtomicBoolean(true);
+        File delayedDirectory=new File(file.getParent()) {
+            @Override public File[] listFiles() {
+                File[] files=super.listFiles();
+                if(first.compareAndSet(true,false)){
+                    snapshot.countDown();
+                    try {
+                        if(!resume.await(5,TimeUnit.SECONDS))throw new IllegalStateException("Timed out");
+                    } catch(InterruptedException ex){
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(ex);
+                    }
+                }
+                return files;
+            }
+        };
+        File delayedFile=new File(file.getPath()) {
+            @Override public File getParentFile() { return delayedDirectory; }
+        };
+        ExecutorService threads=Executors.newFixedThreadPool(2);
+        try {
+            Future<?> discard=threads.submit(()->UploadFile.discardDraft(context,delayedFile));
+            assertTrue(snapshot.await(5,TimeUnit.SECONDS));
+            Future<Boolean> mark=threads.submit(()->{
+                marking.countDown();
+                try{return UploadFile.mark(context,file,1);}
+                finally{marked.countDown();}
+            });
+            assertTrue(marking.await(5,TimeUnit.SECONDS));
+            marked.await(1,TimeUnit.SECONDS);
+            resume.countDown();
+            discard.get(5,TimeUnit.SECONDS);
+            if(mark.get(5,TimeUnit.SECONDS)){
+                assertTrue("A confirmed file must survive draft cleanup",file.isFile());
+                assertEquals(1,UploadFile.recover(context,1,false).length());
+            }
+        } finally {
+            resume.countDown();
+            threads.shutdownNow();
+        }
     }
 
     @Test public void rejectsWrongSchemeAndOversizedStream() throws Exception {

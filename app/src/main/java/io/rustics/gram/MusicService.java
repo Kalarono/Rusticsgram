@@ -35,6 +35,15 @@ public class MusicService extends Service {
     private final Runnable timeout=this::stop;
 
     static MusicService current(){return active;}
+    static void refreshLanguage(){
+        if(active==null || active.controls==null)return;
+        try{
+            active.controls.queue(active.tracks);
+            active.publish();
+        }catch(RuntimeException unavailable){
+            // The next playback update will retry with the current language.
+        }
+    }
     static void pauseForOtherAudio(){if(active!=null)active.play(false);}
     static void stopAll(){
         pending=null;
@@ -105,7 +114,7 @@ public class MusicService extends Service {
         }catch(RuntimeException denied){
             pending=null;
             host.cmd("musicStop","session",session);
-            host.notice("Не удалось запустить плеер");
+            host.notice(Texts.get(R.string.ui_couldnt_start_player));
         }
     }
 
@@ -156,7 +165,7 @@ public class MusicService extends Service {
             controls.queue(tracks);
             select(queue.optInt("index"));
         }catch(RuntimeException denied){
-            client.notice("Не удалось запустить плеер");
+            client.notice(Texts.get(R.string.ui_couldnt_start_player));
             stop();
         }
     }
@@ -164,6 +173,10 @@ public class MusicService extends Service {
     int index(){return index;}
     int size(){return tracks.size();}
     JSONObject track(int i){return tracks.get(i);}
+    static String title(JSONObject track){
+        String title=track.optString("title");
+        return title.isEmpty()?Texts.get(R.string.ui_audio):title;
+    }
     boolean wantsPlay(){return wantsPlay;}
     boolean loading(){return loading;}
     String caption(){return caption;}
@@ -218,7 +231,7 @@ public class MusicService extends Service {
     }
 
     private void fail(){
-        client.notice("Не удалось воспроизвести трек");
+        client.notice(Texts.get(R.string.ui_couldnt_play_the_track));
         stop();
     }
 
@@ -251,7 +264,7 @@ public class MusicService extends Service {
             try{
                 if(play && (client.audioBusy() || !focus.acquire())){
                     wantsPlay=false;
-                    client.notice("Аудио занято. Нажмите «Продолжить» позже");
+                    client.notice(Texts.get(R.string.ui_audio_is_busy_tap_continue_later));
                 }
                 if(wantsPlay){
                     audio.start();

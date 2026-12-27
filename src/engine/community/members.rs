@@ -133,7 +133,10 @@ impl Engine {
 
     pub(super) fn community_review_member(&mut self, c: &V) {
         if !self.valid_member_change(c) {
-            return self.community_error("Права изменились. Обновите список участников.");
+            return self.community_error(tr!(
+                "Права изменились. Обновите список участников.",
+                "Permissions changed. Refresh the member list."
+            ));
         }
         self.community_send(
             json!({"@type":"getChatMember","chat_id":self.chat,
@@ -151,7 +154,10 @@ impl Engine {
             || id == self.me
             || self.community.members.get(&id) != Some(old)
         {
-            return self.community_error("Участник или его права изменились. Обновите список.");
+            return self.community_error(tr!(
+                "Участник или его права изменились. Обновите список.",
+                "Member or permissions changed. Refresh the list."
+            ));
         }
         let Some(status) = self
             .community
@@ -159,7 +165,10 @@ impl Engine {
             .as_ref()
             .and_then(|a| a.new_status(c, old))
         else {
-            return self.community_error("Недостаточно прав для этого действия.");
+            return self.community_error(tr!(
+                "Недостаточно прав для этого действия.",
+                "Insufficient permissions for this action."
+            ));
         };
         self.community_send(
             json!({"@type":"setChatMemberStatus","chat_id":self.chat,
@@ -179,7 +188,7 @@ impl Engine {
             "banned" if !access.basic && access.allows("can_restrict_members") => {
                 "chatMembersFilterBanned"
             }
-            _ => return self.community_error("Список недоступен."),
+            _ => return self.community_error(tr!("Список недоступен.", "List unavailable.")),
         };
         let query = clip(s(&c["query"]).trim(), 128);
         let offset = n(&c["offset"]);
@@ -188,7 +197,10 @@ impl Engine {
             || (access.basic && offset >= 200)
             || (filter == "admins" && !query.is_empty() && offset > 0 && !access.basic)
         {
-            return self.community_error("Обновите список участников.");
+            return self.community_error(tr!(
+                "Обновите список участников.",
+                "Refresh the member list."
+            ));
         }
         let page = Page {
             filter: filter.into(),
@@ -213,8 +225,10 @@ impl Engine {
 
     pub(super) fn community_next_page(&mut self, u: &V, page: Page) {
         if ty(u) != "supergroupFullInfo" || u["can_get_members"] != true {
-            return self
-                .community_error("Telegram ограничил просмотр списка. Попробуйте поиск по имени.");
+            return self.community_error(tr!(
+                "Telegram ограничил просмотр списка. Попробуйте поиск по имени.",
+                "Telegram restricted viewing the list. Try searching by name."
+            ));
         }
         // Match the filters TDLib uses internally for searchChatMembers on page one.
         let filter = match page.filter.as_str() {
@@ -228,7 +242,10 @@ impl Engine {
 
     pub(super) fn community_member_list(&mut self, u: &V, page: Page) {
         if ty(u) != "chatMembers" {
-            return self.community_error("Не удалось получить список участников.");
+            return self.community_error(tr!(
+                "Не удалось получить список участников.",
+                "Couldn't get member list."
+            ));
         }
         let Some(access) = self.community.access.as_ref() else {
             return;
@@ -270,7 +287,10 @@ impl Engine {
         if c["action"] == "add" {
             let id = n(&c["id"]);
             if id <= 0 || id == self.me || !self.community.contacts.contains(&id) {
-                return self.community_error("Выберите контакт из списка.");
+                return self.community_error(tr!(
+                    "Выберите контакт из списка.",
+                    "Choose a contact from the list."
+                ));
             }
             self.community_send(
                 json!({"@type":"addChatMember","chat_id":self.chat,
@@ -286,7 +306,8 @@ impl Engine {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'_')
             {
-                return self.community_error("Проверьте имя пользователя.");
+                return self
+                    .community_error(tr!("Проверьте имя пользователя.", "Check the username."));
             }
             json!({"@type":"searchPublicChat","username":username})
         } else {
@@ -315,7 +336,10 @@ impl Engine {
                 items.push(json!({"id":id,"name":name}));
             }
         } else {
-            return self.community_error("Не удалось получить контакты.");
+            return self.community_error(tr!(
+                "Не удалось получить контакты.",
+                "Couldn't get contacts."
+            ));
         }
         self.community_event(json!({"kind":"contacts","items":items,"query":query,
             "total":n(&u["total_count"])}));

@@ -34,7 +34,14 @@ impl Engine {
                 .iter()
                 .any(|id| self.history.rows[id]["spoiler"] == true)
         {
-            self.selection_result(batch.token, "Не все сообщения можно скопировать", None);
+            self.selection_result(
+                batch.token,
+                tr!(
+                    "Не все сообщения можно скопировать",
+                    "Not all messages can be copied"
+                ),
+                None,
+            );
             return;
         }
         // Keep both the JNI event and the Android clipboard transaction bounded.
@@ -51,7 +58,10 @@ impl Engine {
             if text.len() + part.len() + usize::from(!text.is_empty()) > 192 * 1024 {
                 self.selection_result(
                     batch.token,
-                    "Слишком много текста. Выберите меньше сообщений",
+                    tr!(
+                        "Слишком много текста. Выберите меньше сообщений",
+                        "Too much text. Select fewer messages"
+                    ),
                     None,
                 );
                 return;
@@ -62,15 +72,72 @@ impl Engine {
             text.push_str(part);
         }
         if text.is_empty() {
-            self.selection_result(batch.token, "В выбранных сообщениях нет текста", None);
+            self.selection_result(
+                batch.token,
+                tr!(
+                    "В выбранных сообщениях нет текста",
+                    "Selected messages contain no text"
+                ),
+                None,
+            );
         } else {
-            self.selection_result(batch.token, "", Some(text));
+            self.selection_result(batch.token, "", Some((text, &batch.ids)));
         }
     }
 
-    fn selection_result(&mut self, token: i64, error: &str, text: Option<String>) {
-        self.events.push(json!({"event":"selectionResult","chat":self.chat,
-            "generation":self.generation,"token":token,"ok":error.is_empty(),"error":error,"text":text}));
+    fn selection_result(&mut self, token: i64, error: &str, copy: Option<(String, &[i64])>) {
+        let mut result = json!({"event":"selectionResult","chat":self.chat,
+            "generation":self.generation,"token":token,"ok":error.is_empty(),"error":error,"text":null});
+        if let Some((text, ids)) = copy {
+            result["text"] = V::String(text);
+            result["copyIds"] = json!(ids);
+        }
+        self.events.push(result);
+    }
+
+    // TDLib can revoke a permission, replace a button or delete a message
+    // after a copy was approved but before this frame is handed to Android.
+    pub(super) fn guard_clipboard(&mut self) {
+        for index in 0..self.events.len() {
+            let event = &self.events[index];
+            let selection = event["event"] == "selectionResult" && event["text"].is_string();
+            let inline = event["event"] == "inlineAnswer" && event["copy"].is_string();
+            if !selection && !inline && event["event"] != "copied" {
+                continue;
+            }
+            let allowed = self.foreground
+                && !self.closed
+                && event["generation"] == self.generation
+                && self.export_allowed()
+                && if inline {
+                    self.inline_copy_current(event)
+                } else {
+                    let ids: Vec<_> = array(&event["copyIds"]).iter().map(n).collect();
+                    event["chat"] == self.chat
+                        && self.selectable(&ids)
+                        && ids
+                            .iter()
+                            .all(|id| self.history.rows[id]["spoiler"] != true)
+                };
+            let event = &mut self.events[index];
+            if let Some(fields) = event.as_object_mut() {
+                fields.remove("copyIds");
+                if inline {
+                    fields.remove("source");
+                }
+            }
+            if allowed {
+                continue;
+            }
+            let error = tr!("Копирование запрещено", "Copying is prohibited");
+            if selection {
+                event["text"] = V::Null;
+                event["ok"] = json!(false);
+                event["error"] = json!(error);
+            } else {
+                *event = json!({"event":"error","text":error});
+            }
+        }
     }
 
     fn selection_receipt(&mut self, token: i64, error: &str) {
@@ -84,7 +151,13 @@ impl Engine {
         // A background app may receive a result, but must never start a new mutation.
         if let Some(batch) = self.selection.take_if(|batch| !batch.submitted) {
             if matches!(batch.action, Action::Forward(_) | Action::Delete(_)) {
-                self.selection_receipt(batch.token, "Действие отменено до отправки запроса");
+                self.selection_receipt(
+                    batch.token,
+                    tr!(
+                        "Действие отменено до отправки запроса",
+                        "Action canceled before the request was sent"
+                    ),
+                );
             }
         }
     }
@@ -125,7 +198,10 @@ impl Engine {
                 self.last_selection_token = token;
                 self.selection_result(
                     token,
-                    "Дождитесь ответа Telegram на предыдущее действие",
+                    tr!(
+                        "Дождитесь ответа Telegram на предыдущее действие",
+                        "Wait for Telegram to respond to the previous action"
+                    ),
                     None,
                 );
             }
@@ -171,7 +247,14 @@ impl Engine {
         self.last_selection_token = token;
         self.selection = None;
         if !self.selectable(&ids) || ids.windows(2).any(|p| p[0] == p[1]) {
-            self.selection_result(token, "Выбранные сообщения изменились", None);
+            self.selection_result(
+                token,
+                tr!(
+                    "Выбранные сообщения изменились",
+                    "Selected messages changed"
+                ),
+                None,
+            );
             return;
         }
         self.selection_serial += 1;
@@ -224,7 +307,14 @@ impl Engine {
             {
                 self.forward_selection(batch, target);
             } else {
-                self.selection_result(batch.token, "Пересылка в этот чат недоступна", None);
+                self.selection_result(
+                    batch.token,
+                    tr!(
+                        "Пересылка в этот чат недоступна",
+                        "Forwarding to this chat is unavailable"
+                    ),
+                    None,
+                );
             }
             return;
         }
@@ -237,20 +327,41 @@ impl Engine {
         }
         if ty(u) != "messageProperties" {
             self.selection = None;
-            self.selection_result(token, "Не удалось проверить права на сообщения", None);
+            self.selection_result(
+                token,
+                tr!(
+                    "Не удалось проверить права на сообщения",
+                    "Couldn't check message permissions"
+                ),
+                None,
+            );
             return;
         }
         let protected = protected_message(u);
-        if batch.action == Action::Copy && (u["can_be_copied"] != true || protected) {
+        if batch.action == Action::Copy && (u["can_be_copied"] != true || !local_save_allowed(u)) {
             self.selection = None;
-            self.selection_result(token, "Не все сообщения можно скопировать", None);
+            self.selection_result(
+                token,
+                tr!(
+                    "Не все сообщения можно скопировать",
+                    "Not all messages can be copied"
+                ),
+                None,
+            );
             return;
         }
         if matches!(batch.action, Action::Forward(_))
             && (u["can_be_forwarded"] != true || protected)
         {
             self.selection = None;
-            self.selection_result(token, "Не все сообщения можно переслать", None);
+            self.selection_result(
+                token,
+                tr!(
+                    "Не все сообщения можно переслать",
+                    "Not all messages can be forwarded"
+                ),
+                None,
+            );
             return;
         }
         batch.local &= u["can_be_deleted_only_for_self"] == true;
@@ -264,7 +375,14 @@ impl Engine {
     fn selection_checked(&mut self, mut batch: Selection) {
         let token = batch.token;
         if !self.selectable(&batch.ids) {
-            self.selection_result(token, "Выбранные сообщения изменились", None);
+            self.selection_result(
+                token,
+                tr!(
+                    "Выбранные сообщения изменились",
+                    "Selected messages changed"
+                ),
+                None,
+            );
             return;
         }
         match batch.action {
@@ -272,11 +390,19 @@ impl Engine {
             Action::Forward(target) => {
                 let destination = self.forward_destination(target);
                 if !self.export_allowed() || destination.is_none() {
-                    self.selection_result(token, "Пересылка недоступна", None);
+                    self.selection_result(
+                        token,
+                        tr!("Пересылка недоступна", "Forwarding unavailable"),
+                        None,
+                    );
                 } else if !destination.is_some_and(recipients::is_group_or_channel) {
                     self.forward_selection(batch, target);
                 } else if self.me == 0 {
-                    self.selection_result(token, "Пересылка недоступна", None);
+                    self.selection_result(
+                        token,
+                        tr!("Пересылка недоступна", "Forwarding unavailable"),
+                        None,
+                    );
                 } else {
                     self.send(json!({"@type":"getChatMember","chat_id":target,
                         "member_id":{"@type":"messageSenderUser","user_id":self.me},
@@ -293,7 +419,10 @@ impl Engine {
                 if (revoke && !batch.all) || (!revoke && !batch.local) {
                     self.selection_result(
                         token,
-                        "Не все сообщения можно удалить этим способом",
+                        tr!(
+                            "Не все сообщения можно удалить этим способом",
+                            "Not all messages can be deleted this way"
+                        ),
                         None,
                     );
                     return;
@@ -323,7 +452,7 @@ impl Engine {
             let error = if ty(u) == "ok" {
                 ""
             } else {
-                "Удаление не подтверждено"
+                tr!("Удаление не подтверждено", "Deletion wasn't confirmed")
             };
             self.selection_receipt(batch.token, error);
             return;
@@ -387,6 +516,45 @@ mod tests {
     }
 
     #[test]
+    fn clipboard_delivery_rechecks_protection_even_after_properties_passed() {
+        for update in [
+            json!({"@type":"updateChatHasProtectedContent","chat_id":77,"has_protected_content":true}),
+            json!({"@type":"updateDeleteMessages","chat_id":77,"message_ids":[12],"from_cache":false}),
+            json!({"@type":"updateMessageEphemeralContent","chat_id":77,"message_id":12,
+                "ephemeral_content":{"@type":"ephemeralMessageContent","can_be_saved":false}}),
+        ] {
+            for batch in [false, true] {
+                let mut e = engine();
+                if batch {
+                    command(&mut e, "copy", 10);
+                } else {
+                    e.command(&json!({"cmd":"copy","id":12,"chat":77}));
+                }
+                for check in std::mem::take(&mut e.requests) {
+                    props(
+                        &mut e,
+                        &check,
+                        json!({"can_be_copied":true,"can_be_saved":true}),
+                    );
+                }
+                assert!(e
+                    .events
+                    .iter()
+                    .any(|event| s(&event["text"]).contains("Первое")));
+                e.update(&update);
+                let frame = e.flush();
+                assert!(!frame.iter().any(|v| v["event"] == "copied"
+                    || (v["event"] == "selectionResult" && v["text"].is_string())));
+                if batch {
+                    assert!(frame.iter().any(|v| v["event"] == "selectionResult"
+                        && v["ok"] == false
+                        && v["token"] == 10));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn copying_never_exports_protected_hidden_or_oversize_content() {
         for case in [
             "secret",
@@ -397,6 +565,7 @@ mod tests {
             "ephemeral",
             "timed",
             "denied",
+            "noLocalSave",
             "currentUser",
             "otherUser",
             "gone",
@@ -429,6 +598,7 @@ mod tests {
                     &mut e,
                     &check,
                     json!({"can_be_copied":case!="denied" || check["message_id"]!=23,
+                    "can_be_saved":case!="noLocalSave" || check["message_id"]!=23,
                     "has_protected_content_by_current_user":case=="currentUser",
                     "has_protected_content_by_other_user":case=="otherUser"}),
                 );
@@ -690,7 +860,7 @@ mod tests {
             props(
                 &mut e,
                 &check,
-                json!({"can_be_copied":true,"can_be_forwarded":true}),
+                json!({"can_be_copied":true,"can_be_saved":true,"can_be_forwarded":true}),
             );
             assert!(e.events.iter().all(|v| v["event"] != "copied"));
             assert!(e.requests.is_empty());
@@ -886,7 +1056,11 @@ mod tests {
             );
             command(&mut e, "copy", token);
             for req in std::mem::take(&mut e.requests) {
-                props(&mut e, &req, json!({"can_be_copied":true}));
+                props(
+                    &mut e,
+                    &req,
+                    json!({"can_be_copied":true,"can_be_saved":true}),
+                );
             }
             let result = e.events.pop().unwrap();
             assert_eq!(result["text"], expected);
@@ -897,7 +1071,11 @@ mod tests {
         );
         command(&mut e, "copy", 3);
         for req in std::mem::take(&mut e.requests) {
-            props(&mut e, &req, json!({"can_be_copied":true}));
+            props(
+                &mut e,
+                &req,
+                json!({"can_be_copied":true,"can_be_saved":true}),
+            );
         }
         let empty = e.events.pop().unwrap();
         assert_eq!(empty["ok"], false);
@@ -911,10 +1089,18 @@ mod tests {
         let checks = std::mem::take(&mut e.requests);
         assert_eq!(checks.len(), 2);
         for _ in 0..2 {
-            props(&mut e, &checks[1], json!({"can_be_copied":true}));
+            props(
+                &mut e,
+                &checks[1],
+                json!({"can_be_copied":true,"can_be_saved":true}),
+            );
             assert!(e.events.is_empty());
         }
-        props(&mut e, &checks[0], json!({"can_be_copied":true}));
+        props(
+            &mut e,
+            &checks[0],
+            json!({"can_be_copied":true,"can_be_saved":true}),
+        );
         let copy = e.events.pop().unwrap();
         assert_eq!(copy["event"], "selectionResult");
         assert_eq!(copy["text"], "Первое\nВторое");

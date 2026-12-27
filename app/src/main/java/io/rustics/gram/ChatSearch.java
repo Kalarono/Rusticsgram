@@ -28,7 +28,7 @@ final class ChatSearch {
     }
     void open() {
         box=host.ui.col();
-        query=host.ui.field("Текст сообщения",InputType.TYPE_CLASS_TEXT,256);
+        query=host.ui.field(Texts.get(R.string.ui_message_text_2),InputType.TYPE_CLASS_TEXT,256);
         query.setSaveEnabled(false);
         if(secret){
             query.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -43,16 +43,16 @@ final class ChatSearch {
         });
         LinearLayout input=host.ui.row();
         host.ui.flex(input,query);
-        input.addView(host.ui.button("Найти",false,this::find));
+        input.addView(host.ui.button(Texts.get(R.string.ui_find),false,this::find));
         box.addView(input);
         status=host.ui.text("",14,host.ui.muted,false); box.addView(status);
         LinearLayout buttons=host.ui.row();
-        previous=host.ui.button("Новее",false,()->step(-1));
-        next=host.ui.button("Старее",false,()->step(1));
+        previous=host.ui.button(Texts.get(R.string.ui_newer),false,()->step(-1));
+        next=host.ui.button(Texts.get(R.string.ui_older),false,()->step(1));
         previous.setEnabled(false); next.setEnabled(false);
         host.ui.flex(buttons,previous);
         host.ui.flex(buttons,next);
-        host.ui.flex(buttons,host.ui.button("Закрыть",false,this::close));
+        host.ui.flex(buttons,host.ui.button(Texts.get(R.string.ui_close),false,this::close));
         box.addView(buttons);
         page.addView(box,1);
         query.requestFocus();
@@ -77,7 +77,7 @@ final class ChatSearch {
             if(keyboard!=null)keyboard.hideSoftInputFromWindow(query.getWindowToken(),0);
         }
         if(index>0)selected=index;
-        status.setText(!error.isEmpty()?error:loading?"Поиск…":count==0?(e.optBoolean("more")?"Совпадений на этой странице нет":"Совпадений нет"):index+" / "+count+(e.optBoolean("limited")?" (первые 500)":e.optBoolean("more")?"+":""));
+        status.setText(!error.isEmpty()?error:loading?Texts.get(R.string.ui_search):count==0?(e.optBoolean("more")?Texts.get(R.string.ui_no_matches_on_this_page):Texts.get(R.string.ui_no_matches)):index+" / "+count+(e.optBoolean("limited")?Texts.get(R.string.ui_first_500):e.optBoolean("more")?"+":""));
         previous.setEnabled(!loading && index>1);
         next.setEnabled(!loading && (index<count || e.optBoolean("more")));
     }

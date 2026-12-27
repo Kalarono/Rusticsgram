@@ -22,6 +22,8 @@ pub(super) struct Thread {
     loading: bool,
     older: bool,
     detached: bool,
+    discussion_group: bool,
+    protected: Option<bool>,
     default_write: bool,
     permissions_ready: bool,
     member_write: Option<bool>,
@@ -43,6 +45,8 @@ impl Thread {
             loading: true,
             older: false,
             detached: false,
+            discussion_group: false,
+            protected: None,
             default_write: false,
             permissions_ready: false,
             member_write: None,
@@ -79,6 +83,20 @@ impl Thread {
 }
 
 impl Engine {
+    // Linked discussions need not have a position in any chat list. Their
+    // protection must survive eviction from the bounded chat summary cache.
+    pub(super) fn comment_copy_allowed(&self, token: i64) -> bool {
+        self.comments.as_ref().is_some_and(|t| {
+            t.token == token
+                && t.discussion_group
+                && t.protected == Some(false)
+                && self
+                    .chats
+                    .get(&t.chat)
+                    .is_none_or(|chat| n(&chat["secret"]) == 0 && chat["protected"] != true)
+        })
+    }
+
     pub(super) fn comment_inline_target(&self, token: i64, message: i64) -> Option<(i64, &V)> {
         let thread = self
             .comments
@@ -104,7 +122,7 @@ impl Engine {
                         .get(&post)
                         .is_some_and(|row| row["pending"] != true && row["ephemeral"] != true)
                 {
-                    self.events.push(json!({"event":"commentError","token":token,"text":"Публикация недоступна"}));
+                    self.events.push(json!({"event":"commentError","token":token,"text":tr!("Публикация недоступна", "Posting unavailable")}));
                     return;
                 }
                 self.comments = Some(Thread::new(token, post));
@@ -197,12 +215,12 @@ impl Engine {
                 .chats
                 .get(&n(&sender["chat_id"]))
                 .map(|chat| s(&chat["title"]))
-                .unwrap_or("Канал"),
+                .unwrap_or(tr!("Канал", "Channel")),
             _ => self
                 .users
                 .get(&n(&sender["user_id"]))
                 .map(String::as_str)
-                .unwrap_or("Участник"),
+                .unwrap_or(tr!("Участник", "Member")),
         };
         let mut row = message(m, name);
         row["comments"] = V::Null;
@@ -233,6 +251,8 @@ impl Engine {
             {
                 let t = self.comments.as_mut().unwrap();
                 t.chat = n(&u["chat_id"]);
+                t.discussion_group = false;
+                t.protected = None;
                 t.root = n(&u["message_thread_id"]);
                 t.roots = array(&u["messages"])
                     .iter()
@@ -246,9 +266,15 @@ impl Engine {
             }
             "commentCheck" | "commentThread" => {
                 let text = if ty(u) == "error" {
-                    "Не удалось открыть обсуждение"
+                    tr!(
+                        "Не удалось открыть обсуждение",
+                        "Couldn't open the discussion"
+                    )
                 } else {
-                    "Комментарии к этой публикации недоступны"
+                    tr!(
+                        "Комментарии к этой публикации недоступны",
+                        "Comments on this post are unavailable"
+                    )
                 };
                 self.events
                     .push(json!({"event":"commentError","token":token,"text":text}));
@@ -256,8 +282,16 @@ impl Engine {
             }
             "commentChat" => {
                 let t = self.comments.as_mut().unwrap();
-                t.default_write = ty(u) == "chat"
-                    && n(&u["id"]) == t.chat
+                let current = ty(u) == "chat" && n(&u["id"]) == t.chat;
+                t.discussion_group = current
+                    && (ty(&u["type"]) == "chatTypeBasicGroup"
+                        || (ty(&u["type"]) == "chatTypeSupergroup"
+                            && u["type"]["is_channel"] == false));
+                // A protection update can arrive while getChat is in flight.
+                if t.discussion_group && t.protected.is_none() {
+                    t.protected = u["has_protected_content"].as_bool();
+                }
+                t.default_write = current
                     && u["type"]["is_channel"] != true
                     && u["permissions"]["can_send_basic_messages"] == true;
                 t.dirty = true;
@@ -426,6 +460,9 @@ impl Engine {
                     self.finish_comment(ok);
                 }
             }
+            "updateChatHasProtectedContent" if chat == t.chat => {
+                t.protected = u["has_protected_content"].as_bool();
+            }
             "updateChatPermissions" if chat == t.chat => {
                 t.default_write = u["permissions"]["can_send_basic_messages"] == true;
                 t.dirty = true;
@@ -438,6 +475,15 @@ impl Engine {
                     }
                 }
                 t.dirty = true;
+            }
+            "updateMessageEphemeralContent"
+                if chat == t.chat && !u["ephemeral_content"].is_null() =>
+            {
+                if let Some(row) = t.rows.get_mut(&id) {
+                    row["ephemeral"] = json!(true);
+                    content(row, &V::Null);
+                    t.dirty = true;
+                }
             }
             "updateMessageContent" | "updateMessageEdited" if chat == t.chat => {
                 if let Some(row) = t.rows.get_mut(&id) {
@@ -469,6 +515,101 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copy_in_a_discussion_survives_eviction_but_respects_both_chats() {
+        let mut engine = Engine::new(&json!({}));
+        engine.auth = "Ready".into();
+        engine.chat = -100;
+        engine.generation = 3;
+        engine
+            .chats
+            .insert(-100, json!({"channel":true,"protected":false}));
+        for id in 1..CHAT_LIMIT as i64 {
+            engine.chats.insert(
+                id,
+                json!({"positions":[{"list":{"@type":"chatListMain"},"order":id}]}),
+            );
+        }
+        let discussion = json!({"@type":"chat","id":-200,"has_protected_content":false,
+            "type":{"@type":"chatTypeSupergroup","supergroup_id":200,"is_channel":false},
+            "@extra":["commentChat",3,1]});
+        engine.remember_chat(&discussion);
+        assert!(!engine.chats.contains_key(&-200));
+        let mut thread = Thread::new(1, 8);
+        thread.chat = -200;
+        let button = json!({"text":"Код","type":"inlineKeyboardButtonTypeCopyText","value":"demo"});
+        thread
+            .rows
+            .insert(22, json!({"id":22,"inlineKeyboard":[[button]]}));
+        engine.comments = Some(thread);
+        let command =
+            json!({"cmd":"inlineButton","thread":1,"id":22,"row":0,"column":0,"button":button});
+        let queue = |e: &mut Engine| {
+            e.requests.clear();
+            e.command(&command);
+            if let Some(req) = e.requests.last() {
+                assert_eq!(ty(req), "getMessageProperties");
+                assert_eq!(req["chat_id"], -200);
+                assert_eq!(req["message_id"], 22);
+                e.update(&json!({"@type":"messageProperties","can_be_saved":true,"@extra":req["@extra"]}));
+            }
+        };
+        let copied = |e: &mut Engine| {
+            queue(e);
+            e.flush().iter().any(|event| event["copy"] == "demo")
+        };
+        assert!(
+            !copied(&mut engine),
+            "unknown protection must block copying"
+        );
+        engine.update(&discussion);
+        engine.requests.clear();
+        engine.command(&command);
+        let req = engine.requests.last().unwrap();
+        assert_eq!(ty(req), "getMessageProperties");
+        engine.update(
+            &json!({"@type":"messageProperties","can_be_saved":false,"@extra":req["@extra"]}),
+        );
+        assert!(!engine.flush().iter().any(|e| e["copy"].is_string()));
+        assert!(
+            copied(&mut engine),
+            "getChat verified the unprotected discussion"
+        );
+        for id in [-200, -100] {
+            queue(&mut engine);
+            engine.update(&json!({"@type":"updateChatHasProtectedContent","chat_id":id,"has_protected_content":true}));
+            assert!(
+                !engine.flush().iter().any(|e| e["copy"].is_string()),
+                "queued copy after protection changed in {id}"
+            );
+            assert!(!copied(&mut engine));
+            engine.update(&json!({"@type":"updateChatHasProtectedContent","chat_id":id,"has_protected_content":false}));
+            assert!(copied(&mut engine));
+        }
+        queue(&mut engine);
+        engine.update(
+            &json!({"@type":"updateMessageEphemeralContent","chat_id":-200,"message_id":22,
+            "ephemeral_content":{"@type":"ephemeralMessageContent","can_be_saved":false}}),
+        );
+        assert!(!engine.flush().iter().any(|e| e["copy"].is_string()));
+        assert!(!copied(&mut engine));
+        engine.command(&json!({"cmd":"commentClose","token":1}));
+        assert!(!copied(&mut engine));
+
+        // A late getChat snapshot must not override a newer ban.
+        let mut next = Thread::new(2, 8);
+        next.chat = -200;
+        engine.comments = Some(next);
+        engine.update(&json!({"@type":"updateChatHasProtectedContent","chat_id":-200,"has_protected_content":true}));
+        let mut late = discussion;
+        late["@extra"][2] = json!(2);
+        engine.update(&late);
+        assert!(!engine.comment_copy_allowed(2));
+        engine.update(&json!({"@type":"updateChatHasProtectedContent","chat_id":-200,"has_protected_content":false}));
+        assert!(engine.comment_copy_allowed(2));
+        assert!(!engine.comment_copy_allowed(1));
+    }
 
     #[test]
     fn inline_button_targets_discussion_and_ignores_reply_after_close() {

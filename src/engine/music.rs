@@ -96,10 +96,9 @@ impl Engine {
             }
             let media = &row["media"];
             self.music.files.insert(id, n(&media["file"]));
-            let title = s(&media["title"]);
+            // An empty title needs a label in the current UI language at display time.
             tracks.push(
-                json!({"id":id,"title":if title.is_empty() {"Аудио"} else {title},
-                "performer":s(&media["performer"])}),
+                json!({"id":id,"title":s(&media["title"]),"performer":s(&media["performer"])}),
             );
         }
         self.events.push(
@@ -166,6 +165,12 @@ impl Engine {
                         .filter(|id| self.music.files.contains_key(id)),
                 );
             }
+            "updateMessageEphemeralContent" if !u["ephemeral_content"].is_null() => {
+                let id = n(&u["message_id"]);
+                if self.music.files.contains_key(&id) {
+                    removed.push(id);
+                }
+            }
             "updateMessageContent" => {
                 let id = n(&u["message_id"]);
                 let content = &u["new_content"];
@@ -192,6 +197,10 @@ impl Engine {
             _ => return,
         }
         if removed.contains(&self.music.current) {
+            self.events.retain(|e| {
+                e["session"] != session
+                    || !matches!(s(&e["event"]), "musicQueue" | "musicFile" | "musicCaption")
+            });
             self.stop_music();
             self.events
                 .push(json!({"event":"musicStopped","session":session}));
@@ -360,12 +369,14 @@ mod tests {
     }
 
     #[test]
-    fn queued_tracks_without_a_title_have_a_label_and_spoiled_captions_stay_hidden() {
+    fn queued_tracks_preserve_missing_titles_and_keep_spoiled_captions_hidden() {
         let (mut e, session) = queue();
         e.history.rows.get_mut(&1).unwrap()["media"]["title"] = json!("");
+        e.history.rows.get_mut(&2).unwrap()["media"]["title"] = json!("Аудио");
         e.command(&json!({"cmd":"media","playlist":true,"id":1,"chat":77,"generation":3}));
         let event = e.flush().pop().unwrap();
-        assert_eq!(event["tracks"][0]["title"], "Аудио");
+        assert_eq!(event["tracks"][0]["title"], "");
+        assert_eq!(event["tracks"][1]["title"], "Аудио");
         assert_ne!(e.music.session, session);
         e.command(&load(e.music.session, 1, 1));
         let mut msg = track(1);
@@ -445,6 +456,8 @@ mod tests {
     fn music_stops_when_protected_or_deleted_even_while_visiting_another_chat() {
         for update in [
             json!({"@type":"updateChatHasProtectedContent","chat_id":77,"has_protected_content":true}),
+            json!({"@type":"updateMessageEphemeralContent","chat_id":77,"message_id":2,
+                "ephemeral_content":{"can_be_saved":false}}),
             json!({"@type":"updateDeleteMessages","chat_id":77,"message_ids":[3,2],"is_permanent":true}),
             json!({"@type":"updateMessageContent","chat_id":77,"message_id":2,
                 "new_content":{"@type":"messageAudio","audio":{"audio":{"id":1000}}}}),

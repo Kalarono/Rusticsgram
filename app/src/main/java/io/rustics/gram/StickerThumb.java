@@ -132,7 +132,7 @@ final class StickerThumb {
                 boundEpoch = epoch;
                 show(images.get(file));
             }
-            fallback.setText(emoji.isEmpty() ? "Стикер" : emoji);
+            fallback.setText(emoji.isEmpty() ? Texts.get(R.string.ui_sticker) : emoji);
             fallback.setTextSize(emoji.isEmpty() ? 15 : 42);
             setContentDescription(description);
             if (isAttachedToWindow()) register(this);

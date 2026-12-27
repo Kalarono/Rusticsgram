@@ -41,15 +41,15 @@ final class MessageSelection {
         Ui ui=host.ui;
         bar=ui.row();
         ui.pad(bar,4,4);
-        bar.addView(ui.icon(R.drawable.ic_close,"Снять выделение",this::clear));
+        bar.addView(ui.icon(R.drawable.ic_close,Texts.get(R.string.ui_deselect),this::clear));
         count=ui.text("",16,ui.ink,true);
         count.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         ui.flex(bar,count);
-        copy=ui.icon(R.drawable.ic_copy,"Копировать выбранные",()->request("copy"));
+        copy=ui.icon(R.drawable.ic_copy,Texts.get(R.string.ui_copy_selected),()->request("copy"));
         bar.addView(copy);
-        forward=ui.icon(R.drawable.ic_forward,"Переслать выбранные",this::chooseRecipient);
+        forward=ui.icon(R.drawable.ic_forward,Texts.get(R.string.ui_forward_selected),this::chooseRecipient);
         bar.addView(forward);
-        delete=ui.icon(R.drawable.ic_delete,"Удалить выбранные",()->request("deleteOptions"));
+        delete=ui.icon(R.drawable.ic_delete,Texts.get(R.string.ui_delete_selected),()->request("deleteOptions"));
         delete.setColorFilter(ui.warning);
         bar.addView(delete);
         bar.setVisibility(View.GONE);
@@ -84,7 +84,7 @@ final class MessageSelection {
 
     void toggle(JSONObject item){
         if(confirmed && visible()){
-            host.notice("Дождитесь ответа Telegram на предыдущее действие");
+            host.notice(Texts.get(R.string.ui_wait_for_telegram_to_respond_to_the));
             return;
         }
         if(!selectable(item) || !host.showsConversation(room) || token!=0)return;
@@ -103,7 +103,7 @@ final class MessageSelection {
         header.setVisibility(active()?View.GONE:View.VISIBLE);
         footer.setVisibility(active()?View.GONE:View.VISIBLE);
         bar.setVisibility(active()?View.VISIBLE:View.GONE);
-        count.setText(token==0?"Выбрано "+ids.size():"Ожидание…");
+        count.setText(token==0?Texts.get(R.string.ui_selected)+ids.size():Texts.get(R.string.ui_waiting));
         copy.setVisibility(allowExport?View.VISIBLE:View.GONE);
         forward.setVisibility(allowExport?View.VISIBLE:View.GONE);
         copy.setEnabled(token==0);
@@ -126,7 +126,7 @@ final class MessageSelection {
         if(prompt!=null){prompt.dismiss();prompt=null;}
         // Dismissing highlights cannot recall an operation already confirmed by the user.
         if(confirmed && keepResult && visible()){
-            host.notice("Действие подтверждено. Ждём ответа Telegram");
+            host.notice(Texts.get(R.string.ui_action_confirmed_waiting_for_telegram_to_respond));
         }else{
             if(token!=0 && !confirmed && visible())host.cmd("selection","action","cancel","chat",room.id,
                 "generation",generation,"token",token);
@@ -150,12 +150,12 @@ final class MessageSelection {
     private void chooseRecipient(){
         if(!active() || !visible() || token!=0 || !allowExport)return;
         long start=++revision;
-        Recipients.show(host,"Переслать в чат",true,new LinkedHashSet<>(),new LinkedHashSet<>(),null,target->{
+        Recipients.show(host,Texts.get(R.string.ui_forward_to_chat),true,new LinkedHashSet<>(),new LinkedHashSet<>(),null,target->{
             if(start!=revision || !visible() || !allowExport)return;
-            prompt=new AlertDialog.Builder(host).setTitle("Переслать выбранные сообщения?")
-                .setMessage("В чат «"+target.optString("title")+"»\nВыбрано сообщений — "+ids.size())
-                .setNegativeButton("Отмена",null)
-                .setPositiveButton("Переслать",(d,w)->{
+            prompt=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_forward_selected_messages))
+                .setMessage(Texts.get(R.string.ui_to_chat)+target.optString("title")+Texts.get(R.string.ui_messages_selected)+ids.size())
+                .setNegativeButton(Texts.get(R.string.ui_cancel),null)
+                .setPositiveButton(Texts.get(R.string.ui_forward),(d,w)->{
                     if(start!=revision || !visible() || token!=0 || !allowExport)return;
                     prompt=null;
                     confirmed=true;
@@ -178,25 +178,25 @@ final class MessageSelection {
     private AlertDialog.Builder question(String title,long request){
         return new AlertDialog.Builder(host).setTitle(title)
             .setOnCancelListener(d->cancelPrompt(request))
-            .setNegativeButton("Отмена",(d,w)->cancelPrompt(request));
+            .setNegativeButton(Texts.get(R.string.ui_cancel),(d,w)->cancelPrompt(request));
     }
 
     private void deletionOptions(JSONObject event){
         long request=token;
         ArrayList<String> labels=new ArrayList<>();
-        if(event.optBoolean("local"))labels.add("У меня");
-        if(event.optBoolean("all"))labels.add("У всех");
+        if(event.optBoolean("local"))labels.add(Texts.get(R.string.ui_for_me));
+        if(event.optBoolean("all"))labels.add(Texts.get(R.string.ui_for_everyone));
         if(labels.isEmpty()){
-            host.notice("Нет общего способа удалить выбранные сообщения");
+            host.notice(Texts.get(R.string.ui_no_common_way_to_delete_the_selected));
             cancelPrompt(request);
             return;
         }
-        prompt=room.showDialog(question("Удалить выбранные сообщения",request).setItems(labels.toArray(new String[0]),(d,i)->{
+        prompt=room.showDialog(question(Texts.get(R.string.ui_delete_selected_messages),request).setItems(labels.toArray(new String[0]),(d,i)->{
             if(!visible() || request!=token)return;
-            boolean revoke="У всех".equals(labels.get(i));
-            prompt=room.showDialog(question(revoke?"Удалить у всех?":"Удалить у меня?",request)
-                .setMessage("Выбрано сообщений — "+ids.size())
-                .setPositiveButton("Удалить",(dialog,which)->{
+            boolean revoke=event.optBoolean("all") && (!event.optBoolean("local") || i==1);
+            prompt=room.showDialog(question(revoke?Texts.get(R.string.ui_delete_for_everyone):Texts.get(R.string.ui_delete_for_me),request)
+                .setMessage(Texts.get(R.string.ui_messages_selected_2)+ids.size())
+                .setPositiveButton(Texts.get(R.string.ui_delete),(dialog,which)->{
                     if(!visible() || request!=token || confirmed)return;
                     prompt=null;
                     confirmed=true;
@@ -209,8 +209,8 @@ final class MessageSelection {
     private void reportReceipt(JSONObject event){
         if(event.has("forwarded")){
             int sent=event.optInt("forwarded"), total=event.optInt("total");
-            host.notice(sent==0?"Пересылка не подтверждена":"Принято к пересылке "+sent+" из "+total);
-        }else host.notice(event.optBoolean("ok")?"Удаление подтверждено":event.optString("error"));
+            host.notice(sent==0?Texts.get(R.string.ui_forwarding_unconfirmed):Texts.get(R.string.ui_accepted_for_forwarding)+sent+Texts.get(R.string.ui_of)+total);
+        }else host.notice(event.optBoolean("ok")?Texts.get(R.string.ui_deletion_confirmed):event.optString("error"));
     }
 
     void event(JSONObject event){
@@ -239,8 +239,8 @@ final class MessageSelection {
         if(allowExport && !event.isNull("text")){
             host.getSystemService(ClipboardManager.class).setPrimaryClip(
                 ClipData.newPlainText("Rusticsgram",event.optString("text")));
-            if(android.os.Build.VERSION.SDK_INT<33)host.notice("Скопировано");
-        }else if(event.isNull("text"))host.notice("Удаление подтверждено");
+            if(android.os.Build.VERSION.SDK_INT<33)host.notice(Texts.get(R.string.ui_copied));
+        }else if(event.isNull("text"))host.notice(Texts.get(R.string.ui_deletion_confirmed));
         clear();
     }
 }

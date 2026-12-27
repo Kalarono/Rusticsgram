@@ -1,8 +1,12 @@
 package io.rustics.gram;
 
 import android.app.AlertDialog;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityManager;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.ListView;
 import android.widget.TextView;
 import org.json.JSONArray;
@@ -15,7 +19,9 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowAccessibilityManager;
 import org.robolectric.shadows.ShadowAlertDialog;
 import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.util.ReflectionHelpers;
@@ -28,7 +34,7 @@ import static org.robolectric.util.ReflectionHelpers.ClassParameter.from;
 @Config(sdk=34, qualifiers="w320dp-h640dp-mdpi")
 public class MessageActionsTest {
     public static class Host extends ScreenTest.OfflineActivity {
-        JSONObject pin, media, jump, selection, chooserRequest;
+        JSONObject pin, media, jump, selection, chooserRequest, openedMedia;
         String notice;
         boolean connected;
         @Override void connect(){
@@ -42,6 +48,7 @@ public class MessageActionsTest {
             else if(command.equals("selection"))selection=obj(fields);
             else if(command.equals("recipientsSearch"))chooserRequest=obj(fields);
             else if(command.equals("sharedMedia"))media=obj(fields);
+            else if(command.equals("media"))openedMedia=obj(fields);
             else if(command.equals("sharedMediaJump"))jump=obj(fields);
             else super.cmd(command,fields);
         }
@@ -126,6 +133,220 @@ public class MessageActionsTest {
     private void tapMessage(int position){
         View row=list.getAdapter().getView(position,null,list);
         list.performItemClick(row,position,list.getItemIdAtPosition(position));
+    }
+
+    private static void point(Ui.Rows rows,int action,float x,float y){
+        MotionEvent event=MotionEvent.obtain(0,20,action,x,y,0);
+        try{rows.captureTap(event);}finally{event.recycle();}
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void accessibilityClickAfterScrollingDoesNotRevealTheSpoilerUnderTheFinger(){
+        ShadowAccessibilityManager manager=Shadow.extract(host.getSystemService(AccessibilityManager.class));
+        manager.setEnabled(true);
+        history(4,new JSONArray().put(obj("id",12,"text","Тайна!","spoiler",true,
+                "entities",new JSONArray().put(obj("offset",0,"length",5,
+                "type",obj("@type","textEntityTypeSpoiler"))))));
+        focusFirstMessage();
+        View row=list.getSelectedView();
+        TextView text=(TextView)find(row,"Тайна!");
+        assertNotNull(text);
+        int[] location=new int[2];
+        text.getLocationOnScreen(location);
+        float x=location[0]+text.getTotalPaddingLeft()+text.getLayout().getLineWidth(0)/2f;
+        float y=location[1]+text.getTotalPaddingTop()+text.getLayout().getLineBottom(0)/2f;
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        Ui.Rows rows=ReflectionHelpers.getField(room,"rows");
+        point(rows,MotionEvent.ACTION_DOWN,x,y-80);
+        point(rows,MotionEvent.ACTION_MOVE,x,y);
+        point(rows,MotionEvent.ACTION_UP,x,y);
+        assertTrue(row.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK,null));
+        assertTrue("Scroll release exposed the spoiler",RichText.hasHiddenText(text));
+        point(rows,MotionEvent.ACTION_DOWN,x,y);
+        point(rows,MotionEvent.ACTION_UP,x,y);
+        assertTrue(row.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK,null));
+        assertTrue("Accessibility click reused a previous tap",RichText.hasHiddenText(text));
+        point(rows,MotionEvent.ACTION_DOWN,x,y);
+        point(rows,MotionEvent.ACTION_CANCEL,x,y);
+        point(rows,MotionEvent.ACTION_UP,x,y);
+        assertTrue(list.performItemClick(row,1,12));
+        assertTrue("Cancelled touch exposed the spoiler",RichText.hasHiddenText(text));
+        point(rows,MotionEvent.ACTION_DOWN,x,y);
+        point(rows,MotionEvent.ACTION_UP,x,y);
+        assertTrue(list.performItemClick(row,1,12));
+        assertFalse("Direct touch should still reveal the spoiler",RichText.hasHiddenText(text));
+    }
+
+    @Test public void enterLetsTheReaderChooseAVisibleLinkBeforeConfirmingItsAddress(){
+        JSONArray links=new JSONArray();
+        for(int i=0;i<3;i++)links.put(obj("offset",i*4,"length",3,"type",
+                obj("@type","textEntityTypeTextUrl","url","https://example.org/"+i)));
+        links.put(obj("offset",8,"length",3,"type",obj("@type","textEntityTypeSpoiler")));
+        history(4,new JSONArray().put(obj("id",1,"text","one two hid","media",JSONObject.NULL,"entities",links)));
+        focusFirstMessage();
+        list.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_ENTER));
+        list.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_ENTER));
+        ShadowLooper.idleMainLooper();
+        AlertDialog choices=ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(choices);
+        assertNotNull(choices.getListView());
+        assertEquals(2,choices.getListView().getCount());
+        assertNull(find(choices.getWindow().getDecorView(),"Открыть сообщение"));
+        choose("two");
+        AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(find(dialog.getWindow().getDecorView(),"https://example.org/1"));
+        org.robolectric.shadows.ShadowActivity activity=Shadow.extract(host);
+        assertNull(activity.getNextStartedActivity());
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertEquals("https://example.org/1",activity.getNextStartedActivity().getDataString());
+    }
+
+    private void focusFirstMessage(){
+        ShadowLooper.idleMainLooper();
+        assertTrue(list.requestFocusFromTouch());
+        list.setSelection(1);
+        ShadowLooper.idleMainLooper();
+        assertNotNull(list.getSelectedView());
+    }
+
+    private void rowMenu(){
+        for(int action:new int[]{KeyEvent.ACTION_DOWN,KeyEvent.ACTION_UP})
+            list.dispatchKeyEvent(new KeyEvent(1,1,action,KeyEvent.KEYCODE_F10,0,KeyEvent.META_SHIFT_ON));
+        ShadowLooper.idleMainLooper();
+    }
+
+    @Test @Config(sdk={23,34}) public void keyboardBotActionsKeepIndicesAndCannotFollowTheUserToAnotherChat(){
+        JSONObject button=obj("text","Готово","type","inlineKeyboardButtonTypeCallback","value","YWJj");
+        JSONArray keyboard=new JSONArray().put(new JSONArray()
+                .put(obj("text","Запрещено","type","inlineKeyboardButtonTypeUrl","value","file:///local"))
+                .put(button));
+        JSONArray items=new JSONArray().put(obj("id",88,"text","Выберите действие","inlineKeyboard",keyboard));
+        history(4,items);
+        focusFirstMessage();
+        rowMenu();
+        AlertDialog choices=ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(choices);
+        assertEquals(1,choices.getListView().getCount());
+        assertNull(host.lastInline);
+        choose("Бот · Готово");
+        assertEquals(88,host.lastInline.optLong("id"));
+        assertEquals(4,host.lastInline.optLong("generation"));
+        assertEquals(0,host.lastInline.optInt("row",-1));
+        assertEquals(1,host.lastInline.optInt("column",-1));
+        assertEquals("YWJj",host.lastInline.optJSONObject("button").optString("value"));
+        host.lastInline=null;
+        rowMenu();
+        AlertDialog stale=ShadowAlertDialog.getLatestAlertDialog();
+        assertNotSame(choices,stale);
+        host.onEvent(obj("event","history","generation",5,"chat",
+                obj("id",19,"title","Другой чат","write",true),"items",items));
+        Shadow.<ShadowAlertDialog>extract(stale).clickOnItem(0);
+        assertNull(host.lastInline);
+    }
+
+    @Test @Config(sdk={23,34}) public void keyboardRevealsSpoilerOnlyAfterChoosingTheLabel(){
+        history(4,new JSONArray().put(obj("id",12,"text","Тайна","spoiler",true,
+                "entities",new JSONArray().put(obj("offset",0,"length",5,
+                "type",obj("@type","textEntityTypeSpoiler"))))));
+        focusFirstMessage();
+        View text=find(list.getSelectedView(),"Тайна");
+        assertNotNull(text);
+        rowMenu();
+        AlertDialog choices=ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(choices);
+        assertEquals(1,choices.getListView().getCount());
+        assertNull(text.createAccessibilityNodeInfo().getText());
+        choose("Показать скрытый текст");
+        assertEquals("Тайна",text.createAccessibilityNodeInfo().getText().toString());
+    }
+
+    @Test public void protectedMessagesDoNotOfferRowActionsEvenWithAnInlineKeyboard(){
+        JSONObject button=obj("text","Готово","type","inlineKeyboardButtonTypeCallback","value","YWJj");
+        JSONArray keyboard=new JSONArray().put(new JSONArray().put(button));
+        for(String flag:new String[]{"timed","ephemeral"}){
+            history(4,new JSONArray().put(obj("id",23,"text","Тайна",flag,true,"inlineKeyboard",keyboard,
+                    "entities",new JSONArray().put(obj("offset",0,"length",5,
+                    "type",obj("@type","textEntityTypeSpoiler"))))));
+            focusFirstMessage();
+            rowMenu();
+            assertNull(ShadowAlertDialog.getLatestAlertDialog());
+            assertNull(host.lastInline);
+        }
+    }
+
+    @Test public void linkConfirmationDoesNotOutliveItsMessageOrChat(){
+        // The Rust bridge serializes an explicit null media value for ordinary text.
+        JSONArray original=new JSONArray().put(obj("id",42,"text","link","media",JSONObject.NULL,
+                "entities",new JSONArray().put(obj("offset",0,"length",4,
+                "type",obj("@type","textEntityTypeTextUrl","url","https://example.org")))));
+        org.robolectric.shadows.ShadowActivity activity=Shadow.extract(host);
+        for(boolean switchChat:new boolean[]{false,true}){
+            history(switchChat?5:4,original);
+            focusFirstMessage();
+            list.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_ENTER));
+            list.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_ENTER));
+            ShadowLooper.idleMainLooper();
+            AlertDialog prompt=ShadowAlertDialog.getLatestAlertDialog();
+            assertNotNull(find(prompt.getWindow().getDecorView(),"https://example.org"));
+            if(switchChat)host.onEvent(obj("event","history","generation",6,"chat",
+                    obj("id",19,"title","Другой чат","write",true),"items",original));
+            else history(4,new JSONArray().put(obj("id",42,"text","Изменено","timed",true)));
+            ShadowLooper.idleMainLooper();
+            prompt.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            ShadowLooper.idleMainLooper();
+            assertNull(activity.getNextStartedActivity());
+        }
+    }
+
+    @Test public void botUrlChecksTheExactButtonAgainOnConfirmation(){
+        String url="https://example.org";
+        JSONObject button=obj("text","Сайт","type","inlineKeyboardButtonTypeUrl","value",url);
+        JSONArray buttons=new JSONArray().put(new JSONArray().put(button));
+        JSONArray items=new JSONArray().put(obj("id",42,"text","Выбор","inlineKeyboard",buttons));
+        history(4,items);
+        ShadowLooper.idleMainLooper();
+        JSONObject answer=obj("event","inlineAnswer","chat",77,"generation",4,"url",url,
+                "source",obj("id",42,"row",0,"column",0,"button",button));
+        org.robolectric.shadows.ShadowActivity activity=Shadow.extract(host);
+        host.onEvent(answer);
+        AlertDialog prompt=ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(find(prompt.getWindow().getDecorView(),url));
+        history(4,new JSONArray().put(obj("id",42,"text","Нет кнопок")));
+        prompt.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertNull(activity.getNextStartedActivity());
+        host.onEvent(answer);
+        assertSame(prompt,ShadowAlertDialog.getLatestAlertDialog());
+        history(4,items);
+        host.onEvent(answer);
+        AlertDialog current=ShadowAlertDialog.getLatestAlertDialog();
+        assertNotSame(prompt,current);
+        current.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertEquals(url,activity.getNextStartedActivity().getDataString());
+    }
+
+    @Test public void captionLinksKeepAnAttachmentActionOnlyForTheCurrentMessage(){
+        JSONArray messages=new JSONArray().put(obj("id",42,"text","link","media",obj("kind","audio"),
+                "entities",new JSONArray().put(obj("offset",0,"length",4,
+                "type",obj("@type","textEntityTypeTextUrl","url","https://example.org")))));
+        history(4,messages);
+        tapMessage(1);
+        AlertDialog choices=ShadowAlertDialog.getLatestAlertDialog();
+        assertNull(host.openedMedia);
+        assertEquals("Открыть сообщение",choices.getButton(AlertDialog.BUTTON_NEUTRAL).getText().toString());
+        choices.getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
+        ShadowLooper.idleMainLooper();
+        assertEquals(42,host.openedMedia.optLong("id"));
+        assertTrue(host.openedMedia.optBoolean("playlist"));
+        host.openedMedia=null;
+        tapMessage(1);
+        AlertDialog previous=ShadowAlertDialog.getLatestAlertDialog();
+        history(5,messages);
+        previous.getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
+        ShadowLooper.idleMainLooper();
+        assertNull(host.openedMedia);
     }
 
     private void selectPair(){

@@ -25,7 +25,7 @@ fn state_name(state: &str) -> &'static str {
     }
 }
 
-fn error_reason(u: &V) -> &'static str {
+pub(super) fn error_reason(u: &V) -> &'static str {
     let message = s(&u["message"]).to_ascii_uppercase();
     let code = n(&u["code"]);
     if code == 408 || message.contains("TIMEOUT") || message.contains("TIMED OUT") {
@@ -108,6 +108,14 @@ impl Engine {
                 "state":state_name(&d.state),"phase":d.phase,"proxy":d.proxy,
                 "proxyType":d.proxy_type,"latencyMs":d.latency_ms,"reason":d.reason}));
         }
+    }
+
+    pub(super) fn connection_available(&self) -> bool {
+        !self.network_paused
+            && matches!(
+                self.diagnostics.state.as_str(),
+                "" | "connectionStateReady" | "connectionStateUpdating"
+            )
     }
 
     pub(super) fn diagnostics_connection(&mut self, state: &str) {

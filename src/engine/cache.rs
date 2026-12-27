@@ -139,7 +139,10 @@ impl Engine {
             || self.albums.waiting()
             || self.scheduling_upload()
         {
-            return self.cache_error("Дождитесь окончания передачи файлов и остановите аудиоплеер");
+            return self.cache_error(tr!(
+                "Дождитесь окончания передачи файлов и остановите аудиоплеер",
+                "Wait for file transfers to finish and stop the audio player"
+            ));
         }
         self.write_cache(
             json!({"@type":"optimizeStorage","size":0,"ttl":0,"count":0,
@@ -205,8 +208,13 @@ impl Engine {
                 ("clear", "storageStatistics") => self.cache.stats = usage(u),
                 ("size", "ok") => self.cache.size = Some(n(&extra[4])),
                 ("age", "ok") => self.cache.age = Some(n(&extra[4])),
-                ("clear", _) => return self.cache_error("Не удалось очистить кэш"),
-                _ => return self.cache_error("Не удалось сохранить лимит"),
+                ("clear", _) => {
+                    return self.cache_error(tr!("Не удалось очистить кэш", "Couldn't clear cache"))
+                }
+                _ => {
+                    return self
+                        .cache_error(tr!("Не удалось сохранить лимит", "Couldn't save the limit"))
+                }
             }
             return self.emit_cache();
         }
@@ -223,7 +231,12 @@ impl Engine {
                     self.cache.age = value;
                 }
             }
-            _ => return self.cache_error("Не удалось получить данные о кэше"),
+            _ => {
+                return self.cache_error(tr!(
+                    "Не удалось получить данные о кэше",
+                    "Couldn't get cache data"
+                ))
+            }
         }
         self.emit_cache();
     }

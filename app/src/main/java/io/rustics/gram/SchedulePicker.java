@@ -13,8 +13,8 @@ final class SchedulePicker {
     interface Delivery { void send(boolean silent,Long sendAt); }
 
     static void options(MainActivity host,Guard guard,Delivery delivery){
-        new AlertDialog.Builder(host).setNegativeButton("Отмена",null)
-            .setItems(new String[]{"Отправить без звука","Отправить позже"},(d,i)->{
+        new AlertDialog.Builder(host).setNegativeButton(Texts.get(R.string.ui_cancel),null)
+            .setItems(new String[]{Texts.get(R.string.ui_send_silently),Texts.get(R.string.ui_send_later)},(d,i)->{
                 if(!guard.valid())return;
                 if(i==0)delivery.send(true,null);
                 else show(host,guard,seconds->delivery.send(false,seconds));
@@ -42,17 +42,17 @@ final class SchedulePicker {
                 long seconds;
                 try {seconds=chosen.getTimeInMillis()/1000;}
                 catch(IllegalArgumentException ex){
-                    host.notice("Такого местного времени нет. Выберите другое время");
+                    host.notice(Texts.get(R.string.ui_this_local_time_does_not_exist_choose));
                     return;
                 }
                 if(!valid(host,seconds))return;
                 String message=label(host,seconds);
                 if(item!=null && item.optBoolean("grouped"))
-                    message+="\nВремя изменится и у сообщений из того же альбома или общей пересылки.";
-                new AlertDialog.Builder(host).setTitle(item==null?"Отправить позже?":"Перенести отправку?")
+                    message+=Texts.get(R.string.ui_the_time_will_also_change_for_messages);
+                new AlertDialog.Builder(host).setTitle(item==null?Texts.get(R.string.ui_send_later_2):Texts.get(R.string.ui_reschedule_sending))
                     .setMessage(message)
-                    .setNegativeButton("Отмена",null)
-                    .setPositiveButton(item==null?"Запланировать":"Перенести",(d,i)->{
+                    .setNegativeButton(Texts.get(R.string.ui_cancel),null)
+                    .setPositiveButton(item==null?Texts.get(R.string.ui_schedule):Texts.get(R.string.ui_reschedule),(d,i)->{
                         if(guard.valid() && valid(host,seconds))selection.send(seconds);
                     }).show();
             },initial.get(Calendar.HOUR_OF_DAY),initial.get(Calendar.MINUTE),DateFormat.is24HourFormat(host)).show();
@@ -65,7 +65,7 @@ final class SchedulePicker {
     private static boolean valid(MainActivity host,long seconds){
         long delay=seconds-System.currentTimeMillis()/1000;
         if(delay>=60 && delay<=367L*86400 && seconds<=Integer.MAX_VALUE)return true;
-        host.notice("Выберите время от одной минуты до 367 дней вперёд");
+        host.notice(Texts.get(R.string.ui_choose_a_time_between_one_minute_and));
         return false;
     }
 

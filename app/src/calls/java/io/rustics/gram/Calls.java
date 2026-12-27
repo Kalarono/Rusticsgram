@@ -32,7 +32,6 @@ public final class Calls {
         void send(JSONObject request);
         void error(String text);
     }
-    private static final String INCOMING_CHANNEL = "incoming_voice_calls";
     private static final int INCOMING_NOTIFICATION = 942;
     private static final long INCOMING_TIMEOUT = 60000;
     private static JSONObject incomingUpdate;
@@ -61,7 +60,7 @@ public final class Calls {
         Context context = app.getApplicationContext();
         NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel channel = new NotificationChannel(INCOMING_CHANNEL, "Входящие звонки", NotificationManager.IMPORTANCE_HIGH);
+            NotificationChannel channel = AlertChannel.INCOMING.create(NotificationManager.IMPORTANCE_HIGH);
             channel.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
                     new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build());
             manager.createNotificationChannel(channel);
@@ -72,19 +71,19 @@ public final class Calls {
         PendingIntent action = PendingIntent.getActivity(context, 942, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26
-                ? new Notification.Builder(context, INCOMING_CHANNEL) : new Notification.Builder(context);
+                ? new Notification.Builder(context, AlertChannel.INCOMING.id) : new Notification.Builder(context);
         builder.setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .setContentTitle(update.optString("caller", "ID " + call.optLong("user_id")))
-                .setContentText("Входящий голосовой звонок")
+                .setContentText(Texts.get(R.string.ui_incoming_voice_call))
                 .setCategory(Notification.CATEGORY_CALL).setPriority(Notification.PRIORITY_MAX)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setPublicVersion((Build.VERSION.SDK_INT >= 26
-                        ? new Notification.Builder(context, INCOMING_CHANNEL) : new Notification.Builder(context))
+                        ? new Notification.Builder(context, AlertChannel.INCOMING.id) : new Notification.Builder(context))
                         .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                        .setContentTitle("Rusticsgram").setContentText("Входящий голосовой звонок")
+                        .setContentTitle("Rusticsgram").setContentText(Texts.get(R.string.ui_incoming_voice_call))
                         .setCategory(Notification.CATEGORY_CALL).setContentIntent(action).build())
                 .setContentIntent(action).setAutoCancel(true)
-                .addAction(android.R.drawable.ic_menu_call, "Открыть и принять", action);
+                .addAction(android.R.drawable.ic_menu_call, Texts.get(R.string.ui_open_and_accept), action);
         if (Build.VERSION.SDK_INT >= 26) builder.setTimeoutAfter(INCOMING_TIMEOUT);
         else builder.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE));
         try { manager.notify(INCOMING_NOTIFICATION, builder.build()); }
@@ -148,7 +147,7 @@ public final class Calls {
                     .invoke(null, activity.getApplicationContext());
             initialized = true;
         } catch (ReflectiveOperationException | LinkageError unavailable) {
-            sink.error("Не удалось запустить WebRTC");
+            sink.error(Texts.get(R.string.ui_couldnt_start_webrtc));
         }
         return initialized;
     }
@@ -171,7 +170,7 @@ public final class Calls {
                 release();
             }
         } else if (engine != null && dialog == null) {
-            show("Голосовой звонок", connectedAt != 0 ? "Звонок активен" : "Соединение…");
+            show(Texts.get(R.string.ui_voice_call), connectedAt != 0 ? Texts.get(R.string.ui_call_in_progress) : Texts.get(R.string.ui_connecting));
         }
     }
     private static JSONObject object(Object... fields) throws JSONException {
@@ -203,7 +202,7 @@ public final class Calls {
             if (engine != current) return;
             if (state.state == ConnectionState.CONNECTED) {
                 if (connectedAt == 0) connectedAt = android.os.SystemClock.elapsedRealtime();
-                if (dialog != null) dialog.setMessage("Звонок активен");
+                if (dialog != null) dialog.setMessage(Texts.get(R.string.ui_call_in_progress));
             } else if (state.state != ConnectionState.CONNECTING) fail();
         }));
         userId = id;
@@ -221,14 +220,14 @@ public final class Calls {
             pending = "rustics-call-" + (++sequence);
             o.put("@extra", pending);
             sink.send(o);
-            show("Вызов", "Ожидание ответа");
+            show(Texts.get(R.string.ui_call), Texts.get(R.string.ui_waiting_for_response));
         } catch (Exception | LinkageError e) { fail(); }
     }
     private void show(String title, String message) {
         if (paused || activity.isFinishing() || activity.isDestroyed()) return;
         if (dialog != null) dialog.dismiss();
         dialog = new AlertDialog.Builder(activity).setTitle(title).setMessage(message)
-                .setNegativeButton("Завершить", (d, w) -> stop())
+                .setNegativeButton(Texts.get(R.string.ui_end), (d, w) -> stop())
                 .setOnCancelListener(d -> stop()).show();
     }
     public void update(JSONObject update) {
@@ -280,13 +279,13 @@ public final class Calls {
                 incoming = true;
                 String caller = update.optString("caller", "ID " + uid);
                 dialog = new AlertDialog.Builder(activity).setTitle(caller)
-                        .setMessage("Принять голосовой звонок?")
-                        .setPositiveButton("Принять", (d, w) -> {
+                        .setMessage(Texts.get(R.string.ui_accept_voice_call))
+                        .setPositiveButton(Texts.get(R.string.ui_accept), (d, w) -> {
                             consentToAnswer = true;
                             if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                                     == PackageManager.PERMISSION_GRANTED) permission(true);
                             else activity.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 94);
-                        }).setNegativeButton("Отклонить", (d, w) -> stop())
+                        }).setNegativeButton(Texts.get(R.string.ui_decline), (d, w) -> stop())
                         .setOnCancelListener(d -> stop()).show();
                 return;
             }
@@ -303,14 +302,14 @@ public final class Calls {
         if (!incoming || !consentToAnswer || engine == null || callId == 0) return;
         consentToAnswer = false;
         if (paused) { stop(); return; }
-        if (!granted) { stop(); sink.error("Нет разрешения на микрофон"); return; }
+        if (!granted) { stop(); sink.error(Texts.get(R.string.ui_microphone_permission_not_granted)); return; }
         try {
             if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
                 throw new SecurityException();
             CallService.start(this, activity.getApplicationContext());
             accepted = true;
             send(object("@type", "acceptCall", "call_id", callId, "protocol", protocol()));
-            show("Вызов", "Соединение");
+            show(Texts.get(R.string.ui_call), Texts.get(R.string.ui_connecting_2));
         } catch (Exception | LinkageError e) { fail(); }
     }
     private void startMedia(JSONObject state) throws Exception {
@@ -344,11 +343,11 @@ public final class Calls {
         started = true;
         for (byte[] signal : signals) engine.sendSignalingData(userId, signal);
         signals.clear();
-        show("Голосовой звонок", "Соединение…");
+        show(Texts.get(R.string.ui_voice_call), Texts.get(R.string.ui_connecting));
     }
     private void fail() {
         stop();
-        sink.error("Не удалось установить голосовой звонок");
+        sink.error(Texts.get(R.string.ui_couldnt_establish_voice_call));
     }
     private void release() {
         CallService.finish(this, activity.getApplicationContext());

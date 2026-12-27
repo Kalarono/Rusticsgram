@@ -43,10 +43,10 @@ final class Native {
     private WeakReference<Calls> backgroundCall = new WeakReference<>(null);
     private JSONObject auth, screen, connection, profile;
     // Keep the result while the Activity is stopped. Never retain the message text here.
-    private JSONObject deferredSent, deferredSelection;
+    private JSONObject deferredSent, deferredSticker, deferredSelection;
     private int epoch;
     private int slot;
-    private boolean started, switching;
+    private boolean started, switching, retriedClose;
 
     private Native(Context context) {
         app = context;
@@ -68,6 +68,9 @@ final class Native {
         return Calls.ringing() || (listener!=null && listener.audioBusy()) || (calls!=null && calls.active());
     }
     boolean alertsEnabled(){return prefs.getBoolean("alerts",false);}
+    boolean readyForPush(int account){
+        return started && !switching && slot==account && auth!=null && "Ready".equals(auth.optString("stage"));
+    }
     void ensureRunning(){if(!started && !switching)start();}
     void notice(String message){
         if(listener!=null)listener.onEvent(obj("event","notice","text",message));
@@ -96,7 +99,7 @@ final class Native {
         main.removeCallbacks(idle);
         if(provider==null || provider.isEmpty())Delivery.stop(app);
         if(provider!=null && !provider.isEmpty() && provider.equals(prefs.getString("push.app","")) && Push.active(app)){
-            notice("Доставка уже настроена");
+            notice(Texts.get(R.string.ui_delivery_already_configured));
             return;
         }
         if(Push.EMBEDDED.equals(provider) && Push.legacy(app) && Push.active(app) && !Delivery.direct(app)){
@@ -104,7 +107,7 @@ final class Native {
             prefs.edit().putBoolean("direct",true).apply();
             if(!Delivery.start(app)){
                 Delivery.stop(app);
-                notice("Старый способ доставки активен. Не удалось запустить временное подключение");
+                notice(Texts.get(R.string.ui_legacy_delivery_is_active_couldnt_start_the));
                 return;
             }
         }
@@ -115,7 +118,7 @@ final class Native {
             prefs.edit().putBoolean("direct",true).apply();
             if(!Delivery.start(app)){
                 Delivery.stop(app);
-                if(listener!=null)listener.onEvent(obj("event","error","text","Не удалось включить службу уведомлений"));
+                if(listener!=null)listener.onEvent(obj("event","error","text",Texts.get(R.string.ui_couldnt_enable_the_notification_service)));
             }
         }else Push.connect(app,provider);
     }
@@ -133,6 +136,7 @@ final class Native {
             start();
             Push.refresh(app);
         } else {
+            Push.restoreRetry(app);
             if (auth != null) target.onEvent(auth);
             if (profile != null) target.onEvent(profile);
             if (connection != null) target.onEvent(connection);
@@ -140,6 +144,10 @@ final class Native {
             if (deferredSent != null) {
                 target.onEvent(deferredSent);
                 deferredSent = null;
+            }
+            if (deferredSticker != null) {
+                target.onEvent(deferredSticker);
+                deferredSticker = null;
             }
             if (deferredSelection != null) {
                 target.onEvent(deferredSelection);
@@ -163,7 +171,7 @@ final class Native {
     private void start() {
         started = true;
         epoch++;
-        deferredSent = deferredSelection = null;
+        deferredSent = deferredSticker = deferredSelection = null;
         prefs.edit().putInt("slot",slot).apply();
         submit(obj("cmd","begin","slot",slot,"epoch",epoch,"background",listener==null));
     }
@@ -171,7 +179,8 @@ final class Native {
     void change(int selected, boolean logout) {
         if (switching) return;
         MusicService.stopAll();
-        Push.disconnect(app);
+        if(logout)Push.disconnect(app);
+        else Push.pauseForProfile(app);
         Portrait.reset();
         EmojiThumb.reset();
         StickerThumb.reset();
@@ -179,7 +188,8 @@ final class Native {
         if(logout)delivery(null);
         alerts.clear();
         slot = selected;
-        deferredSelection = null;
+        retriedClose = false;
+        deferredSent = deferredSticker = deferredSelection = null;
         screen = auth = connection = profile = null;
         if (started) {
             switching = true;
@@ -210,26 +220,37 @@ final class Native {
             return;
         }
         if(type.equals("push")){
+            if(e.optString("token").isEmpty()){
+                if(!switching)Push.webPushRetired(app,e.optString("revision",""),
+                        e.optBoolean("ok"),e.optLong("retryAfter",0));
+                return;
+            }
             if(!switching && !prefs.getBoolean("push.unavailable",false) && !Push.token(app).isEmpty() && Push.token(app).equals(e.optString("token"))
+                    && !prefs.getBoolean("push.server.blocked",false)
                     && prefs.getString("push.revision","").equals(e.optString("revision",""))){
                 if(e.optBoolean("ok")){
                     boolean changed=!Push.active(app);
-                    prefs.edit().putBoolean("push.registered",true).apply();
+                    Push.finishRegistration(app).putBoolean("push.registered",true).remove("push.server.retry").apply();
                     if(Delivery.direct(app))Delivery.stop(app);
-                    if(changed)Push.status(app,Push.web(app)?"microG / Google Play подключены":"UnifiedPush подключён");
+                    if(changed)Push.status(app,Push.web(app)?Push.Status.PLAY_CONNECTED:Push.Status.UNIFIED_CONNECTED);
                     idleLater(15000);
-                }else if(!Push.active(app))Push.status(app,"Telegram отклонил регистрацию");
+                }else {
+                    boolean retryable=e.optBoolean("retryable",false);
+                    Push.registrationRejected(app,retryable,e.optLong("retryAfter",0));
+                    Push.status(app,retryable?Push.Status.TELEGRAM_RETRY:
+                            Push.Status.CHOOSE_PROVIDER);
+                }
             }
             return;
         }
         if(type.equals("alert")){
-            if(!switching && listener==null && alertsEnabled())alerts.update(e);
+            if(started && !switching && listener==null && alertsEnabled())alerts.update(e);
             return;
         }
         Calls calls = backgroundCall.get();
         if (type.equals("failure") || (type.equals("auth") && !"Ready".equals(e.optString("stage")))) {
             MusicService.stopAll();
-            deferredSelection = null;
+            deferredSent = deferredSticker = deferredSelection = null;
             Portrait.reset();
             EmojiThumb.reset();
             StickerThumb.reset();
@@ -248,24 +269,31 @@ final class Native {
             screen = auth = connection = profile = null;
         }
         if (switching) {
-            if (!type.equals("error")) return;
-            switching = false;
-            submit(obj("cmd","close"));
+            // Delayed failures from other requests are not a Closed event. Keep
+            // the old account quarantined until TDLib finishes shutting down.
+            if (type.equals("error") && !retriedClose) {
+                retriedClose = true;
+                submit(obj("cmd","close"));
+            }
+            return;
         }
         if (type.equals("auth")) {
             auth = e;
             if("Ready".equals(e.optString("stage"))){
-                Push.registerEndpoint(app);
+                Push.resumeForProfile(app);
                 idleLater(15000);
             }
             if("WaitPhoneNumber".equals(e.optString("stage")) || "LoggingOut".equals(e.optString("stage"))){
+                Push.signedOut(app);
                 AutoDownload.clear(app,slot);
                 Delivery.stop(app);
                 Calls.clearIncoming(app);
             }
             if (!"Ready".equals(e.optString("stage"))) screen = profile = null;
         }
-        if (type.equals("me")) profile = e;
+        if (type.equals("me")) {
+            profile=e;
+        }
         if (type.equals("connection")) {
             connection=e;
             if("preview".equals(BuildConfig.BUILD_TYPE) && Push.active(app)){
@@ -282,7 +310,12 @@ final class Native {
             MusicService.stopAll();
             submit(obj("cmd","musicStop","session",e.optLong("session")));
         }
-        else if (type.equals("sent")) deferredSent=e;
+        // Only the newest submission can still own the visible composer.
+        // Replies from previously open rooms may complete in reverse order.
+        else if (type.equals("sent") && (deferredSent==null ||
+                e.optLong("token")>deferredSent.optLong("token"))) deferredSent=e;
+        else if (type.equals("stickerSent") && (deferredSticker==null ||
+                e.optLong("replyToken")>deferredSticker.optLong("replyToken"))) deferredSticker=e;
         else if (type.equals("selectionResult") && e.optBoolean("receipt") && e.isNull("text"))
             deferredSelection=e;
         else if (type.equals("call")) {
@@ -297,7 +330,7 @@ final class Native {
     private void returnUpload(JSONObject e, int generation, int account) {
         File file=new File(e.optString("path"));
         if(!UploadFile.reclaim(app,file,account)){
-            main.post(()->deliver(obj("event","error","text","Не удалось восстановить вложение"),generation));
+            main.post(()->deliver(obj("event","error","text",Texts.get(R.string.ui_couldnt_restore_attachment)),generation));
             return;
         }
         main.post(()->{
@@ -309,6 +342,7 @@ final class Native {
     private void run() {
         boolean active = false, coldStart = true;
         int generation = 0, account = 0;
+        Vault vault = null;
         for (;;) {
             try {
                 JSONObject input = active ? queue.poll() : queue.take();
@@ -321,7 +355,8 @@ final class Native {
                     }
                     account=input.getInt("slot");
                     boolean background=input.optBoolean("background");
-                    input = new Vault(app, prefs).account(account);
+                    vault = new Vault(app, prefs);
+                    input = vault.account(account);
                     input.put("background",background);
                     input.put("alerts",alertsEnabled());
                     input.put("pending",UploadFile.recover(app,account,coldStart));
@@ -333,7 +368,7 @@ final class Native {
                     int origin=input.optInt("epoch",-1);
                     if(!active || origin!=generation || !UploadFile.markAlbum(app,items,account)){
                         UploadFile.discardAlbum(app,items);
-                        main.post(()->deliver(obj("event","error","text","Не удалось подготовить альбом к отправке"),origin));
+                        main.post(()->deliver(obj("event","error","text",Texts.get(R.string.ui_couldnt_prepare_the_album_for_sending)),origin));
                         continue;
                     }
                 }else if(input!=null && input.opt("file") instanceof String){
@@ -341,17 +376,30 @@ final class Native {
                     if(!active || !UploadFile.mark(app,file,account)){
                         UploadFile.discardDraft(app,file);
                         int current=generation;
-                        main.post(()->deliver(obj("event","error","text","Не удалось подготовить файл к отправке"),current));
+                        main.post(()->deliver(obj("event","error","text",Texts.get(R.string.ui_couldnt_prepare_file_for_sending)),current));
                         continue;
                     }
                 }
                 if (!active) continue;
+                if(input!=null && "qrLogin".equals(input.optString("cmd"))){
+                    try{input.put("other",vault.otherUsers(account));}
+                    catch(Exception unavailable){
+                        final int current=generation;
+                        main.post(()->deliver(obj("event","error","text",
+                                Texts.get(R.string.ui_to_log_in_with_a_qr_code)),current));
+                        continue;
+                    }
+                }
                 String response = step(input == null ? null : input.toString(), input == null ? 30000 : 0);
                 if (response == null) continue;
                 JSONArray events = new JSONArray(response);
                 final int current = generation;
                 for (int i = 0; i < events.length(); i++) {
                     JSONObject e = events.getJSONObject(i);
+                    if("me".equals(e.optString("event")) || "auth".equals(e.optString("event"))){
+                        try{vault.rememberIdentity(account,e);}
+                        catch(Exception unavailable){prefs.edit().remove("qr.user."+account).apply();}
+                    }
                     if ("auth".equals(e.optString("event")) && "Closed".equals(e.optString("stage"))) active = false;
                     if ("cleanup".equals(e.optString("event"))) UploadFile.cleanup(app,new File(e.optString("path")));
                     else if ("retryUpload".equals(e.optString("event"))) returnUpload(e,current,account);
@@ -363,8 +411,8 @@ final class Native {
             } catch (Exception | LinkageError failure) {
                 active = false;
                 final int failed = generation;
-                String error = failure instanceof LinkageError ? "Не загрузились библиотеки для этого процессора"
-                        : "Не удалось открыть хранилище или запустить клиент";
+                String error = failure instanceof LinkageError ? Texts.get(R.string.ui_couldnt_load_libraries_for_this_processor)
+                        : Texts.get(R.string.ui_couldnt_open_storage_or_start_the_client);
                 main.post(() -> deliver(obj("event","failure","text",error),failed));
             }
         }

@@ -53,17 +53,22 @@ impl Engine {
         let upload = matches!(s(&c["cmd"]), "photo" | "file" | "voice" | "videoNote");
         if (!upload && c["cmd"] != "text")
             || (upload && (!self.foreground || c["generation"] != self.generation))
-            || self.chats.get(&self.chat).is_none_or(|chat| {
-                n(&chat["secret"]) != 0
-                    || (chat["write"] == false
-                        && (!upload || chat["mediaOnly"][s(&c["cmd"])] != true))
-            })
+            || self
+                .chats
+                .get(&self.chat)
+                .is_none_or(|chat| n(&chat["secret"]) != 0)
         {
-            self.error("Этот способ отправки недоступен");
+            self.error(tr!(
+                "Этот способ отправки недоступен",
+                "This sending method is unavailable"
+            ));
             return false;
         }
         if !apply_send_options(c, req) {
-            self.error("Выберите время от одной минуты до 367 дней вперёд");
+            self.error(tr!(
+                "Выберите время от одной минуты до 367 дней вперёд",
+                "Choose a time between one minute and 367 days from now"
+            ));
             return false;
         }
         let Some(date) = c.get("sendAt") else {

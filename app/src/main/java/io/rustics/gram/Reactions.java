@@ -94,10 +94,10 @@ final class Reactions {
                 if(!found){types.add(t);selected.add(false);}
             }
         }
-        if(types.isEmpty()){host.notice("Нет доступных реакций");return;}
+        if(types.isEmpty()){host.notice(Texts.get(R.string.ui_no_reactions_available));return;}
         String[] suffixes=new String[types.size()];
         for(int i=0;i<suffixes.length;i++)suffixes[i]=selected.get(i)?"  ✓":"";
-        showList(new AlertDialog.Builder(host).setTitle("Реакция").setAdapter(rows(host,types,suffixes),
-                (d,i)->choice.choose(types.get(i),selected.get(i))).setNegativeButton("Отмена",null));
+        showList(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_reaction)).setAdapter(rows(host,types,suffixes),
+                (d,i)->choice.choose(types.get(i),selected.get(i))).setNegativeButton(Texts.get(R.string.ui_cancel),null));
     }
 }

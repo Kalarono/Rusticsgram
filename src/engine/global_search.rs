@@ -134,11 +134,11 @@ impl Engine {
                         .get(&chat)
                         .map(|v| s(&v["title"]))
                         .filter(|v| !v.is_empty())
-                        .unwrap_or("Чат");
+                        .unwrap_or(tr!("Чат", "Chat"));
                     let text = if message["content"]["has_spoiler"] == true
                         || message["content"]["is_secret"] == true
                     {
-                        "Скрытое сообщение".into()
+                        tr!("Скрытое сообщение", "Hidden message").into()
                     } else {
                         preview(message)
                     };
@@ -193,7 +193,7 @@ impl Engine {
                 }
                 if ty(value) != "chat" || n(&value["id"]) != target.0 {
                     self.global_search.pending = None;
-                    self.error("Не удалось открыть чат");
+                    self.error(tr!("Не удалось открыть чат", "Couldn't open the chat"));
                     return;
                 }
                 self.remember_chat(value);
@@ -218,7 +218,7 @@ impl Engine {
                     || n(&value["info"]["forum_topic_id"]) != target.2
                     || !self.global_topic(value)
                 {
-                    self.error("Не удалось открыть тему");
+                    self.error(tr!("Не удалось открыть тему", "Couldn't open topic"));
                     return;
                 }
                 self.jump_to_message(target.1);
@@ -238,7 +238,10 @@ impl Engine {
         if self.forum.is_some() {
             if topic <= 0 {
                 self.global_search.pending = None;
-                self.error("Не удалось определить тему сообщения");
+                self.error(tr!(
+                    "Не удалось определить тему сообщения",
+                    "Couldn't identify the message topic"
+                ));
                 return;
             }
             self.send(json!({"@type":"getForumTopic","chat_id":chat,"forum_topic_id":topic,

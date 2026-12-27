@@ -26,7 +26,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 final class MessageCards {
     private MessageCards() {}
-    private static final String LOCATE="Определить примерное местоположение";
     private static final String COARSE=android.Manifest.permission.ACCESS_COARSE_LOCATION;
 
     static double[] coordinates(String latitude, String longitude) {
@@ -82,16 +81,16 @@ final class MessageCards {
         int epoch=host.client.epoch();
         String snapshot=card.toString();
         if(!visible(row) || id<=0 || !current(host,room,epoch,generation,id,snapshot)){
-            host.notice("Действия с карточкой недоступны");
+            host.notice(Texts.get(R.string.ui_card_actions_unavailable));
             return true;
         }
         AlertDialog.Builder dialog=new AlertDialog.Builder(host);
         if(kind.equals("contact")){
             String name=(card.optString("firstName")+" "+card.optString("lastName")).trim();
             String number=phone(card.optString("phone"));
-            dialog.setTitle("Контакт").setMessage(name+(number==null?"":"\n"+number));
+            dialog.setTitle(Texts.get(R.string.ui_contact)).setMessage(name+(number==null?"":"\n"+number));
             if(!name.isEmpty() || number!=null){
-                dialog.setPositiveButton("Добавить контакт",(d,w)->{
+                dialog.setPositiveButton(Texts.get(R.string.ui_add_contact),(d,w)->{
                     if(!current(host,room,epoch,generation,id,snapshot))return;
                     Intent insert=new Intent(Intent.ACTION_INSERT,ContactsContract.Contacts.CONTENT_URI);
                     if(!name.isEmpty())insert.putExtra(ContactsContract.Intents.Insert.NAME,name);
@@ -99,26 +98,26 @@ final class MessageCards {
                     launch(host,insert);
                 });
             }
-            if(number!=null)dialog.setNeutralButton("Набрать",(d,w)->{
+            if(number!=null)dialog.setNeutralButton(Texts.get(R.string.ui_dial),(d,w)->{
                 if(current(host,room,epoch,generation,id,snapshot))
                     launch(host,new Intent(Intent.ACTION_DIAL,Uri.fromParts("tel",number,null)));
             });
         } else {
             double[] point=coordinates(card.optDouble("latitude"),card.optDouble("longitude"));
-            if(point==null){host.notice("Некорректная геопозиция");return true;}
+            if(point==null){host.notice(Texts.get(R.string.ui_invalid_location));return true;}
             String title=card.optString("title"), address=card.optString("address");
             String position=plain(point[0])+","+plain(point[1]);
             String details=(title.isEmpty()?"":title+"\n")+(address.isEmpty()?"":address+"\n")+position;
             int accuracy=(int)Math.ceil(card.optDouble("accuracy",0));
-            if(accuracy>0)details+="\nТочность около "+accuracy+" м";
-            dialog.setTitle(card.optBoolean("live")?"Геопозиция из трансляции":
-                kind.equals("venue")?"Место":"Геопозиция").setMessage(details);
-            dialog.setPositiveButton("Открыть карту",(d,w)->{
+            if(accuracy>0)details+=Texts.get(R.string.ui_accuracy_about)+accuracy+Texts.get(R.string.ui_m);
+            dialog.setTitle(card.optBoolean("live")?Texts.get(R.string.ui_live_location_from_broadcast):
+                kind.equals("venue")?Texts.get(R.string.ui_place):Texts.get(R.string.ui_location)).setMessage(details);
+            dialog.setPositiveButton(Texts.get(R.string.ui_open_map),(d,w)->{
                 if(current(host,room,epoch,generation,id,snapshot))
                     launch(host,new Intent(Intent.ACTION_VIEW,Uri.parse("geo:"+position+"?q="+position)));
             });
         }
-        dialog.setNegativeButton("Закрыть",null);
+        dialog.setNegativeButton(Texts.get(R.string.ui_close),null);
         room.showDialog(dialog);
         return true;
     }
@@ -126,7 +125,7 @@ final class MessageCards {
     private static void launch(MainActivity host, Intent intent) {
         try { host.startActivity(intent); }
         catch (ActivityNotFoundException | SecurityException | IllegalArgumentException e) {
-            host.notice("Нет приложения для этого действия");
+            host.notice(Texts.get(R.string.ui_no_app_can_perform_this_action));
         }
     }
 
@@ -174,30 +173,30 @@ final class MessageCards {
             layout.setPadding(pad,0,pad,0);
             if(location){
                 int type=InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL|InputType.TYPE_NUMBER_FLAG_SIGNED;
-                latitude=field(layout,"Широта от −90 до 90",type,32);
-                longitude=field(layout,"Долгота от −180 до 180",type,32);
+                latitude=field(layout,Texts.get(R.string.ui_latitude_from_90_to_90),type,32);
+                longitude=field(layout,Texts.get(R.string.ui_longitude_from_180_to_180),type,32);
                 for(EditText input:new EditText[]{latitude,longitude}){
                     input.setKeyListener(DigitsKeyListener.getInstance("0123456789+-.,"));
                     input.setRawInputType(type);
                 }
                 locate=new Button(host);
-                locate.setText(LOCATE);
+                locate.setText(Texts.get(R.string.ui_get_approximate_location));
                 locate.setOnClickListener(v->host.cardPicker.locate(this));
                 layout.addView(locate);
             } else {
-                first=field(layout,"Имя",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PERSON_NAME,64);
-                last=field(layout,"Фамилия",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PERSON_NAME,64);
-                phone=field(layout,"Телефон",InputType.TYPE_CLASS_PHONE,32);
+                first=field(layout,Texts.get(R.string.ui_name_2),InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PERSON_NAME,64);
+                last=field(layout,Texts.get(R.string.ui_last_name),InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PERSON_NAME,64);
+                phone=field(layout,Texts.get(R.string.ui_phone),InputType.TYPE_CLASS_PHONE,32);
                 Button pick=new Button(host);
-                pick.setText("Выбрать контакт");
+                pick.setText(Texts.get(R.string.ui_select_contact));
                 pick.setOnClickListener(v->host.cardPicker.pick(this));
                 layout.addView(pick);
             }
             ScrollView scroll=new ScrollView(host);
             scroll.addView(layout);
             AlertDialog.Builder builder=new AlertDialog.Builder(host)
-                .setTitle(location?"Отправить геопозицию":"Отправить контакт").setView(scroll)
-                .setNegativeButton("Отмена",null).setPositiveButton("Далее",null);
+                .setTitle(location?Texts.get(R.string.ui_send_location):Texts.get(R.string.ui_send_contact)).setView(scroll)
+                .setNegativeButton(Texts.get(R.string.ui_cancel),null).setPositiveButton(Texts.get(R.string.ui_next),null);
             form=room.showDialog(builder);
             form.setOnDismissListener(d->host.cardPicker.dismiss(this));
             if(form.getWindow()!=null)form.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -211,19 +210,19 @@ final class MessageCards {
             int radius=0;
             if(location){
                 point=coordinates(latitude.getText().toString(),longitude.getText().toString());
-                if(point==null){latitude.setError("Проверьте координаты");return;}
+                if(point==null){latitude.setError(Texts.get(R.string.ui_check_coordinates));return;}
                 summary=plain(point[0])+", "+plain(point[1]);
                 if(java.util.Arrays.equals(locatedPoint,point)){
                     radius=accuracy;
-                    summary+=radius>0?"\nТочность около "+radius+" м":"\nПримерное местоположение";
+                    summary+=radius>0?Texts.get(R.string.ui_accuracy_about)+radius+Texts.get(R.string.ui_m):Texts.get(R.string.ui_approximate_location);
                 }
             } else {
                 name=first.getText().toString().trim();surname=last.getText().toString().trim();
                 number=phone(phone.getText().toString());
                 if(name.isEmpty() || !plainName(name) || !plainName(surname)){
-                    first.setError("Укажите имя");return;
+                    first.setError(Texts.get(R.string.ui_enter_a_name_2));return;
                 }
-                if(number==null){phone.setError("Проверьте номер телефона");return;}
+                if(number==null){phone.setError(Texts.get(R.string.ui_check_the_phone_number));return;}
                 summary=(name+" "+surname).trim()+"\n"+number;
             }
             final String firstName=name, lastName=surname, tel=number;
@@ -231,8 +230,8 @@ final class MessageCards {
             final int meters=radius;
             String destination=room.destination();
             AlertDialog confirm=room.showDialog(new AlertDialog.Builder(host)
-                .setTitle("Отправить в «"+destination+"»?").setMessage(summary)
-                .setNegativeButton("Назад",null).setPositiveButton("Отправить",(d,w)->{
+                .setTitle(Texts.get(R.string.ui_send_to)+destination+"»?").setMessage(summary)
+                .setNegativeButton(Texts.get(R.string.ui_back),null).setPositiveButton(Texts.get(R.string.ui_send),(d,w)->{
                     if(!valid() || !form.isShowing() || !destination.equals(room.destination()))return;
                     sent=true;
                     if(location)host.cmd("sendCard","chat",room.id,"generation",generation,"reply",reply,
@@ -248,7 +247,7 @@ final class MessageCards {
             latitude.setEnabled(!active);
             longitude.setEnabled(!active);
             form.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(!active);
-            locate.setText(active?"Отменить поиск":LOCATE);
+            locate.setText(active?Texts.get(R.string.ui_cancel_search):Texts.get(R.string.ui_get_approximate_location));
         }
 
     }
@@ -344,7 +343,7 @@ final class MessageCards {
             if(source==null || !source.valid() || !source.form.isShowing())return;
             double[] point=fix==null?null:coordinates(fix.getLatitude(),fix.getLongitude());
             if(point==null){
-                source.host.notice("Местоположение недоступно. Введите координаты вручную");
+                source.host.notice(Texts.get(R.string.ui_location_unavailable_enter_coordinates_manually));
                 return;
             }
             source.locatedPoint=point;
@@ -365,7 +364,7 @@ final class MessageCards {
                 source.host.startActivityForResult(new Intent(Intent.ACTION_PICK,
                     ContactsContract.CommonDataKinds.Phone.CONTENT_URI),request);
             } catch (ActivityNotFoundException | SecurityException e) {
-                reset();source.host.notice("Выбор контакта недоступен");
+                reset();source.host.notice(Texts.get(R.string.ui_contact_picker_unavailable));
             }
         }
 
@@ -380,7 +379,7 @@ final class MessageCards {
             if(uri==null || !"content".equals(uri.getScheme())
                     || !ContactsContract.AUTHORITY.equals(uri.getAuthority())
                     || uri.getLastPathSegment()==null || !uri.getLastPathSegment().matches("[0-9]+")){
-                source.host.notice("Выберите один номер или введите его вручную");
+                source.host.notice(Texts.get(R.string.ui_choose_one_number_or_enter_it_manually));
                 return true;
             }
             Media.DECODER.execute(()->{
@@ -399,7 +398,7 @@ final class MessageCards {
                 final boolean error=failed;
                 source.host.runOnUiThread(()->{
                     if(ticket!=serial || !source.valid() || source.form==null || !source.form.isShowing())return;
-                    if(error){source.host.notice("Не удалось прочитать выбранный контакт");return;}
+                    if(error){source.host.notice(Texts.get(R.string.ui_couldnt_read_selected_contact));return;}
                     if(selectedName!=null && selectedNumber!=null){
                         source.first.setText(selectedName);source.last.setText("");
                         source.phone.setText(selectedNumber);

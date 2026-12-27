@@ -33,19 +33,23 @@ fn item_text(m: &V, category: &str) -> String {
         || !m["self_destruct_type"].is_null()
         || m["self_destruct_in"].as_f64().unwrap_or_default() > 0.0
     {
-        return "Скрытое сообщение".into();
+        return tr!("Скрытое сообщение", "Hidden message").into();
     }
     if has_spoiler(&c["text"]) || has_spoiler(&c["caption"]) {
-        return "Спойлер".into();
+        return tr!("Спойлер", "Spoiler").into();
     }
     let mut text = preview(m);
     if category == "audio" {
         if s(&c["audio"]["title"]).is_empty() && !s(&c["audio"]["file_name"]).is_empty() {
-            text = format!("Аудио · {}", clip(s(&c["audio"]["file_name"]), 100));
+            text = tr_format!(
+                "Аудио · {}",
+                "Audio · {}",
+                clip(s(&c["audio"]["file_name"]), 100)
+            );
         }
         let duration = n(&c["audio"]["duration"]);
         if duration > 0 {
-            text.push_str(&format!(" · {} с", duration));
+            text.push_str(&tr_format!(" · {} с", " · {} s", duration));
         }
     }
     if category == "links" {
@@ -64,7 +68,7 @@ fn item_text(m: &V, category: &str) -> String {
     }
     let text = clip(&text, 140).replace(['\n', '\r'], " ");
     if text.trim().is_empty() {
-        "Сообщение".into()
+        tr!("Сообщение", "Message").into()
     } else {
         text
     }
@@ -112,7 +116,10 @@ impl Engine {
         if view.loading {
             if view.removed_pins.len() + ids.len() > WINDOW {
                 view.loading = false;
-                self.shared_media_event("Список закреплений изменился. Обновите его.");
+                self.shared_media_event(tr!(
+                    "Список закреплений изменился. Обновите его.",
+                    "Pinned messages changed. Refresh the list."
+                ));
                 return;
             }
             view.removed_pins.extend(ids.iter().map(n));
@@ -211,7 +218,10 @@ impl Engine {
             return;
         }
         if ty(u) != "foundChatMessages" {
-            self.shared_media_event("Не удалось загрузить. Повторите попытку.");
+            self.shared_media_event(tr!(
+                "Не удалось загрузить. Повторите попытку.",
+                "Couldn't load. Try again."
+            ));
             return;
         }
         let mut items = Vec::new();

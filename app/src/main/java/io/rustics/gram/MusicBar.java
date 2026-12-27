@@ -29,7 +29,7 @@ final class MusicBar {
         bar.addView(toggle);
         LinearLayout label=ui.col();
         label.setMinimumHeight(ui.dp(48));
-        label.setContentDescription("Очередь воспроизведения");
+        label.setContentDescription(Texts.get(R.string.ui_playback_queue));
         label.setOnClickListener(v->{if(queue==null)queue=new QueueDialog();});
         ui.touch(label,ui.tint,8);
         title=ui.text("",15,ui.ink,true);
@@ -41,30 +41,30 @@ final class MusicBar {
         ui.flex(bar,label);
         next=nextButton();
         bar.addView(next);
-        bar.addView(ui.icon(R.drawable.ic_close,"Остановить воспроизведение",player::stop));
+        bar.addView(ui.icon(R.drawable.ic_close,Texts.get(R.string.ui_stop_playback),player::stop));
         page.addView(bar,0,new LinearLayout.LayoutParams(FILL,WRAP));
     }
 
     private ImageButton toggleButton(){
-        return ui.icon(R.drawable.ic_music_play,"Продолжить",()->player.play(!player.wantsPlay()));
+        return ui.icon(R.drawable.ic_music_play,Texts.get(R.string.ui_continue),()->player.play(!player.wantsPlay()));
     }
 
     private ImageButton nextButton(){
-        return ui.icon(R.drawable.ic_music_next,"Следующий трек",()->player.select(player.index()+1));
+        return ui.icon(R.drawable.ic_music_next,Texts.get(R.string.ui_next_track),()->player.select(player.index()+1));
     }
 
     private void updateToggle(ImageButton button){
         boolean playing=player.wantsPlay();
-        button.setContentDescription(playing?"Пауза":"Продолжить");
+        button.setContentDescription(playing?Texts.get(R.string.ui_pause):Texts.get(R.string.ui_continue));
         button.setImageResource(playing?R.drawable.ic_music_pause:R.drawable.ic_music_play);
         button.setColorFilter(ui.accent);
     }
 
     void update(){
         JSONObject track=player.track(player.index());
-        title.setText(track.optString("title"));
-        String status=player.loading()?"Загрузка…":track.optString("performer");
-        detail.setText((player.index()+1)+" из "+player.size()+(status.isEmpty()?"":"  ·  "+status));
+        title.setText(MusicService.title(track));
+        String status=player.loading()?Texts.get(R.string.ui_loading):track.optString("performer");
+        detail.setText((player.index()+1)+Texts.get(R.string.ui_of)+player.size()+(status.isEmpty()?"":"  ·  "+status));
         next.setVisibility(player.index()+1<player.size()?View.VISIBLE:View.GONE);
         updateToggle(toggle);
         if(queue!=null)queue.update();
@@ -85,7 +85,7 @@ final class MusicBar {
 
         QueueDialog(){
             ListView list=new ListView(host);
-            list.setContentDescription("Треки");
+            list.setContentDescription(Texts.get(R.string.ui_tracks));
             LinearLayout header=ui.col();
             ui.pad(header,16,12);
             name=ui.text("",18,ui.ink,true);
@@ -96,7 +96,7 @@ final class MusicBar {
             header.addView(artist,FILL,WRAP);
             time=ui.text("",13,ui.muted,false);
             time.setGravity(Gravity.CENTER);
-            position.setContentDescription("Позиция воспроизведения");
+            position.setContentDescription(Texts.get(R.string.ui_playback_position));
             position.setProgressTintList(ColorStateList.valueOf(ui.accent));
             position.setThumbTintList(ColorStateList.valueOf(ui.accent));
             position.setMinimumHeight(ui.dp(44));
@@ -105,7 +105,7 @@ final class MusicBar {
             header.addView(time,FILL,WRAP);
             LinearLayout actions=ui.row();
             actions.setGravity(Gravity.CENTER);
-            previous=ui.icon(R.drawable.ic_music_previous,"Предыдущий трек",()->player.select(player.index()-1));
+            previous=ui.icon(R.drawable.ic_music_previous,Texts.get(R.string.ui_previous_track),()->player.select(player.index()-1));
             forward=nextButton();
             pause=toggleButton();
             actions.addView(previous);
@@ -117,9 +117,9 @@ final class MusicBar {
             list.addHeaderView(header,null,false);
             list.setAdapter(this);
             list.setOnItemClickListener((parent,row,i,id)->player.select(i-list.getHeaderViewsCount()));
-            dialog=new AlertDialog.Builder(host).setTitle("Очередь").setView(list)
-                    .setPositiveButton("Свернуть",null)
-                    .setNegativeButton("Остановить",(d,i)->player.stop()).create();
+            dialog=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_queue)).setView(list)
+                    .setPositiveButton(Texts.get(R.string.ui_collapse),null)
+                    .setNegativeButton(Texts.get(R.string.ui_stop),(d,i)->player.stop()).create();
             dialog.setOnDismissListener(d->{
                 host.main.removeCallbacks(tick);
                 if(queue==this)queue=null;
@@ -160,7 +160,7 @@ final class MusicBar {
             if(!dialog.isShowing() || player!=MusicService.current())return;
             if(dragging==null){
                 position.setProgress(player.position());
-                time.setText(player.loading()?"Загрузка…":Media.playbackTime(position.getProgress())
+                time.setText(player.loading()?Texts.get(R.string.ui_loading):Media.playbackTime(position.getProgress())
                         +" / "+Media.playbackTime(player.duration()));
             }
             if(!player.loading() && player.wantsPlay())host.main.postDelayed(tick,500);
@@ -179,7 +179,7 @@ final class MusicBar {
             label.setTextColor(selected?ui.accent:ui.ink);
             label.setBackgroundColor(selected?ui.tint:0);
             String artist=getItem(i).optString("performer");
-            label.setText((i+1)+".  "+getItem(i).optString("title")+(artist.isEmpty()?"":"\n"+artist));
+            label.setText((i+1)+".  "+MusicService.title(getItem(i))+(artist.isEmpty()?"":"\n"+artist));
             return label;
         }
     }

@@ -52,15 +52,15 @@ public final class UploadFile {
     static File newDirectory(Context context) throws IOException {
         File root = new File(context.getNoBackupFilesDir(), "uploads").getCanonicalFile();
         if (!root.isDirectory() && !root.mkdirs() && !root.isDirectory())
-            throw new IOException("Не удалось создать каталог загрузок.");
+            throw new IOException(Texts.get(R.string.ui_couldnt_create_the_downloads_directory));
         File dir = new File(root, UUID.randomUUID().toString());
-        if (!dir.mkdir()) throw new IOException("Не удалось создать каталог загрузки.");
+        if (!dir.mkdir()) throw new IOException(Texts.get(R.string.ui_couldnt_create_download_directory));
         return dir;
     }
 
     static UploadFile prepare(Context context, Uri uri, boolean photo, boolean story) throws IOException {
         if (uri == null || !"content".equals(uri.getScheme()))
-            throw new IOException("Поддерживаются только файлы из приложения.");
+            throw new IOException(Texts.get(R.string.ui_only_files_from_the_app_are_supported));
         ContentResolver resolver = context.getContentResolver();
         File dir = newDirectory(context);
         File source = new File(dir, ".source");
@@ -71,10 +71,10 @@ public final class UploadFile {
             target = new File(dir, name);
             try (InputStream input = resolver.openInputStream(uri);
                  OutputStream output = new FileOutputStream(source)) {
-                if (input == null) throw new IOException("Файл недоступен.");
+                if (input == null) throw new IOException(Texts.get(R.string.ui_file_unavailable));
                 copyLimited(input, output);
             }
-            if (source.length() == 0) throw new IOException("Файл пуст.");
+            if (source.length() == 0) throw new IOException(Texts.get(R.string.ui_file_is_empty));
             int width = 0, height = 0;
             if (photo) {
                 Bitmap result = renderPhoto(source, story);
@@ -83,17 +83,17 @@ public final class UploadFile {
                     height = result.getHeight();
                     try (OutputStream output = new FileOutputStream(target)) {
                         if (!result.compress(Bitmap.CompressFormat.JPEG, 88, output))
-                            throw new IOException("Не удалось сохранить фото.");
+                            throw new IOException(Texts.get(R.string.ui_couldnt_save_the_photo));
                     }
                 } finally { result.recycle(); }
-                if (!source.delete()) throw new IOException("Не удалось удалить исходник фото.");
+                if (!source.delete()) throw new IOException(Texts.get(R.string.ui_couldnt_delete_source_photo));
             } else if (!source.renameTo(target)) {
-                throw new IOException("Не удалось сохранить файл.");
+                throw new IOException(Texts.get(R.string.ui_couldnt_save_the_file_2));
             }
             success = true;
             return new UploadFile(target, width, height);
         } catch (SecurityException | OutOfMemoryError e) {
-            throw new IOException("Не удалось прочитать файл.", e);
+            throw new IOException(Texts.get(R.string.ui_couldnt_read_file), e);
         } finally {
             if (!success) {
                 source.delete();
@@ -134,7 +134,7 @@ public final class UploadFile {
         int n;
         while ((n = input.read(buffer)) != -1) {
             total += n;
-            if (total > LIMIT) throw new IOException("Файл больше 32 МиБ.");
+            if (total > LIMIT) throw new IOException(Texts.get(R.string.ui_file_exceeds_32_mib));
             output.write(buffer, 0, n);
         }
     }
@@ -144,7 +144,7 @@ public final class UploadFile {
         options.inJustDecodeBounds = true;
         BitmapFactory.decodeFile(source.getAbsolutePath(), options);
         if (options.outWidth <= 0 || options.outHeight <= 0)
-            throw new IOException("Неверный формат изображения.");
+            throw new IOException(Texts.get(R.string.ui_invalid_image_format));
         int orientation;
         try {
             orientation = new ExifInterface(source.getAbsolutePath())
@@ -158,7 +158,7 @@ public final class UploadFile {
         options.inSampleSize = sample;
         options.inPreferredConfig = Bitmap.Config.ARGB_8888;
         Bitmap decoded = BitmapFactory.decodeFile(source.getAbsolutePath(), options);
-        if (decoded == null) throw new IOException("Не удалось декодировать фото.");
+        if (decoded == null) throw new IOException(Texts.get(R.string.ui_couldnt_decode_the_photo));
         try {
             Matrix matrix = new Matrix();
             switch (orientation) {
@@ -202,14 +202,15 @@ public final class UploadFile {
 
     // A durable marker separates a confirmed send from a recording or unfinished picker.
     // Created on the transport thread before passing the local path to TDLib.
-    static boolean mark(Context context, File file, int account) {
+    static synchronized boolean mark(Context context, File file, int account) {
         try {
             return account>=1 && account<=3 && owned(context,file) && file.isFile()
+                    && !pending(file)
                     && new File(file.getParentFile(),".pending-"+account).createNewFile();
         } catch (IOException | SecurityException ex) { return false; }
     }
 
-    static boolean markAlbum(Context context, JSONArray items, int account) {
+    static synchronized boolean markAlbum(Context context, JSONArray items, int account) {
         if(items==null || items.length()<2 || items.length()>10)return false;
         // A replay, a missing part or a file owned by another profile must not
         // transfer ownership of the rest of the draft to TDLib.
@@ -224,7 +225,7 @@ public final class UploadFile {
         return false;
     }
 
-    static void discardAlbum(Context context, JSONArray items){
+    static synchronized void discardAlbum(Context context, JSONArray items){
         if(items!=null)for(int i=0;i<items.length();i++){
             if(items.optJSONObject(i)!=null)discardDraft(context,new File(items.optJSONObject(i).optString("file")));
         }
@@ -232,10 +233,11 @@ public final class UploadFile {
 
     // A rejected scheduled upload belongs to the composer again. Only its
     // original account may remove the marker and make an explicit retry possible.
-    static boolean reclaim(Context context, File file, int account) {
+    static synchronized boolean reclaim(Context context, File file, int account) {
         try {
             return account>=1 && account<=3 && owned(context,file) && file.isFile()
                     && !file.getName().startsWith(".pending-")
+                    && owner(file.getParentFile().listFiles())==account
                     && new File(file.getParentFile(),".pending-"+account).delete();
         } catch (IOException | SecurityException ex) { return false; }
     }
@@ -246,7 +248,7 @@ public final class UploadFile {
         return upload;
     }
 
-    static JSONArray recover(Context context, int account, boolean coldStart) {
+    static synchronized JSONArray recover(Context context, int account, boolean coldStart) {
         JSONArray pending=new JSONArray();
         long cutoff=System.currentTimeMillis()-7L*24*60*60*1000;
         try {
@@ -257,8 +259,10 @@ public final class UploadFile {
                 if(!dir.isDirectory() || !owned(context,new File(dir,".source")))continue;
                 File[] files=dir.listFiles();
                 if(files==null)continue;
-                File marker=null;
-                for(File item:files)if(item.getName().startsWith(".pending-"))marker=item;
+                int accountOwner=owner(files);
+                // Ambiguous or malformed markers cannot authorize recovery or deletion.
+                if(accountOwner<0)continue;
+                File marker=accountOwner==0?null:new File(dir,".pending-"+accountOwner);
                 // Never sweep another account, or an active picker on an account change.
                 if(marker==null && !coldStart)continue;
                 if(marker!=null && !marker.getName().equals(".pending-"+account))continue;
@@ -274,19 +278,34 @@ public final class UploadFile {
         return pending;
     }
 
-    private static boolean pending(File file){
-        for(int i=1;i<=3;i++)if(new File(file.getParentFile(),".pending-"+i).exists())return true;
-        return false;
+    private static int owner(File[] files){
+        if(files==null)return -1;
+        int owner=0;
+        for(File item:files){
+            if(!item.getName().startsWith(".pending-"))continue;
+            if(owner!=0 || !item.isFile())return -1;
+            try{
+                if(!item.getAbsoluteFile().equals(item.getCanonicalFile()))return -1;
+            }catch(IOException | SecurityException ex){return -1;}
+            for(int i=1;i<=3;i++)if(item.getName().equals(".pending-"+i))owner=i;
+            if(owner==0)return -1;
+        }
+        return owner;
     }
 
-    static void discardDraft(Context context, File file) {
+    private static boolean pending(File file){
+        return file==null || file.getParentFile()==null || owner(file.getParentFile().listFiles())!=0;
+    }
+
+    static synchronized void discardDraft(Context context, File file) {
         if(!pending(file))cleanup(context,file);
     }
 
-    static void cleanup(Context context, File file) {
+    static synchronized void cleanup(Context context, File file) {
         try {
-            if(!owned(context,file))return;
+            if(!owned(context,file) || file.getName().startsWith(".pending-"))return;
             File dir=file.getParentFile();
+            if(owner(dir.listFiles())<0)return;
             if(file.exists() && (!file.isFile() || !file.delete()))return;
             for(int i=1;i<=3;i++)new File(dir,".pending-"+i).delete();
             dir.delete();

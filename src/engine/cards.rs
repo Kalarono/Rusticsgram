@@ -64,7 +64,7 @@ pub(crate) fn apply(row: &mut V, c: &V) {
                 return;
             }
             let name = format!("{first} {last}").trim().to_owned();
-            let mut display = String::from("Контакт");
+            let mut display = String::from(tr!("Контакт", "Contact"));
             if !name.is_empty() {
                 display.push_str(&format!(" · {name}"));
             }
@@ -104,11 +104,11 @@ pub(crate) fn apply(row: &mut V, c: &V) {
                 return;
             };
             let mut display = if live {
-                "Геопозиция из трансляции".to_owned()
+                tr!("Геопозиция из трансляции", "Live location from broadcast").to_owned()
             } else if kind == "venue" {
-                "Место".to_owned()
+                tr!("Место", "Place").to_owned()
             } else {
-                "Геопозиция".to_owned()
+                tr!("Геопозиция", "Location").to_owned()
             };
             if !title.is_empty() {
                 display.push_str(&format!(" · {title}"));
@@ -140,7 +140,7 @@ impl Engine {
             && !self
                 .topic_snapshot()
                 .is_some_and(|t| self.topic_read_only(t))
-            && self.chats.get(&self.chat).is_some_and(|chat| {
+            && self.composer_chat().is_some_and(|chat| {
                 chat["write"] == true && chat["mediaOnly"].is_null() && n(&chat["secret"]) == 0
             })
     }

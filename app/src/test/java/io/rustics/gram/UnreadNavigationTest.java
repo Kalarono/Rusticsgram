@@ -24,7 +24,7 @@ import static org.junit.Assert.*;
 @Config(sdk=34,qualifiers="w320dp-h640dp-mdpi")
 public class UnreadNavigationTest {
     public static class Host extends ScreenTest.OfflineActivity {
-        JSONObject open,forumOpen,unread,newer,seen;
+        JSONObject open,forumOpen,unread,newer,seen,sticker;
         int latest;
         @Override void cmd(String command,Object... fields){
             switch(command){
@@ -33,6 +33,7 @@ public class UnreadNavigationTest {
                 case "unread":unread=obj(fields);break;
                 case "newer":newer=obj(fields);break;
                 case "seen":seen=obj(fields);break;
+                case "sticker":sticker=obj(fields);break;
                 case "latest":latest++;break;
                 default:super.cmd(command,fields);
             }
@@ -86,6 +87,67 @@ public class UnreadNavigationTest {
         assertEquals(77,request.optLong("chat"));
         assertEquals(15,request.optLong("generation"));
         assertEquals(topic,request.optLong("topic",-1));
+    }
+
+    @Test public void stickerWaitsForAcceptanceAndCannotClearANewerQuote() throws Exception {
+        JSONObject page=history(42,1,80,true,0);
+        page.getJSONObject("chat").put("write",true);
+        host.onEvent(page);
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        JSONObject item=room.currentItem(123);
+        ReflectionHelpers.callInstanceMethod(room,"quote",ReflectionHelpers.ClassParameter.from(JSONObject.class,item));
+        JSONObject choice=obj("event","stickers","chat",77,"generation",15,
+                "items",new JSONArray().put(obj("emoji","🙂","file",56,"width",200,"height",200)));
+        host.onEvent(choice);
+        org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,0,0);
+        assertEquals(123,host.sticker.optLong("reply"));
+        assertEquals(123,room.attachmentReply());
+        long first=host.sticker.optLong("replyToken");
+        assertTrue(first>0);
+        JSONObject receipt=obj("event","stickerSent","chat",77,"generation",16,"origin",15,
+                "topic",42,"reply",123,"replyToken",first);
+        ReflectionHelpers.callInstanceMethod(room,"quote",ReflectionHelpers.ClassParameter.from(JSONObject.class,item));
+        host.onEvent(receipt);
+        assertEquals(123,room.attachmentReply());
+        host.onEvent(choice);
+        org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,0,0);
+        long second=host.sticker.optLong("replyToken");
+        assertNotEquals(first,second);
+        host.onEvent(receipt.put("replyToken",second).put("topic",22));
+        assertEquals(123,room.attachmentReply());
+        host.onEvent(receipt.put("topic",42));
+        assertEquals(0,room.attachmentReply());
+    }
+
+    @Test public void aMediaOnlyGroupCanGrantStickersWithoutText() throws Exception {
+        JSONObject page=history(42,1,80,true,0);
+        page.getJSONObject("chat").put("write",false).put("mediaOnly",obj("sticker",true));
+        host.onEvent(page);
+        host.onEvent(obj("event","stickers","chat",77,"generation",15,
+            "items",new JSONArray().put(obj("emoji","🙂","file",56,"width",200,"height",200))));
+        org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,0,0);
+        checkScope(host.sticker,42);
+    }
+
+    @Test public void recentStickerCarriesTheOriginalTopicWithoutASeparateJump() throws Exception {
+        JSONObject page=history(42,1,80,true,0);
+        page.getJSONObject("chat").put("write",true);
+        host.onEvent(page);
+        JSONObject choice=obj("event","stickers","chat",77,"generation",15,
+                "items",new JSONArray().put(obj("emoji","🙂","file",56,"width",200,"height",200)));
+        host.onEvent(choice);
+        org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,0,0);
+        assertEquals(0,host.latest);
+        checkScope(host.sticker,42);
+        assertTrue(host.sticker.optBoolean("latest"));
+        host.sticker=null;
+        host.onEvent(choice);
+        android.app.AlertDialog stale=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        JSONObject blocked=history(42,2,80,true,0);
+        blocked.getJSONObject("chat").put("write",true).put("deniedMedia",new JSONArray().put("can_send_other_messages"));
+        host.onEvent(blocked);
+        stale.getListView().performItemClick(null,0,0);
+        assertNull(host.sticker);
     }
 
     @Test public void manualJumpPagingAndLatestStaySeparateAndScopedToTheTopic() throws Exception {

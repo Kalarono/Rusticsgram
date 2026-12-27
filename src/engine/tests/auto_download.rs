@@ -47,7 +47,9 @@ fn auto_download_skips_estimated_sizes_and_files_that_need_no_transfer() {
     }
     seen(&mut e, &[1, 2, 3, 4]);
     assert!(e.requests.is_empty());
-    e.command(&json!({"cmd":"media","chat":77,"id":2}));
+    e.command(
+        &json!({"cmd":"media","id":2,"chat":e.chat,"generation":e.generation,"topic":e.topic_id()}),
+    );
     assert_eq!(e.requests[0]["file_id"], 12);
     assert_eq!(e.requests[0]["priority"], 24);
 }
@@ -122,7 +124,9 @@ fn auto_download_stops_on_policy_change_and_never_cancels_a_manual_open() {
     let current = e.requests.pop().unwrap();
     assert_ne!(old["@extra"], current["@extra"]);
     e.update(&json!({"@type":"error","@extra":old["@extra"]}));
-    e.command(&json!({"cmd":"media","chat":77,"id":2}));
+    e.command(
+        &json!({"cmd":"media","id":2,"chat":e.chat,"generation":e.generation,"topic":e.topic_id()}),
+    );
     assert_eq!(e.requests.len(), 1);
     let manual = e.requests.pop().unwrap();
     assert_eq!(manual["file_id"], 1002);
