@@ -296,7 +296,8 @@ public class MainActivity extends Activity implements Native.Listener {
         if(!started)return;
         resourcePolicy.stop();
         incomingMessage=null;
-        microphoneRoom=null;
+        // Android pauses us for the permission dialog. A locked result is confirmed again on return.
+        if(!deviceLock.locked())microphoneRoom=null;
         if(signIn!=null)signIn.close();
         ownProfile.pause();
         transfers.close();
@@ -1068,32 +1069,43 @@ public class MainActivity extends Activity implements Native.Listener {
         microphoneSlot=client.slot();
         microphoneEpoch=client.epoch();
         callTarget=user;
-        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) beginAudio();
+        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)beginAudio(false);
         else{
             microphoneRequest=microphoneCode();
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},microphoneRequest);
         }
     }
-    private void beginAudio(){
+    private void beginAudio(boolean confirm){
         Conversation room=microphoneRoom;
         microphoneRoom=null;
         if(room==null || !showsConversation(room) || !connectionScope(microphoneSlot,microphoneEpoch)
                 || room.attachmentGeneration()!=microphoneGeneration || calls.active()
                 || checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED
-                || (callTarget!=0 && !room.canCall(callTarget)))return;
+                || !(callTarget!=0?room.canCall(callTarget):room.canUpload("voice")))return;
+        if(confirm){
+            long target=callTarget, generation=microphoneGeneration;
+            int slot=microphoneSlot, epoch=microphoneEpoch;
+            Dialogs.alert(this).setTitle(Texts.get(target==0?R.string.ui_record_voice_message:R.string.ui_call_2))
+                    .setMessage(room.destination()).setNegativeButton(Texts.get(R.string.ui_cancel),null)
+                    .setPositiveButton(Texts.get(target==0?R.string.ui_continue:R.string.ui_call_3),(d,w)->{
+                        if(showsConversation(room) && connectionScope(slot,epoch)
+                                && room.attachmentGeneration()==generation)microphone(target);
+                    }).show();
+            return;
+        }
         MusicService.pauseForOtherAudio();
         if(callTarget!=0)calls.dial(callTarget);
-        else if(conversation.canUpload("voice"))voice.start(conversation);
+        else voice.start(room);
     }
     @Override public void onRequestPermissionsResult(int code,String[] perms,int[] results){
         super.onRequestPermissionsResult(code,perms,results);
         if(deviceLock.locked()){
-            protectedResults.add(()->permissionResult(code,perms,results));
+            protectedResults.add(()->permissionResult(code,perms,results,true));
             return;
         }
-        permissionResult(code,perms,results);
+        permissionResult(code,perms,results,false);
     }
-    private void permissionResult(int code,String[] perms,int[] results){
+    private void permissionResult(int code,String[] perms,int[] results,boolean afterLock){
         boolean granted=results.length>0 && results[0]==PackageManager.PERMISSION_GRANTED;
         if(cardPicker.permission(code,granted))return;
         if(code==96){
@@ -1105,7 +1117,7 @@ public class MainActivity extends Activity implements Native.Listener {
         else if(code>=0x4000 && code<=0x7fff){
             boolean microphone=granted && perms.length>0 && Manifest.permission.RECORD_AUDIO.equals(perms[0]);
             if(code==microphoneRequest && microphoneRoom!=null){
-                if(microphone)beginAudio();
+                if(microphone)beginAudio(afterLock);
                 else{
                     microphoneRoom=null;
                     notice(Texts.get(R.string.ui_microphone_access_denied));

@@ -43,14 +43,21 @@ public class DeviceLockTest {
     }
 
     public static class Host extends ScreenTest.OfflineActivity {
-        int attaches,request,attempts;
+        int attaches,request,attempts,picker;
+        org.json.JSONObject restored,profileCommand;
+        @Override void cmd(String name,Object... fields){
+            if(name.equals("ownProfile"))profileCommand=obj(fields);
+            else super.cmd(name,fields);
+        }
         @Override public void startActivityForResult(Intent intent,int code){
             if("test.CONFIRM".equals(intent.getAction())){request=code;attempts++;return;}
+            if(code==5104){picker=code;return;}
             super.startActivityForResult(intent,code);
         }
         @Override void connect(){
             if(++attaches==1)super.connect();
             else client.attach(this);
+            if(restored!=null)onEvent(restored);
         }
     }
 
@@ -97,7 +104,7 @@ public class DeviceLockTest {
         host.onEvent(obj("event","auth","stage","Ready"));
         host.onEvent(obj("event","me","id",123,"name","Me"));
         host.onEvent(obj("event","history","generation",6,"chat",
-                obj("id",77,"title","Личный чат","user",42,"write",true),
+                obj("id",77,"title","Личный чат","user",42,"bot",false,"write",true),
                 "items",new JSONArray().put(obj("id",5,"text","Личная переписка"))));
         idle();
     }
@@ -142,6 +149,117 @@ public class DeviceLockTest {
         response(true);
         assertEquals(1,host.attaches);
         find(host.getWindow(),"Разблокировать");
+    }
+
+    private void grantMicrophoneWhileLocked(long user){
+        String mic=android.Manifest.permission.RECORD_AUDIO;
+        ShadowApplication app=Shadow.extract(RuntimeEnvironment.getApplication());
+        app.denyPermissions(mic);
+        host.microphone(user);
+        ShadowActivity.PermissionsRequest asked=Shadow.<ShadowActivity>extract(host).getLastRequestedPermission();
+        assertNotNull(asked);
+        assertArrayEquals(new String[]{mic},asked.requestedPermissions);
+        screen.pause();
+        app.grantPermissions(mic);
+        host.onRequestPermissionsResult(asked.requestCode,new String[]{mic},new int[]{0});
+        screen.resume();
+        idle();
+        assertFalse(host.voice.recording());
+        assertFalse(host.calls.active());
+        unlock();
+        response(true);
+    }
+
+    @Test public void unlockingAfterMicrophoneConsentShowsTheOriginalChatBeforeRecordingOrCalling(){
+        launch(true);
+        unlock();
+        response(true);
+        chat();
+        long target=Calls.available()?42:0;
+        grantMicrophoneWhileLocked(target);
+        AlertDialog confirm=ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(confirm);
+        assertTrue(confirm.isShowing());
+        assertTrue(secure(confirm.getWindow()));
+        find(confirm.getWindow(),"Личный чат");
+        find(confirm.getWindow(),target==0?"Записать голосовое":"Позвонить?");
+        assertFalse(host.calls.active());
+        assertFalse(host.voice.recording());
+        confirm.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+        idle();
+        assertFalse(host.calls.active());
+        assertFalse(host.voice.recording());
+    }
+
+    @Test public void newConversationInvalidatesLockedMicrophoneConsent(){
+        launch(true);
+        unlock();
+        response(true);
+        chat();
+        String mic=android.Manifest.permission.RECORD_AUDIO;
+        ShadowApplication app=Shadow.extract(RuntimeEnvironment.getApplication());
+        app.denyPermissions(mic);
+        host.microphone(0);
+        int request=Shadow.<ShadowActivity>extract(host).getLastRequestedPermission().requestCode;
+        screen.pause();
+        app.grantPermissions(mic);
+        host.onRequestPermissionsResult(request,new String[]{mic},new int[]{0});
+        screen.resume();
+        host.restored=obj("event","history","generation",7,"chat",
+                obj("id",88,"title","Другой чат","user",43,"write",true),"items",new JSONArray());
+        unlock();
+        response(true);
+        AlertDialog latest=ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(latest==null || !latest.isShowing());
+        assertFalse(host.voice.recording());
+    }
+
+    @Test public void profilePhotoAndDraftSurviveUnlockWithoutReusingTheCoveredWindow()throws Exception{
+        launch(true);
+        unlock();
+        response(true);
+        chat();
+        host.ownProfile.show();
+        long session=host.profileCommand.optLong("session");
+        host.onEvent(obj("event","ownProfile","owner",123,"session",session,"kind","base",
+                "first","Ada","last","L","username","ada","avatar",""));
+        host.onEvent(obj("event","ownProfile","owner",123,"session",session,"kind","bio","bio","Hello"));
+        AlertDialog form=ShadowAlertDialog.getLatestAlertDialog();
+        ((TextView)find(form.getWindow(),"Ada")).setText("Ada edited");
+        find(form.getWindow(),Texts.get(R.string.own_profile_photo)).performClick();
+        assertEquals(5104,host.picker);
+        screen.pause().stop();
+        idle();
+        assertFalse(form.isShowing());
+        assertEquals("close",host.profileCommand.optString("action"));
+        android.net.Uri uri=android.net.Uri.parse("content://fixture/photo");
+        java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();
+        android.graphics.Bitmap image=android.graphics.Bitmap.createBitmap(32,32,android.graphics.Bitmap.Config.ARGB_8888);
+        image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,bytes);
+        image.recycle();
+        Shadow.<ShadowContentResolver>extract(host.getContentResolver()).registerInputStream(uri,
+                new java.io.ByteArrayInputStream(bytes.toByteArray()));
+        screen.restart().start();
+        host.onActivityResult(host.picker,Activity.RESULT_OK,new Intent().setData(uri));
+        screen.resume();
+        idle();
+        assertEquals("close",host.profileCommand.optString("action"));
+        unlock();
+        response(true);
+        AlertDialog resumed=ShadowAlertDialog.getLatestAlertDialog();
+        assertNotSame(form,resumed);
+        assertTrue(resumed.isShowing());
+        assertTrue(secure(resumed.getWindow()));
+        find(resumed.getWindow(),"Ada edited");
+        for(int i=0;i<200 && !"photo".equals(host.profileCommand.optString("action"));i++){
+            Thread.sleep(10);
+            idle();
+        }
+        assertEquals("photo",host.profileCommand.optString("action"));
+        assertNotEquals(session,host.profileCommand.optLong("session"));
+        assertEquals(123,host.profileCommand.optLong("owner"));
+        java.io.File selected=new java.io.File(host.profileCommand.optString("file"));
+        try{assertTrue(selected.isFile());}finally{UploadFile.discardDraft(host,selected);}
     }
 
     @Test public void pausingClosesDialogsAndHidesChatEvenBeforeStop(){
