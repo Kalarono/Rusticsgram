@@ -125,6 +125,7 @@ impl Engine {
                     self.events.push(json!({"event":"commentError","token":token,"text":tr!("Публикация недоступна", "Posting unavailable")}));
                     return;
                 }
+                self.clear_bot_login();
                 self.comments = Some(Thread::new(token, post));
                 self.send(
                     json!({"@type":"getMessageProperties","chat_id":self.chat,"message_id":post,
@@ -132,6 +133,7 @@ impl Engine {
                 );
             }
             "commentClose" if self.comments.as_ref().is_some_and(|t| t.token == token) => {
+                self.clear_bot_login();
                 self.comments = None;
             }
             command => {
@@ -609,6 +611,51 @@ mod tests {
         engine.update(&json!({"@type":"updateChatHasProtectedContent","chat_id":-200,"has_protected_content":false}));
         assert!(engine.comment_copy_allowed(2));
         assert!(!engine.comment_copy_allowed(1));
+    }
+
+    #[test]
+    fn login_in_a_discussion_cannot_outlive_the_thread() {
+        let mut engine = Engine {
+            auth: "Ready".into(),
+            foreground: true,
+            me: 18,
+            chat: -100,
+            generation: 3,
+            ..Engine::default()
+        };
+        engine.chats.insert(-100, json!({"channel":true}));
+        let mut thread = Thread::new(1, 8);
+        thread.chat = -200;
+        let button = json!({"text":"Войти","type":"inlineKeyboardButtonTypeLoginUrl",
+            "buttonId":12,"value":"https://shop.example.org/login"});
+        thread
+            .rows
+            .insert(22, json!({"id":22,"inlineKeyboard":[[button]]}));
+        engine.comments = Some(thread);
+        engine.command(
+            &json!({"cmd":"inlineButton","thread":1,"id":22,"row":0,"column":0,"button":button}),
+        );
+        let info = engine.requests.pop().unwrap();
+        assert_eq!(ty(&info), "getLoginUrlInfo");
+        assert_eq!(info["chat_id"], -200);
+        assert_eq!(info["button_id"], 12);
+        engine.update(
+            &json!({"@type":"loginUrlInfoRequestConfirmation","domain":"shop.example.org",
+            "url":"https://shop.example.org/login","bot_user_id":55,"@extra":info["@extra"]}),
+        );
+        let events = engine.flush();
+        let event = events
+            .iter()
+            .find(|e| e["login"]["action"] == "review")
+            .unwrap();
+        assert_eq!(event["token"], 1);
+        assert_eq!(event["chat"], -200);
+        engine.command(&json!({"cmd":"botLoginConfirm","serial":event["login"]["serial"]}));
+        let request = engine.requests.pop().unwrap();
+        assert_eq!(ty(&request), "getLoginUrl");
+        engine.command(&json!({"cmd":"commentClose","token":1}));
+        engine.update(&json!({"@type":"httpUrl","url":"https://shop.example.org/?auth=private","@extra":request["@extra"]}));
+        assert!(!engine.flush().iter().any(|e| e["login"].is_object()));
     }
 
     #[test]

@@ -165,8 +165,13 @@ final class Conversation {
         LinearLayout footer=ui.col();
         selection=new MessageSelection(host,this,rows,page,bar,footer);
         rows.openInline=(mid,row,column,button)->{
-            if(host.showsConversation(this))host.cmd("inlineButton","chat",id,"id",mid,
-                    "generation",generation,"row",row,"column",column,"button",button);
+            if(host.showsConversation(this)){
+                long gen=generation;
+                if(!host.botLogin.pressed(list,rows,()->generation==gen && !secret,
+                        id,0,gen,mid,row,column,button))return;
+                host.cmd("inlineButton","chat",id,"id",mid,
+                        "generation",generation,"row",row,"column",column,"button",button);
+            }
         };
         if(!secret)rows.openReactions=this::chooseReaction;
         if(channel)rows.openComments=post->host.comments(id,post);
@@ -1028,6 +1033,7 @@ final class Conversation {
     }
 
     void pause(){
+        host.botLogin.close();
         botShare.close();
         rows.scrolling(false);
         rows.resetTap();
@@ -1283,6 +1289,7 @@ final class Conversation {
         older.setVisibility(e.optBoolean("older")&&!e.optBoolean("loading")?View.VISIBLE:View.GONE);
         updateNavigation(e,chat.optInt("unread"));
         rows.set(e.optJSONArray("items"));
+        host.botLogin.validate();
         bindRoom();
         if(secretViewer!=null)secretViewer.validate();
         host.checkMedia(this);

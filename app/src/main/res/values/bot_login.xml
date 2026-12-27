@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bot_login_title">Войти на сайт?</string>
+    <string name="bot_login_site">Сайт</string>
+    <string name="bot_login_account">Аккаунт</string>
+    <string name="bot_login_bot">ID бота</string>
+    <string name="bot_login_data">Сайт получит ваш ID и имя в Telegram. Ему также могут быть переданы имя пользователя и фото профиля.</string>
+    <string name="bot_login_accept">Войти</string>
+    <string name="bot_login_direct">Telegram вернул ссылку для входа. Сайт может распознать ваш аккаунт.</string>
+    <string name="bot_login_link">Войти через Telegram не удалось. Можно открыть исходную ссылку без входа.</string>
+    <string name="bot_login_browser">Ссылка откроется во внешнем браузере.</string>
+    <string name="bot_login_write">Разрешить боту отправлять мне сообщения</string>
+</resources>

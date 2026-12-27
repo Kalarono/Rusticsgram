@@ -59,6 +59,8 @@ public class MainActivity extends Activity implements Native.Listener {
     private MusicBar musicBar;
     private String screen = "", status = "", currentName = "";
     long currentUser;
+    final BotLogin botLogin=new BotLogin(this);
+    private boolean loginResumed;
     private SignIn signIn;
     private TextView error, connection, empty;
     private Button more;
@@ -259,6 +261,7 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     @Override protected void onResume(){
         super.onResume();
+        loginResumed=true;
         deviceLock.resume();
     }
     private void resumeContent(){
@@ -306,6 +309,8 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     @Override protected void onPause(){
         calls.foreground(this,false);
+        loginResumed=false;
+        botLogin.close();
         attachments.textResumed(false);
         if(viewer!=null)viewer.cancelCheck();
         if(conversation!=null){
@@ -465,6 +470,7 @@ public class MainActivity extends Activity implements Native.Listener {
     }
 
     private void reset(String name,boolean secure){
+        botLogin.close();
         closeChatPane();
         microphoneRoom=null;
         if(viewer!=null)media.close();
@@ -1206,6 +1212,15 @@ public class MainActivity extends Activity implements Native.Listener {
             && !calls.active() && !voice.recording();
     }
 
+    long botLoginGeneration(){return conversation==null?0:conversation.attachmentGeneration();}
+    String botLoginName(){return currentName;}
+
+    boolean botLoginScreen(boolean commentsOpen){
+        return started && loginResumed && !isFinishing() && !isDestroyed() && !deviceLock.locked()
+            && screen.equals("room") && conversation!=null && profile==null && community==null
+            && (comments!=null)==commentsOpen && !calls.active() && !voice.recording();
+    }
+
     boolean showsForum(ForumTopics pane){
         return started && forum==pane && !isFinishing();
     }
@@ -1326,11 +1341,15 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     @Override public void onEvent(JSONObject e){
         if(!started || isFinishing())return;
+        if("inlineAnswer".equals(e.optString("event")) && e.has("login")){
+            botLogin.receive(e);return;
+        }
         if("failure".equals(e.optString("event")) || "initFailed".equals(e.optString("event")))
             incomingShares.stop();
         if("failure".equals(e.optString("event")) || "initFailed".equals(e.optString("event")) ||
                 ("auth".equals(e.optString("event")) &&
                 !"Ready".equals(e.optString("stage")))){
+            botLogin.accountChanged();
             cache.close();
             downloads.account(0);
             closeAccountSettings();
@@ -1354,7 +1373,7 @@ public class MainActivity extends Activity implements Native.Listener {
             case "error": endDownload();notice(e.optString("text"));break;
             case "notice":notice(e.optString("text"));break;
             case "me":
-                if(currentUser!=e.optLong("id"))closeAccountSettings();
+                if(currentUser!=e.optLong("id")){botLogin.accountChanged();closeAccountSettings();}
                 currentName=e.optString("name");
                 currentUser=e.optLong("id");
                 promptSecondary();

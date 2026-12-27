@@ -565,6 +565,45 @@ pub fn content(row: &mut V, c: &V) {
     crate::engine::polls::apply(row, c);
 }
 
+// Web sign-in uses a narrower URL policy than ordinary chat links.
+// The Android side independently verifies the same host before opening a page.
+pub fn bot_https_host(url: &str) -> Option<String> {
+    if url.len()>8192 || url.chars().any(|c|c=='\\' || c.is_whitespace() || c.is_control()
+        || matches!(c,'\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) {return None;}
+    for (i, _) in url.match_indices('%') {
+        let hex = url.as_bytes().get(i + 1..i + 3)?;
+        if !hex.iter().all(u8::is_ascii_hexdigit) {
+            return None;
+        }
+    }
+    let (scheme, rest) = url.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("https") {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority.strip_suffix(":443").unwrap_or(authority);
+    let suffix = host.rsplit_once('.')?.1.to_ascii_lowercase();
+    let top_level = (suffix.len() >= 2 && suffix.bytes().all(|b| b.is_ascii_alphabetic()))
+        || (suffix.starts_with("xn--") && suffix.len() >= 6);
+    if host.len() > 253
+        || !top_level
+        || matches!(
+            suffix.as_str(),
+            "localhost" | "local" | "internal" | "arpa" | "onion" | "invalid" | "test" | "example"
+        )
+        || host.split('.').any(|p| {
+            p.is_empty()
+                || p.len() > 63
+                || p.starts_with('-')
+                || p.ends_with('-')
+                || !p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+    {
+        return None;
+    }
+    Some(host.to_ascii_lowercase())
+}
+
 // Preserve only bounded inline keyboard data. Callback data is kept as TDLib's
 // base64 string and must be selected from the current row, never from the UI.
 pub fn inline_keyboard(markup: &V) -> V {
@@ -584,6 +623,14 @@ pub fn inline_keyboard(markup: &V) -> V {
                     let key = match ty(kind) {
                         "inlineKeyboardButtonTypeCallback" => "data",
                         "inlineKeyboardButtonTypeUrl" => "url",
+                        "inlineKeyboardButtonTypeLoginUrl"
+                            if kind["id"]
+                                .as_i64()
+                                .is_some_and(|id| i32::try_from(id).is_ok())
+                                && bot_https_host(s(&kind["url"])).is_some() =>
+                        {
+                            "url"
+                        }
                         "inlineKeyboardButtonTypeCopyText" => "text",
                         _ => "",
                     };
@@ -591,8 +638,12 @@ pub fn inline_keyboard(markup: &V) -> V {
                         .as_str()
                         .filter(|value| value.len() <= 4096 && value.len() <= budget);
                     budget -= value.map_or(0, str::len);
-                    json!({"text":clip(s(&button["text"]), 100),
-                        "type":clip(ty(kind),64),"value":value})
+                    let mut view = json!({"text":clip(s(&button["text"]), 100),
+                        "type":clip(ty(kind),64),"value":value});
+                    if ty(kind) == "inlineKeyboardButtonTypeLoginUrl" && value.is_some() {
+                        view["buttonId"] = kind["id"].clone();
+                    }
+                    view
                 })
                 .collect();
             json!(buttons)

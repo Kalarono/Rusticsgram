@@ -132,6 +132,7 @@ pub struct Engine {
     checking_forum: bool,
     inline_pending: Option<inline::Pending>,
     inline_copy_pending: Option<inline::Pending>,
+    bot_login: Option<inline::Login>,
     inline_serial: u64,
     reply_keyboard: Option<reply_keyboard::ReplyKeyboard>,
     reply_serial: u64,
@@ -467,6 +468,7 @@ impl Engine {
         self.scheduled_view = Default::default();
         self.inline_pending = None;
         self.inline_copy_pending = None;
+        self.clear_bot_login();
         self.reply_keyboard = None;
         self.clear_bot_share();
         self.reply_serial += 1;
@@ -948,6 +950,7 @@ impl Engine {
                 if self.auth=="Ready" { self.online(); self.start_inbox(); }
                 if !self.foreground {
                     self.inline_copy_pending = None;
+                    self.clear_bot_login();
                     self.clear_bot_share();
                     self.cancel_emoji_motion(None);
                     self.close_proxies();
@@ -1094,6 +1097,7 @@ impl Engine {
             "open" => self.open_with_unread(id,c["openUnread"]==true),
             "chatPane" | "chatPaneOpen" => self.chat_pane_command(c),
             "inlineButton" => self.click_inline(c),
+            "botLoginConfirm" | "botLoginCancel" => self.bot_login_command(c),
             "back" => { if !self.back_from_topic() { self.leave(); } }
             "forumPage" if self.chat==n(&c["chat"]) && self.generation==c["generation"].as_u64().unwrap_or_default() =>
                 self.forum_page(c["refresh"]==true),
