@@ -9,7 +9,7 @@ public final class Calls {
         void send(JSONObject request);
         void error(String text);
     }
-    public Calls(Activity activity, Sink sink) {}
+    public Calls(Context context, Sink sink) {}
     public static void backgroundUpdate(Context app, JSONObject update) {}
     public static void clearIncoming(Context app) {}
     public void resumeIncoming() {}
@@ -17,9 +17,11 @@ public final class Calls {
     public static boolean available() { return false; }
     public boolean prepare() { return false; }
     public boolean active() { return false; }
-    public void background(boolean paused) {}
+    public void attach(Activity activity) {}
+    public void detach(Activity activity) {}
+    public void resetAccount() {}
     public void dial(long userId) {}
     public void update(JSONObject update) {}
-    public void permission(boolean granted) {}
+    public void permission(Activity host,int code,boolean granted,boolean interrupted) {}
     public void stop() {}
 }

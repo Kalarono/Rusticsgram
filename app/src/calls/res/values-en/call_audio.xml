@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="call_audio_output">Audio output</string>
+    <string name="call_audio_interrupted">Microphone and audio paused. They will resume when the other app releases audio.</string>
+    <string name="call_audio_lost">Call ended because another app took audio focus.</string>
+    <string name="call_audio_auto">System default</string>
+    <string name="call_earpiece">Earpiece</string>
+    <string name="call_speaker">Speakerphone</string>
+    <string name="call_wired">Wired headset</string>
+    <string name="call_usb">USB headset</string>
+    <string name="call_bluetooth">Bluetooth</string>
+    <string name="call_hearing_aid">Hearing aid</string>
+    <string name="call_external">External device</string>
+    <string name="call_route_failed">Could not switch audio. Check the device connection.</string>
+</resources>

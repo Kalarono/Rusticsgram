@@ -127,7 +127,7 @@ final class Conversation {
                 new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_call_2))
                     .setMessage(title.getText()).setNegativeButton(Texts.get(R.string.ui_cancel),null)
                     .setPositiveButton(Texts.get(R.string.ui_call_3),(dialog,i)->{
-                        if(callButton.getVisibility()==View.VISIBLE)host.microphone(user);
+                        if(host.showsConversation(this) && canCall(user))host.microphone(user);
                     }).show());
             bar.addView(callButton);
         }
@@ -660,6 +660,9 @@ final class Conversation {
         }
     }
     boolean mediaOnly(){return mediaOnly!=null;}
+    boolean canCall(long target){
+        return user==target && callButton!=null && callButton.getVisibility()==View.VISIBLE;
+    }
     boolean canReadText(){return !secret;}
     boolean cardsExportAllowed(){return !secret && !protectedContent;}
     boolean canSendPoll(){return allowPoll && host.canAttach(this);}
