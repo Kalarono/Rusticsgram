@@ -115,7 +115,7 @@ final class Comments {
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                     | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         }
-        dialog.show();
+        Dialogs.track(dialog).show();
         if(window!=null)window.setLayout(FILL,FILL);
         host.cmd("commentOpen","chat",chat,"id",post,"token",token);
     }

@@ -59,7 +59,7 @@ public class VideoPicture extends Activity {
     }
 
     static boolean supported(Activity host){
-        return Build.VERSION.SDK_INT>=26 && !host.isFinishing() && !host.isDestroyed()
+        return Build.VERSION.SDK_INT>=26 && !host.isFinishing() && !host.isDestroyed() && !DeviceLock.enabled(host)
                 && host.getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
                 && (host.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE)==0;
     }

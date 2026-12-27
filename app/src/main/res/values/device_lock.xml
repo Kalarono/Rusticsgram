@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lock_title">Блокировка приложения</string>
+    <string name="lock_alerts">Пока включена блокировка приложения, названия чатов и действия в уведомлениях скрыты. После её отключения вернётся прежняя настройка.</string>
+    <string name="lock_off">Выключена · защита средствами Android</string>
+    <string name="lock_on">Включена · сразу после ухода из приложения</string>
+    <string name="lock_enable">Включить блокировку приложения?</string>
+    <string name="lock_disable">Выключить блокировку приложения?</string>
+    <string name="lock_details">Для всех профилей на этом устройстве потребуется подтверждение Android при запуске и после паузы. Имена в уведомлениях, быстрые ответы, снимки экрана и видео в отдельном окне станут недоступны. Пароль Telegram останется прежним.</string>
+    <string name="lock_remove">После подтверждения Rusticsgram будет открываться без дополнительной проверки на этом устройстве. Защита секретных чатов сохранится.</string>
+    <string name="lock_locked">Rusticsgram заблокирован</string>
+    <string name="lock_prompt">Подтвердите личность с помощью блокировки экрана Android.</string>
+    <string name="lock_unlock">Разблокировать</string>
+    <string name="lock_unavailable">Настройте PIN-код, графический ключ или пароль в настройках Android и повторите попытку.</string>
+    <string name="lock_retry">Подтверждение не получено. Попробуйте ещё раз.</string>
+    <string name="lock_save_error">Не удалось сохранить настройку. Попробуйте ещё раз.</string>
+    <string name="lock_changed_on">Блокировка включена</string>
+    <string name="lock_changed_off">Блокировка выключена</string>
+</resources>

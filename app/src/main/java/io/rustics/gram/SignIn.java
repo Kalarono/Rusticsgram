@@ -53,7 +53,7 @@ final class SignIn {
 
     void confirmPhone(String number){
         if(!current())return;
-        show(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_is_the_number_correct)).setMessage(number)
+        show(Dialogs.alert(host).setTitle(Texts.get(R.string.ui_is_the_number_correct)).setMessage(number)
             .setPositiveButton(Texts.get(R.string.ui_yes_get_code),(d,w)->{
                 if(current())host.cmd("auth","value",number,"revision",revision);
             }).setNegativeButton(Texts.get(R.string.ui_edit),null));
@@ -65,7 +65,7 @@ final class SignIn {
 
     private void confirmCancel(){
         if(!current())return;
-        show(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_cancel_login))
+        show(Dialogs.alert(host).setTitle(Texts.get(R.string.ui_cancel_login))
             .setMessage(Texts.get(R.string.ui_telegram_will_reset_the_login_in_this))
             .setNegativeButton(Texts.get(R.string.ui_back),null)
             .setPositiveButton(Texts.get(R.string.ui_cancel_login_2),(d,w)->{
@@ -99,7 +99,7 @@ final class SignIn {
         TextView status=ui.text(Texts.get(R.string.ui_terms_not_accepted_yet),15,ui.muted,false);
         Runnable read=()->{
             if(!current())return;
-            show(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_telegram_terms_of_service))
+            show(Dialogs.alert(host).setTitle(Texts.get(R.string.ui_telegram_terms_of_service))
                 .setMessage(terms).setNegativeButton(Texts.get(R.string.ui_i_dont_accept),(d,w)->{
                     if(!current())return;
                     accepted=false;

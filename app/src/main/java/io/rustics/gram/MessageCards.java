@@ -84,7 +84,7 @@ final class MessageCards {
             host.notice(Texts.get(R.string.ui_card_actions_unavailable));
             return true;
         }
-        AlertDialog.Builder dialog=new AlertDialog.Builder(host);
+        AlertDialog.Builder dialog=Dialogs.alert(host);
         if(kind.equals("contact")){
             String name=(card.optString("firstName")+" "+card.optString("lastName")).trim();
             String number=phone(card.optString("phone"));
@@ -194,7 +194,7 @@ final class MessageCards {
             }
             ScrollView scroll=new ScrollView(host);
             scroll.addView(layout);
-            AlertDialog.Builder builder=new AlertDialog.Builder(host)
+            AlertDialog.Builder builder=Dialogs.alert(host)
                 .setTitle(location?Texts.get(R.string.ui_send_location):Texts.get(R.string.ui_send_contact)).setView(scroll)
                 .setNegativeButton(Texts.get(R.string.ui_cancel),null).setPositiveButton(Texts.get(R.string.ui_next),null);
             form=room.showDialog(builder);
@@ -229,7 +229,7 @@ final class MessageCards {
             final double[] position=point;
             final int meters=radius;
             String destination=room.destination();
-            AlertDialog confirm=room.showDialog(new AlertDialog.Builder(host)
+            AlertDialog confirm=room.showDialog(Dialogs.alert(host)
                 .setTitle(Texts.get(R.string.ui_send_to)+destination+"»?").setMessage(summary)
                 .setNegativeButton(Texts.get(R.string.ui_back),null).setPositiveButton(Texts.get(R.string.ui_send),(d,w)->{
                     if(!valid() || !form.isShowing() || !destination.equals(room.destination()))return;

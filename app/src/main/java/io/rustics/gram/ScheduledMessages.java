@@ -30,7 +30,7 @@ final class ScheduledMessages {
     }
 
     private AlertDialog.Builder base(){
-        return new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_scheduled_messages)).setNegativeButton(Texts.get(R.string.ui_close),null);
+        return Dialogs.alert(host).setTitle(Texts.get(R.string.ui_scheduled_messages)).setNegativeButton(Texts.get(R.string.ui_close),null);
     }
 
     private void show(AlertDialog.Builder builder){
@@ -73,7 +73,7 @@ final class ScheduledMessages {
             list.setItems(labels,(d,i)->{
                 if(!current(request))return;
                 JSONObject item=items.optJSONObject(i);
-                AlertDialog.Builder detail=new AlertDialog.Builder(host).setTitle(time(item)).setMessage(item.optString("text"))
+                AlertDialog.Builder detail=Dialogs.alert(host).setTitle(time(item)).setMessage(item.optString("text"))
                     .setNegativeButton(Texts.get(R.string.ui_back),(back,which)->{if(current(request))open(generation);})
                     .setPositiveButton(Texts.get(R.string.ui_cancel_sending),(confirm,which)->{
                         if(!current(request))return;

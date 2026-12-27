@@ -60,7 +60,7 @@ final class GlobalSearch {
         more.setVisibility(View.GONE);
         more.setOnClickListener(v -> activity.cmd("globalMore"));
         form.addView(more);
-        dialog = new AlertDialog.Builder(activity).setTitle(Texts.get(R.string.ui_search_messages))
+        dialog = Dialogs.alert(activity).setTitle(Texts.get(R.string.ui_search_messages))
                 .setView(form).setNegativeButton(Texts.get(R.string.ui_close), null).create();
         dialog.setOnDismissListener(d -> {
             if (!closed) {

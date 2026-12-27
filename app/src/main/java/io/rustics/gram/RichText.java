@@ -97,7 +97,7 @@ final class RichText {
                     return;
                 }
             }
-            new AlertDialog.Builder(view.getContext()).setTitle(Texts.get(R.string.ui_open_link))
+            Dialogs.alert(view.getContext()).setTitle(Texts.get(R.string.ui_open_link))
                     .setMessage(url).setNegativeButton(android.R.string.cancel,null)
                     .setPositiveButton(Texts.get(R.string.ui_open),(dialog,which)->{
                         if(view.isShown() && view.isAttachedToWindow() && current(view))openWebUrl(view.getContext(),url);
@@ -126,7 +126,7 @@ final class RichText {
             if(actions.isEmpty())return false;
             if(actions.size()==1 && openItem==null)actions.get(0).run();
             else {
-                AlertDialog.Builder dialog=new AlertDialog.Builder(context).setTitle(Texts.get(R.string.ui_links))
+                AlertDialog.Builder dialog=Dialogs.alert(context).setTitle(Texts.get(R.string.ui_links))
                         .setItems(labels.toArray(new String[0]),(d,index)->actions.get(index).run())
                         .setNegativeButton(android.R.string.cancel,null);
                 if(openItem!=null)dialog.setNeutralButton(Texts.get(R.string.ui_open_message),(d,w)->openItem.run());

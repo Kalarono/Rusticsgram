@@ -67,7 +67,7 @@ final class Transfers {
         content.addView(empty, Ui.FILL, Ui.WRAP);
         list = host.ui.col();
         content.addView(list, Ui.FILL, Ui.WRAP);
-        AlertDialog window = new AlertDialog.Builder(host).setView(scroll)
+        AlertDialog window = Dialogs.alert(host).setView(scroll)
                 .setNegativeButton(Texts.get(R.string.transfers_close), (d, w) -> close()).create();
         dialog = window;
         window.setOnDismissListener(d -> { if (dialog == window) close(); });
@@ -184,7 +184,7 @@ final class Transfers {
         int message = retry
                 ? (upload ? R.string.transfers_retry_upload_confirm : R.string.transfers_retry_download_confirm)
                 : (upload ? R.string.transfers_stop_upload_confirm : R.string.transfers_stop_download_confirm);
-        AlertDialog prompt = new AlertDialog.Builder(host)
+        AlertDialog prompt = Dialogs.alert(host)
                 .setTitle(row.title.getText())
                 .setMessage(Texts.get(message))
                 .setNegativeButton(android.R.string.cancel, null)

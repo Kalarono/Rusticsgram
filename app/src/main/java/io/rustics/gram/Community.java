@@ -57,7 +57,7 @@ final class Community {
         content.addView(body,FILL,WRAP);
         content.addView(ui.button(Texts.get(R.string.ui_close),false,this::close),FILL,WRAP);
         scroll.addView(content);
-        dialog=new AlertDialog.Builder(host).setView(scroll).create();
+        dialog=Dialogs.alert(host).setView(scroll).create();
         dialog.setOnDismissListener(d->close());
         dialog.show();
         if(chat==0)createForm();

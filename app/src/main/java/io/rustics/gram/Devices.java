@@ -39,7 +39,7 @@ final class Devices {
         host.ui.pad(content, 20, 16);
         scroll.addView(content, Ui.FILL, Ui.WRAP);
         loading();
-        AlertDialog current = new AlertDialog.Builder(host)
+        AlertDialog current = Dialogs.alert(host)
                 .setTitle(Texts.get(R.string.devices_title)).setView(scroll)
                 .setNegativeButton(Texts.get(R.string.devices_close), null).create();
         dialog = current;
@@ -142,7 +142,7 @@ final class Devices {
     private void confirm(JSONObject event) {
         long action = event.optLong("action"), scope = token;
         if (action <= 0 || confirmation != null) return;
-        AlertDialog current = new AlertDialog.Builder(host)
+        AlertDialog current = Dialogs.alert(host)
                 .setTitle(Texts.get(R.string.devices_terminate))
                 .setMessage(event.optString("device", "").isEmpty()
                         ? Texts.get(R.string.devices_warning)

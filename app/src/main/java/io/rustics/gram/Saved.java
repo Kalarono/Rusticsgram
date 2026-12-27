@@ -107,7 +107,7 @@ final class Saved {
         });
         form.addView(chat);
         final long current = token;
-        dialog = new AlertDialog.Builder(activity).setTitle(Texts.get(R.string.saved_title))
+        dialog = Dialogs.alert(activity).setTitle(Texts.get(R.string.saved_title))
                 .setView(form).setNegativeButton(Texts.get(R.string.saved_close), null).create();
         dialog.setOnDismissListener(d -> {
             if (current == token) finish();

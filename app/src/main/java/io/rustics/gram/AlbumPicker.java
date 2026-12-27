@@ -109,7 +109,7 @@ final class AlbumPicker {
             }
             uris.add(uri);
         }
-        dialog=room.showDialog(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_preparing_album))
+        dialog=room.showDialog(Dialogs.alert(host).setTitle(Texts.get(R.string.ui_preparing_album))
             .setMessage(Texts.get(R.string.ui_1_of)+count).setNegativeButton(Texts.get(R.string.ui_cancel),(d,w)->cancel())
             .setOnCancelListener(d->cancel()));
         Media.DECODER.execute(()->prepare(uris));
@@ -234,7 +234,7 @@ final class AlbumPicker {
                 content.addView(silent);
             }
             render();
-            dialog=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_send_album)).setView(scroll)
+            dialog=Dialogs.alert(host).setTitle(Texts.get(R.string.ui_send_album)).setView(scroll)
                 .setNegativeButton(Texts.get(R.string.ui_cancel),null).setPositiveButton(Texts.get(R.string.ui_send),(d,w)->send()).create();
             dialog.setOnDismissListener(d->{
                 if(!submitted)discard(parts);

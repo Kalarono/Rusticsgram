@@ -61,14 +61,14 @@ final class StickerCatalog {
         if(!current())return;
         section=name;query=text;offset=start;
         selected=null;
-        show(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_sticker_pack_catalog)).setMessage(Texts.get(R.string.ui_loading))
+        show(Dialogs.alert(host).setTitle(Texts.get(R.string.ui_sticker_pack_catalog)).setMessage(Texts.get(R.string.ui_loading))
             .setNegativeButton(Texts.get(R.string.ui_close),null));
         request(name,text,start,"",false,false);
     }
 
     private void preview(String id){
         if(!current())return;
-        show(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_view_set)).setMessage(Texts.get(R.string.ui_loading))
+        show(Dialogs.alert(host).setTitle(Texts.get(R.string.ui_view_set)).setMessage(Texts.get(R.string.ui_loading))
             .setNegativeButton(Texts.get(R.string.ui_close),null));
         request("preview","",0,id,false,false);
     }
@@ -97,7 +97,7 @@ final class StickerCatalog {
             return;
         }
         if(!event.optBoolean("ok")){
-            show(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_sticker_pack_catalog))
+            show(Dialogs.alert(host).setTitle(Texts.get(R.string.ui_sticker_pack_catalog))
                 .setMessage(event.optBoolean("offline")?Texts.get(R.string.ui_no_connection):Texts.get(R.string.ui_couldnt_load_sets))
                 .setPositiveButton(Texts.get(R.string.ui_refresh),(d,i)->list(section,query,offset))
                 .setNegativeButton(Texts.get(R.string.ui_close),null));
@@ -128,7 +128,7 @@ final class StickerCatalog {
         if(more)labels[sets.length()]=Texts.get(R.string.ui_next);
         String title=section.equals("installed")?Texts.get(R.string.ui_installed_packs):
             section.equals("trending")?Texts.get(R.string.ui_new_sets):Texts.get(R.string.ui_search_results);
-        AlertDialog.Builder b=new AlertDialog.Builder(host).setTitle(title)
+        AlertDialog.Builder b=Dialogs.alert(host).setTitle(title)
             .setPositiveButton(Texts.get(R.string.ui_search_2),(d,i)->search())
             .setNeutralButton(section.equals("trending")?Texts.get(R.string.ui_installed):Texts.get(R.string.ui_new),(d,i)->{
                 if(current())list(section.equals("trending")?"installed":"trending","",0);
@@ -149,7 +149,7 @@ final class StickerCatalog {
         input.setHint(Texts.get(R.string.ui_set_name));
         input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(64)});
         input.setText(query);
-        show(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_search_packs)).setView(input)
+        show(Dialogs.alert(host).setTitle(Texts.get(R.string.ui_search_packs)).setView(input)
             .setPositiveButton(Texts.get(R.string.ui_find),(d,i)->{
                 String text=input.getText().toString().trim();
                 if(current() && !text.isEmpty())list("search",text,0);
@@ -167,7 +167,7 @@ final class StickerCatalog {
         }
         boolean installed=selected.optBoolean("installed");
         String id=selected.optString("id");
-        AlertDialog.Builder b=new AlertDialog.Builder(host).setTitle(selected.optString("title"))
+        AlertDialog.Builder b=Dialogs.alert(host).setTitle(selected.optString("title"))
             .setPositiveButton(installed?Texts.get(R.string.ui_remove_set):Texts.get(R.string.ui_install_pack),(d,i)->confirm(id,!installed))
             .setNeutralButton(Texts.get(R.string.ui_back),(d,i)->list(section,query,offset))
             .setNegativeButton(Texts.get(R.string.ui_close),null);
@@ -196,7 +196,7 @@ final class StickerCatalog {
         fallback.setGravity(Gravity.CENTER);
         body.addView(fallback,new LinearLayout.LayoutParams(-1,height));
         boolean custom=kind.equals("emoji");
-        show(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_preview)).setView(body)
+        show(Dialogs.alert(host).setTitle(Texts.get(R.string.ui_preview)).setView(body)
             .setPositiveButton(custom?Texts.get(R.string.ui_paste):Texts.get(R.string.ui_send),(d,i)->{
                 if(current() && room.canSelectCatalogItem(custom))room.selectCatalogItem(item,custom);
             }).setNegativeButton(Texts.get(R.string.ui_back),(d,i)->showPreview()));
@@ -208,11 +208,11 @@ final class StickerCatalog {
 
     private void confirm(String id,boolean install){
         if(!current() || selected==null || !id.equals(selected.optString("id")))return;
-        show(new AlertDialog.Builder(host).setTitle(install?Texts.get(R.string.ui_install_pack_2):Texts.get(R.string.ui_remove_set_2))
+        show(Dialogs.alert(host).setTitle(install?Texts.get(R.string.ui_install_pack_2):Texts.get(R.string.ui_remove_set_2))
             .setMessage(selected.optString("title"))
             .setPositiveButton(install?Texts.get(R.string.ui_install):Texts.get(R.string.ui_delete),(d,i)->{
                 if(!current() || selected==null || !id.equals(selected.optString("id")))return;
-                show(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_editing_set)).setMessage(Texts.get(R.string.ui_please_wait))
+                show(Dialogs.alert(host).setTitle(Texts.get(R.string.ui_editing_set)).setMessage(Texts.get(R.string.ui_please_wait))
                     .setNegativeButton(Texts.get(R.string.ui_close),null));
                 request("change","",0,id,install,true);
             }).setNegativeButton(Texts.get(R.string.ui_cancel),(d,i)->showPreview()));

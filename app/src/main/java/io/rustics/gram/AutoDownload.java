@@ -283,7 +283,7 @@ class AutoDownload {
     void edit(boolean wifi,Runnable changed) {
         dismissEditor();
         if(!started || !bound()) {
-            show(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_auto_download))
+            show(Dialogs.alert(host).setTitle(Texts.get(R.string.ui_auto_download))
                     .setMessage(Texts.get(R.string.ui_wait_for_account_data_to_load_to))
                     .setPositiveButton(Texts.get(R.string.ui_ok),null).create());
             return;
@@ -333,7 +333,7 @@ class AutoDownload {
             if(SIZES[i]==max) sizes.check(radio.getId());
         }
         content.addView(sizes);
-        show(new AlertDialog.Builder(host).setTitle(wifi?Texts.get(R.string.ui_auto_download_over_wi_fi):Texts.get(R.string.ui_auto_download_on_mobile_data))
+        show(Dialogs.alert(host).setTitle(wifi?Texts.get(R.string.ui_auto_download_over_wi_fi):Texts.get(R.string.ui_auto_download_on_mobile_data))
                 .setView(scroll).setNegativeButton(Texts.get(R.string.ui_cancel),null)
                 .setPositiveButton(Texts.get(R.string.ui_save),(dialog,which)->{
                     if(!started || !bound(editSlot,editEpoch,editUser)) return;

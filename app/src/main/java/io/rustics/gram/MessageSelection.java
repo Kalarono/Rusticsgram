@@ -152,7 +152,7 @@ final class MessageSelection {
         long start=++revision;
         Recipients.show(host,Texts.get(R.string.ui_forward_to_chat),true,new LinkedHashSet<>(),new LinkedHashSet<>(),null,target->{
             if(start!=revision || !visible() || !allowExport)return;
-            prompt=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_forward_selected_messages))
+            prompt=Dialogs.alert(host).setTitle(Texts.get(R.string.ui_forward_selected_messages))
                 .setMessage(Texts.get(R.string.ui_to_chat)+target.optString("title")+Texts.get(R.string.ui_messages_selected)+ids.size())
                 .setNegativeButton(Texts.get(R.string.ui_cancel),null)
                 .setPositiveButton(Texts.get(R.string.ui_forward),(d,w)->{
@@ -176,7 +176,7 @@ final class MessageSelection {
     }
 
     private AlertDialog.Builder question(String title,long request){
-        return new AlertDialog.Builder(host).setTitle(title)
+        return Dialogs.alert(host).setTitle(title)
             .setOnCancelListener(d->cancelPrompt(request))
             .setNegativeButton(Texts.get(R.string.ui_cancel),(d,w)->cancelPrompt(request));
     }

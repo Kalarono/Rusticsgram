@@ -70,6 +70,12 @@ final class OwnProfile {
         session=0;
         suspended=true;
         preparation++;
+        if(host.deviceLock.locked() && dialog!=null){
+            // The old window is permanently covered. Keep the picker and its unsaved fields.
+            AlertDialog old=dialog;
+            dialog=null;
+            old.dismiss();
+        }
     }
     void resume() {
         if(!suspended)return;
@@ -78,6 +84,15 @@ final class OwnProfile {
         session=NEXT.incrementAndGet();
         restoringBase=restoringBio=true;
         baseLoaded=bioLoaded=loadFailed=false;
+        if(dialog==null){
+            String given=first.getText().toString(), family=last.getText().toString();
+            String about=bio.getText().toString(), handle=username.getText().toString();
+            form();
+            first.setText(given);
+            last.setText(family);
+            bio.setText(about);
+            username.setText(handle);
+        }
         command("open");
         controls();
         if(selected!=null) { Uri uri=selected; selected=null; prepare(uri); }
@@ -123,7 +138,7 @@ final class OwnProfile {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         layout.addView(status);
         retry=button(layout,R.string.own_profile_retry,this::retryLoad);
-        AlertDialog shown=new AlertDialog.Builder(host).setTitle(label(R.string.own_profile_title))
+        AlertDialog shown=Dialogs.alert(host).setTitle(label(R.string.own_profile_title))
                 .setView(scroll).setNegativeButton(label(R.string.own_profile_close),null).create();
         dialog=shown;
         shown.setOnDismissListener(d->{ if(dialog==shown)close(); });

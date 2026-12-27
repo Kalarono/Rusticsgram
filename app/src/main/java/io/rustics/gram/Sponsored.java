@@ -62,7 +62,7 @@ final class Sponsored extends LinearLayout {
         if(!loaded)return;
         JSONObject current=row;
         String link=current.optString("url");
-        new AlertDialog.Builder(host).setTitle(current.optString("title")).setMessage(link)
+        Dialogs.alert(host).setTitle(current.optString("title")).setMessage(link)
             .setNegativeButton(Texts.get(R.string.ui_cancel),null).setPositiveButton(Texts.get(R.string.ui_open),(d,w)->{
                 if(host.openUrl(link))host.cmd("adClick","id",current.optLong("id"),
                         "chat",current.optLong("chat"),"media",media);

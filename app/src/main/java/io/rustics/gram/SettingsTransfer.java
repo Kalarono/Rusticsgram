@@ -38,7 +38,7 @@ final class SettingsTransfer {
     }
 
     void show() {
-        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.transfer_settings_title))
+        Dialogs.alert(host).setTitle(Texts.get(R.string.transfer_settings_title))
                 .setItems(new String[]{Texts.get(R.string.transfer_settings_export),Texts.get(R.string.transfer_settings_import)},
                         (dialog,which)->pick(which==0))
                 .setNegativeButton(Texts.get(R.string.ui_cancel),null).show();
@@ -150,7 +150,7 @@ final class SettingsTransfer {
         int[] limits=file.limits();
         String message=limits==null?Texts.get(R.string.transfer_settings_confirm_interface):
                 String.format(Texts.locale(),Texts.get(R.string.transfer_settings_confirm_limits),limits[0]/1048576,limits[1]/1048576);
-        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.transfer_settings_import))
+        Dialogs.alert(host).setTitle(Texts.get(R.string.transfer_settings_import))
                 .setMessage(message).setNegativeButton(Texts.get(R.string.ui_cancel),null)
                 .setPositiveButton(Texts.get(R.string.transfer_settings_apply),(d,w)->{
                     if(!current(scope,operation)) {
