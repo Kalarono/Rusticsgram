@@ -1200,6 +1200,12 @@ public class MainActivity extends Activity implements Native.Listener {
         return started && !isFinishing() && !isDestroyed() && conversation==room;
     }
 
+    boolean botShareScreen(Conversation room){
+        return showsConversation(room) && screen.equals("room") && !deviceLock.locked()
+            && profile==null && comments==null && community==null
+            && !calls.active() && !voice.recording();
+    }
+
     boolean showsForum(ForumTopics pane){
         return started && forum==pane && !isFinishing();
     }
@@ -1401,6 +1407,10 @@ public class MainActivity extends Activity implements Native.Listener {
             case "emojiSets":case "emojiSet":case "scheduledList":case "scheduledCancelResult":case "scheduledMoveResult":
             case "scheduledUploadResult":
                 if(conversation!=null && conversation.id==e.optLong("chat"))conversation.event(e);
+                break;
+            case "botShare":
+                if(conversation!=null && conversation.id==e.optLong("chat"))conversation.botShareEvent(e);
+                else if(e.optLong("token")>0)cmd("botShareCancel","token",e.optLong("token"));
                 break;
             case "inlineAnswer":
                 if(e.optLong("token")!=0){

@@ -596,6 +596,27 @@ impl Engine {
             self.schedule_response(u);
             return;
         }
+        if tag == "keyboardOwner" {
+            if extra[1] == self.reply_serial
+                && extra[2] == self.chat
+                && self.chat > 0
+                && self
+                    .chats
+                    .get(&self.chat)
+                    .is_some_and(|c| c["replyMarkupMessage"] == extra[3])
+                && ty(u) == "user"
+                && n(&u["id"]) == self.chat
+                && matches!(ty(&u["type"]), "userTypeBot" | "userTypeRegular")
+            {
+                self.remember_user_kind(u);
+                self.refresh_reply_keyboard();
+            }
+            return;
+        }
+        if tag == "botShare" {
+            self.bot_share_response(u);
+            return;
+        }
         if tag == "replyKeyboardSend" {
             self.reply_keyboard_sent(u);
             return;
@@ -1302,6 +1323,7 @@ impl Engine {
     pub fn update(&mut self, u: &V) {
         let kind = ty(u);
         self.picture_update(u);
+        self.reply_keyboard_update(u);
         self.update_quick_actions(u);
         self.comment_update(u);
         self.saved_update(u);
@@ -1726,6 +1748,13 @@ impl Engine {
                     }
                 }
                 if id == self.chat {
+                    if let Some(chat) = self.chats.get_mut(&id) {
+                        let keyboard = n(&chat["replyMarkupMessage"]);
+                        if keyboard != 0 && ids.iter().any(|v| n(v) == keyboard) {
+                            chat["replyMarkupMessage"] = json!(0);
+                            self.refresh_reply_keyboard();
+                        }
+                    }
                     self.remove_pins(ids);
                     for msg in ids {
                         self.history.remove(n(msg));

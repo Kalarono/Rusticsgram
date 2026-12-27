@@ -18,6 +18,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.TextView;
 import androidx.core.location.LocationManagerCompat;
 import androidx.core.os.CancellationSignal;
 import org.json.JSONObject;
@@ -134,27 +135,47 @@ final class MessageCards {
         if(composer.valid())composer.show();
     }
 
+    interface BotLocation {
+        boolean valid();
+        void confirm(double[] point,int accuracy);
+        void cancel();
+    }
+
+    static AlertDialog botLocation(MainActivity host,Conversation room,String destination,BotLocation share){
+        Composer composer=new Composer(host,room,true,destination,share);
+        if(!composer.valid())return null;
+        composer.show();
+        return composer.form;
+    }
+
     private static final class Composer {
         final MainActivity host;
         final Conversation room;
         final boolean location;
         final long generation, reply;
         final int epoch;
+        final String botDestination;
+        final BotLocation botShare;
         EditText first, last, phone, latitude, longitude;
         Button locate;
         double[] locatedPoint;
         int accuracy;
-        AlertDialog form;
+        AlertDialog form,confirmation;
         boolean sent;
 
         Composer(MainActivity host,Conversation room,boolean location) {
+            this(host,room,location,null,null);
+        }
+
+        Composer(MainActivity host,Conversation room,boolean location,String destination,BotLocation share){
             this.host=host;this.room=room;this.location=location;
+            botDestination=destination;botShare=share;
             generation=room.attachmentGeneration();reply=room.attachmentReply();epoch=host.client.epoch();
         }
 
         boolean valid() {
             return !sent && host.client.epoch()==epoch && host.showsConversation(room) && room.sameAttachmentContext(generation,reply)
-                    && !room.mediaOnly() && room.attachmentOptionsAllowed();
+                    && !room.mediaOnly() && room.attachmentOptionsAllowed() && (botShare==null || botShare.valid());
         }
 
         EditText field(LinearLayout layout,String hint,int type,int limit) {
@@ -172,6 +193,12 @@ final class MessageCards {
             int pad=(int)(20*host.getResources().getDisplayMetrics().density);
             layout.setPadding(pad,0,pad,0);
             if(location){
+                if(botShare!=null){
+                    TextView recipient=new TextView(host);
+                    recipient.setTextSize(16);
+                    recipient.setText(Texts.get(R.string.bot_share_destination)+" "+botDestination);
+                    layout.addView(recipient);
+                }
                 int type=InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL|InputType.TYPE_NUMBER_FLAG_SIGNED;
                 latitude=field(layout,Texts.get(R.string.ui_latitude_from_90_to_90),type,32);
                 longitude=field(layout,Texts.get(R.string.ui_longitude_from_180_to_180),type,32);
@@ -195,10 +222,15 @@ final class MessageCards {
             ScrollView scroll=new ScrollView(host);
             scroll.addView(layout);
             AlertDialog.Builder builder=Dialogs.alert(host)
-                .setTitle(location?Texts.get(R.string.ui_send_location):Texts.get(R.string.ui_send_contact)).setView(scroll)
+                .setTitle(botShare!=null?Texts.get(R.string.bot_share_location_title):
+                    location?Texts.get(R.string.ui_send_location):Texts.get(R.string.ui_send_contact)).setView(scroll)
                 .setNegativeButton(Texts.get(R.string.ui_cancel),null).setPositiveButton(Texts.get(R.string.ui_next),null);
             form=room.showDialog(builder);
-            form.setOnDismissListener(d->host.cardPicker.dismiss(this));
+            form.setOnDismissListener(d->{
+                host.cardPicker.dismiss(this);
+                if(confirmation!=null && confirmation.isShowing())confirmation.dismiss();
+                if(botShare!=null && !sent)botShare.cancel();
+            });
             if(form.getWindow()!=null)form.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             form.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->review());
         }
@@ -228,18 +260,22 @@ final class MessageCards {
             final String firstName=name, lastName=surname, tel=number;
             final double[] position=point;
             final int meters=radius;
-            String destination=room.destination();
+            String destination=botShare==null?room.destination():botDestination;
             AlertDialog confirm=room.showDialog(Dialogs.alert(host)
-                .setTitle(Texts.get(R.string.ui_send_to)+destination+"»?").setMessage(summary)
+                .setTitle(botShare==null?Texts.get(R.string.ui_send_to)+destination+"»?":
+                    Texts.get(R.string.bot_share_location_title))
+                .setMessage(botShare==null?summary:Texts.get(R.string.bot_share_destination)+" "+destination+"\n\n"+summary)
                 .setNegativeButton(Texts.get(R.string.ui_back),null).setPositiveButton(Texts.get(R.string.ui_send),(d,w)->{
-                    if(!valid() || !form.isShowing() || !destination.equals(room.destination()))return;
+                    if(!valid() || !form.isShowing() || (botShare==null && !destination.equals(room.destination())))return;
                     sent=true;
+                    if(botShare!=null){botShare.confirm(position,meters);form.dismiss();return;}
                     if(location)host.cmd("sendCard","chat",room.id,"generation",generation,"reply",reply,
                         "kind","location","latitude",position[0],"longitude",position[1],"accuracy",meters);
                     else host.cmd("sendCard","chat",room.id,"generation",generation,"reply",reply,
                         "kind","contact","firstName",firstName,"lastName",lastName,"phone",tel);
                     room.afterExtraSend();
                 }));
+            confirmation=confirm;
             confirm.setOnDismissListener(d->{if(sent && form!=null)form.dismiss();});
         }
 

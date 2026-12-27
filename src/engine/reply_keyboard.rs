@@ -1,5 +1,15 @@
 use super::*;
 
+mod bot_share;
+pub(super) use bot_share::BotShare;
+
+pub(super) struct Delivery {
+    serial: u64,
+    one_time: bool,
+    local: i64,
+    early: HashMap<i64, bool>,
+}
+
 pub(super) struct ReplyKeyboard {
     message: i64,
     topic: V,
@@ -12,9 +22,9 @@ pub(super) struct ReplyKeyboard {
 
 impl Engine {
     pub(super) fn refresh_reply_keyboard(&mut self) {
+        self.clear_bot_share();
         self.reply_serial += 1;
         self.reply_keyboard = None;
-        self.reply_pending = false;
         self.dirty_history = true;
         let message = self
             .chats
@@ -48,12 +58,20 @@ impl Engine {
         if ty(markup) != "replyMarkupShowKeyboard" {
             return;
         }
-        let rows: Vec<Vec<V>> = array(&markup["rows"]).iter().take(12).map(|row| {
-            array(row).iter().take(8).map(|button| {
-                let text = s(&button["text"]);
-                json!({"text":clip(text, 128), "enabled":ty(&button["type"]) == "keyboardButtonTypeText" && !text.is_empty() && text.chars().count() <= 128})
-            }).collect()
-        }).filter(|row: &Vec<V>| !row.is_empty()).collect();
+        let mut rows = self.keyboard_rows(u);
+        if self.user_bot(self.chat).is_none() {
+            let mut verify = false;
+            for button in rows.iter_mut().flatten() {
+                if matches!(s(&button["kind"]), "contact" | "location") {
+                    button["enabled"] = json!(false);
+                    verify = true;
+                }
+            }
+            if verify {
+                self.send(json!({"@type":"getUser","user_id":self.chat,
+                    "@extra":["keyboardOwner",self.reply_serial,self.chat,message]}));
+            }
+        }
         if rows.is_empty() {
             return;
         }
@@ -78,7 +96,7 @@ impl Engine {
     }
 
     pub(super) fn reply_keyboard_press(&mut self, c: &V) {
-        if self.reply_pending
+        if self.reply_pending()
             || n(&c["revision"]) != self.reply_serial as i64
             || !self.foreground
             || self.auth != "Ready"
@@ -114,35 +132,154 @@ impl Engine {
         else {
             return;
         };
-        if button["enabled"] != true {
+        if button["enabled"] != true || self.checking_bot_share() {
+            return;
+        }
+        if matches!(s(&button["kind"]), "contact" | "location") {
+            self.begin_bot_share(c, button["kind"] == "location");
             return;
         }
         let text = s(&button["text"]).to_owned();
+        self.clear_bot_share();
+        self.send_keyboard_content(json!({"@type":"inputMessageText","text":{"@type":"formattedText","text":text,"entities":[]},"clear_draft":false}));
+    }
+
+    fn send_keyboard_content(&mut self, input: V) {
+        let Some(k) = &self.reply_keyboard else {
+            return;
+        };
+        if self.keyboard_sends.len() >= 64 {
+            self.error(tr!(
+                "Дождитесь отправки предыдущих ответов",
+                "Wait for earlier replies to finish sending"
+            ));
+            return;
+        }
+        self.keyboard_send_serial += 1;
+        let serial = self.keyboard_send_serial;
         let one_time = k.one_time;
         let message = k.message;
         let force_reply = k.force_reply;
         let mut req = json!({"@type":"sendMessage","chat_id":self.chat,"topic_id":self.topic_key(),
-            "input_message_content":{"@type":"inputMessageText","text":{"@type":"formattedText","text":text,"entities":[]},"clear_draft":false},"@extra":["replyKeyboardSend",self.reply_serial,self.chat,message,one_time]});
+            "input_message_content":input,"@extra":["replyKeyboardSend",serial,self.chat,message]});
         if force_reply {
             req["reply_to"] = json!({"@type":"inputMessageReplyToMessage","message_id":message});
         }
-        self.reply_pending = true;
+        self.keyboard_sends.insert(
+            (self.chat, message),
+            Delivery {
+                serial,
+                one_time,
+                local: 0,
+                early: HashMap::new(),
+            },
+        );
         self.send(req);
     }
+
+    // A queued reply can complete before sendMessage returns its temporary ID.
+    // Track only IDs, never the text, phone number or location being sent.
+    pub(super) fn reply_keyboard_update(&mut self, u: &V) {
+        if self.keyboard_sends.is_empty() {
+            return;
+        }
+        match ty(u) {
+            "updateMessageSendSucceeded" | "updateMessageSendFailed" => {
+                let chat = n(&u["message"]["chat_id"]);
+                let old = n(&u["old_message_id"]);
+                if old == 0 || ty(&u["message"]) != "message" {
+                    return;
+                }
+                let ok = ty(u) == "updateMessageSendSucceeded";
+                for (&key, d) in &mut self.keyboard_sends {
+                    if key.0 != chat {
+                        continue;
+                    }
+                    if d.local == old {
+                        self.finish_keyboard_send(key, ok);
+                        return;
+                    }
+                    if d.local == 0 && d.early.len() < 32 {
+                        d.early.insert(old, ok);
+                    }
+                }
+            }
+            "updateMessageEdited" => {
+                self.keyboard_sends
+                    .remove(&(n(&u["chat_id"]), n(&u["message_id"])));
+            }
+            "updateChatReplyMarkup" => {
+                self.keyboard_sends
+                    .retain(|&(chat, _), _| chat != n(&u["chat_id"]));
+            }
+            "updateDeleteMessages" if u["from_cache"] != true => {
+                let chat = n(&u["chat_id"]);
+                for id in array(&u["message_ids"]).iter().map(n).filter(|v| *v != 0) {
+                    self.keyboard_sends.remove(&(chat, id));
+                    self.keyboard_sends
+                        .retain(|&(room, _), d| room != chat || d.local != id);
+                    for (&(room, _), d) in &mut self.keyboard_sends {
+                        if room == chat && d.local == 0 && d.early.len() < 32 {
+                            d.early.entry(id).or_insert(false);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn reply_pending(&self) -> bool {
+        self.reply_keyboard
+            .as_ref()
+            .is_some_and(|k| self.keyboard_sends.contains_key(&(self.chat, k.message)))
+    }
+
     pub(super) fn reply_keyboard_sent(&mut self, u: &V) {
         let e = &u["@extra"];
-        let chat = n(&e[2]);
-        let message = n(&e[3]);
-        if n(&e[1]) == self.reply_serial as i64 && chat == self.chat {
-            self.reply_pending = false;
-            if ty(u) == "error" {
+        let key = (n(&e[2]), n(&e[3]));
+        let Some(d) = self.keyboard_sends.get_mut(&key) else {
+            return;
+        };
+        if e[1] != d.serial || d.local != 0 {
+            return;
+        }
+        let accepted = ty(u) == "message" && n(&u["chat_id"]) == key.0;
+        if accepted && ty(&u["sending_state"]) == "messageSendingStatePending" && n(&u["id"]) != 0 {
+            // Persistent text keyboards can be used again as soon as the response is queued.
+            if !d.one_time {
+                self.keyboard_sends.remove(&key);
+                return;
+            }
+            d.local = n(&u["id"]);
+            if let Some(ok) = d.early.get(&d.local).copied() {
+                self.finish_keyboard_send(key, ok);
+            }
+            return;
+        }
+        self.finish_keyboard_send(key, accepted && u["sending_state"].is_null());
+    }
+
+    fn finish_keyboard_send(&mut self, key: (i64, i64), ok: bool) {
+        let Some(sent) = self.keyboard_sends.remove(&key) else {
+            return;
+        };
+        let (chat, message) = key;
+        if !ok {
+            if chat == self.chat
+                && self
+                    .reply_keyboard
+                    .as_ref()
+                    .is_some_and(|k| k.message == message)
+            {
                 self.error(tr!(
                     "Не удалось отправить сообщение",
                     "Couldn't send message"
                 ));
             }
+            return;
         }
-        if ty(u) != "message" || n(&u["chat_id"]) != chat || e[4] != true {
+        if !sent.one_time {
             return;
         }
         // The markup may have changed, or the user may have left since tapping.
@@ -168,6 +305,9 @@ impl Engine {
         }
     }
 }
+
+#[cfg(test)]
+mod bot_share_tests;
 
 #[cfg(test)]
 mod tests {

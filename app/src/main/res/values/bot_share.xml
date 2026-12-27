@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bot_share_contact_title">Отправить свой контакт?</string>
+    <string name="bot_share_location_title">Отправить геопозицию боту</string>
+    <string name="bot_share_destination">Получатель:</string>
+    <string name="bot_share_contact_data">Будут отправлены имя и номер телефона вашего аккаунта.</string>
+</resources>
