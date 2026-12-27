@@ -1031,7 +1031,7 @@ impl Engine {
                         json!({"chat":self.chat,"message":extra[2]}),
                     );
                 } else {
-                    self.error(tr!("Emoji недоступен", "Emoji unavailable"));
+                    self.error(tr!("Эмодзи недоступен", "Emoji unavailable"));
                 }
             }
             "ads" => self.sponsored_messages(u),

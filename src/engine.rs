@@ -581,7 +581,7 @@ impl Engine {
                                     .contains(&units[start as usize + length as usize]))
                         {
                             self.reject_send(c);
-                            self.error(tr!("Некорректный диапазон emoji", "Invalid emoji range"));
+                            self.error(tr!("Некорректный диапазон эмодзи", "Invalid emoji range"));
                             return;
                         }
                         valid.push(json!({"@type":"textEntity","offset":start,"length":length,
@@ -592,7 +592,7 @@ impl Engine {
                         n(&pair[0]["offset"]) + n(&pair[0]["length"]) > n(&pair[1]["offset"])
                     }) {
                         self.reject_send(c);
-                        self.error(tr!("Некорректный диапазон emoji", "Invalid emoji range"));
+                        self.error(tr!("Некорректный диапазон эмодзи", "Invalid emoji range"));
                         return;
                     }
                     markdown::with_custom_emoji(text, c["markdown"] != false, quotes, valid)

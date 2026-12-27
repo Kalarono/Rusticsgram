@@ -146,6 +146,35 @@ public class LanguageTest {
         assertTrue(timer,timer.endsWith("12 s"));
     }
 
+    @Test public void emojiPickerAndNumberedChoicesUseTheSelectedLanguage(){
+        checkEmojiDialogs("ru","Выберите эмодзи","Наборы кастомных эмодзи","Открыть кастомный эмодзи","Эмодзи 1");
+        controller.pause().stop().destroy();
+        checkEmojiDialogs("en","Select emoji","Custom emoji sets","Open custom emoji","Emoji 1");
+    }
+
+    private void checkEmojiDialogs(String language,String title,String sets,String open,String first){
+        ScreenTest.OfflineActivity host=launch(language);
+        host.onEvent(obj("event","auth","stage","Ready"));
+        JSONObject item=obj("id",11,"text","🌟","entities",new JSONArray().put(obj("offset",0,"length",2,
+                "type",obj("@type","textEntityTypeCustomEmoji","custom_emoji_id","123"))));
+        host.onEvent(obj("event","history","generation",7,"items",new JSONArray().put(item),
+                "chat",obj("id",77,"title","Чат","write",true)));
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        ReflectionHelpers.callInstanceMethod(room,"emojiPicker");
+        AlertDialog picker=ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(title,text(picker.getWindow().getDecorView(),title));
+        assertEquals(sets,picker.getListView().getItemAtPosition(picker.getListView().getCount()-1));
+        picker.dismiss();
+        ReflectionHelpers.callInstanceMethod(room,"actions",ReflectionHelpers.ClassParameter.from(JSONObject.class,item));
+        AlertDialog menu=ShadowAlertDialog.getLatestAlertDialog();
+        int index=-1;
+        for(int i=0;i<menu.getListView().getCount();i++)
+            if(open.equals(menu.getListView().getItemAtPosition(i)))index=i;
+        assertTrue(open,index>=0);
+        Shadow.<ShadowAlertDialog>extract(menu).clickOnItem(index);
+        assertEquals(first,ShadowAlertDialog.getLatestAlertDialog().getListView().getItemAtPosition(0));
+    }
+
     @Test @Config(sdk=23) public void languageOnAndroidSixPreservesChatNamesAndActionRouting(){
         ScreenTest.OfflineActivity host=launch("en");
         assertNotNull(text(host.getWindow().getDecorView(),"Get code"));
