@@ -92,7 +92,6 @@ impl Engine {
         };
         self.composer.role = Some(role);
         self.dirty_history = true;
-        self.check_composer_boost();
     }
 
     pub(super) fn check_composer_boost(&mut self) {

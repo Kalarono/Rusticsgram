@@ -2851,6 +2851,37 @@ fn composer_uses_personal_limits_and_ignores_late_group_lookups() {
 }
 
 #[test]
+fn boost_lookup_waits_for_a_visible_composer_and_runs_once() {
+    let (mut e, extra) = open_limited_group(true);
+    e.update(
+        &json!({"@type":"supergroup","@extra":extra,"id":42,"is_forum":true,
+        "status":{"@type":"chatMemberStatusMember"}}),
+    );
+    let page = e
+        .requests
+        .iter()
+        .find(|r| ty(r) == "getForumTopics")
+        .unwrap()["@extra"]
+        .clone();
+    e.update(&json!({"@type":"forumTopics","topics":[
+        {"info":{"chat_id":77,"forum_topic_id":12,"name":"Topic"}}],"@extra":page}));
+    e.flush();
+    assert!(!e.requests.iter().any(|r| ty(r) == "getSupergroupFullInfo"));
+    e.open_topic(12);
+    e.flush();
+    e.update(&json!({"@type":"updateChatPermissions","chat_id":77,
+        "permissions":{"can_send_basic_messages":true,"can_send_photos":false}}));
+    e.flush();
+    assert_eq!(
+        e.requests
+            .iter()
+            .filter(|r| ty(r) == "getSupergroupFullInfo")
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn discussion_guests_and_broadcast_members_follow_the_group_type() {
     let (mut e, extra) = open_limited_group(true);
     e.update(&json!({"@type":"updateChatPermissions","chat_id":77,

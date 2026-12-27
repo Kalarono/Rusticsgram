@@ -1319,9 +1319,6 @@ impl Engine {
                 } else if kind == "updateChatPosition" && n(&u["position"]["order"]) > 0 {
                     self.send(json!({"@type":"getChat","chat_id":id,"@extra":["lookup"]}));
                 }
-                if kind == "updateChatPermissions" && id == self.chat {
-                    self.check_composer_boost();
-                }
                 if kind == "updateChatReadInbox" && id == self.chat && self.topic_id() == 0 {
                     self.history.read = self.history.read.max(n(&u["last_read_inbox_message_id"]));
                     self.dirty_history = true;
@@ -1555,6 +1552,8 @@ impl Engine {
             && !self.checking_forum
             && (self.forum.is_none() || self.topic_id() != 0)
         {
+            // Opening a forum or updating its topic list doesn't need full group info.
+            self.check_composer_boost();
             if let Some(chat) = self.composer_chat() {
                 let mut chat = chat.into_owned();
                 if self.me != 0 && n(&chat["user"]) == self.me {
