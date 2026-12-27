@@ -231,7 +231,6 @@ public class MainActivity extends Activity implements Native.Listener {
         super.onLowMemory();
     }
     @Override protected void onStop(){
-        closeChatPane();
         resourcePolicy.stop();
         incomingMessage=null;
         microphoneRoom=null;
@@ -246,6 +245,7 @@ public class MainActivity extends Activity implements Native.Listener {
         cache.close();
         downloads.stop();
         incomingShares.stop();
+        closeChatPane();
         closeCommunity();
         diagnostics.close();
         if(recipients!=null)recipients.dismiss();
