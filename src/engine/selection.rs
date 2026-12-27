@@ -81,13 +81,63 @@ impl Engine {
                 None,
             );
         } else {
-            self.selection_result(batch.token, "", Some(text));
+            self.selection_result(batch.token, "", Some((text, &batch.ids)));
         }
     }
 
-    fn selection_result(&mut self, token: i64, error: &str, text: Option<String>) {
-        self.events.push(json!({"event":"selectionResult","chat":self.chat,
-            "generation":self.generation,"token":token,"ok":error.is_empty(),"error":error,"text":text}));
+    fn selection_result(&mut self, token: i64, error: &str, copy: Option<(String, &[i64])>) {
+        let mut result = json!({"event":"selectionResult","chat":self.chat,
+            "generation":self.generation,"token":token,"ok":error.is_empty(),"error":error,"text":null});
+        if let Some((text, ids)) = copy {
+            result["text"] = V::String(text);
+            result["copyIds"] = json!(ids);
+        }
+        self.events.push(result);
+    }
+
+    // TDLib can revoke a permission, replace a button or delete a message
+    // after a copy was approved but before this frame is handed to Android.
+    pub(super) fn guard_clipboard(&mut self) {
+        for index in 0..self.events.len() {
+            let event = &self.events[index];
+            let selection = event["event"] == "selectionResult" && event["text"].is_string();
+            let inline = event["event"] == "inlineAnswer" && event["copy"].is_string();
+            if !selection && !inline && event["event"] != "copied" {
+                continue;
+            }
+            let allowed = self.foreground
+                && !self.closed
+                && event["generation"] == self.generation
+                && self.export_allowed()
+                && if inline {
+                    self.inline_copy_current(event)
+                } else {
+                    let ids: Vec<_> = array(&event["copyIds"]).iter().map(n).collect();
+                    event["chat"] == self.chat
+                        && self.selectable(&ids)
+                        && ids
+                            .iter()
+                            .all(|id| self.history.rows[id]["spoiler"] != true)
+                };
+            let event = &mut self.events[index];
+            if let Some(fields) = event.as_object_mut() {
+                fields.remove("copyIds");
+                if inline {
+                    fields.remove("source");
+                }
+            }
+            if allowed {
+                continue;
+            }
+            let error = tr!("Копирование запрещено", "Copying is prohibited");
+            if selection {
+                event["text"] = V::Null;
+                event["ok"] = json!(false);
+                event["error"] = json!(error);
+            } else {
+                *event = json!({"event":"error","text":error});
+            }
+        }
     }
 
     fn selection_receipt(&mut self, token: i64, error: &str) {
@@ -463,6 +513,41 @@ mod tests {
         rights["@type"] = json!("messageProperties");
         rights["@extra"] = req["@extra"].clone();
         e.update(&rights);
+    }
+
+    #[test]
+    fn clipboard_delivery_rechecks_protection_even_after_properties_passed() {
+        for update in [
+            json!({"@type":"updateChatHasProtectedContent","chat_id":77,"has_protected_content":true}),
+            json!({"@type":"updateDeleteMessages","chat_id":77,"message_ids":[12],"from_cache":false}),
+            json!({"@type":"updateMessageEphemeralContent","chat_id":77,"message_id":12,
+                "ephemeral_content":{"@type":"ephemeralMessageContent","can_be_saved":false}}),
+        ] {
+            for batch in [false, true] {
+                let mut e = engine();
+                if batch {
+                    command(&mut e, "copy", 10);
+                } else {
+                    e.command(&json!({"cmd":"copy","id":12,"chat":77}));
+                }
+                for check in std::mem::take(&mut e.requests) {
+                    props(&mut e, &check, json!({"can_be_copied":true}));
+                }
+                assert!(e
+                    .events
+                    .iter()
+                    .any(|event| s(&event["text"]).contains("Первое")));
+                e.update(&update);
+                let frame = e.flush();
+                assert!(!frame.iter().any(|v| v["event"] == "copied"
+                    || (v["event"] == "selectionResult" && v["text"].is_string())));
+                if batch {
+                    assert!(frame.iter().any(|v| v["event"] == "selectionResult"
+                        && v["ok"] == false
+                        && v["token"] == 10));
+                }
+            }
+        }
     }
 
     #[test]

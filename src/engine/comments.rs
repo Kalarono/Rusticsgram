@@ -476,6 +476,15 @@ impl Engine {
                 }
                 t.dirty = true;
             }
+            "updateMessageEphemeralContent"
+                if chat == t.chat && !u["ephemeral_content"].is_null() =>
+            {
+                if let Some(row) = t.rows.get_mut(&id) {
+                    row["ephemeral"] = json!(true);
+                    content(row, &V::Null);
+                    t.dirty = true;
+                }
+            }
             "updateMessageContent" | "updateMessageEdited" if chat == t.chat => {
                 if let Some(row) = t.rows.get_mut(&id) {
                     if ty(u) == "updateMessageContent" {
@@ -550,11 +559,23 @@ mod tests {
             "getChat verified the unprotected discussion"
         );
         for id in [-200, -100] {
+            engine.command(&command);
             engine.update(&json!({"@type":"updateChatHasProtectedContent","chat_id":id,"has_protected_content":true}));
+            assert!(
+                !engine.flush().iter().any(|e| e["copy"].is_string()),
+                "queued copy after protection changed in {id}"
+            );
             assert!(!copied(&mut engine));
             engine.update(&json!({"@type":"updateChatHasProtectedContent","chat_id":id,"has_protected_content":false}));
             assert!(copied(&mut engine));
         }
+        engine.command(&command);
+        engine.update(
+            &json!({"@type":"updateMessageEphemeralContent","chat_id":-200,"message_id":22,
+            "ephemeral_content":{"@type":"ephemeralMessageContent","can_be_saved":false}}),
+        );
+        assert!(!engine.flush().iter().any(|e| e["copy"].is_string()));
+        assert!(!copied(&mut engine));
         engine.command(&json!({"cmd":"commentClose","token":1}));
         assert!(!copied(&mut engine));
 

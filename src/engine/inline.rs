@@ -85,10 +85,28 @@ impl Engine {
                     self.error(tr!("Копирование запрещено", "Copying is prohibited"));
                     return;
                 }
-                self.events.push(json!({"event":"inlineAnswer","chat":chat,"generation":self.generation,"token":token,"copy":value}));
+                self.events.push(json!({"event":"inlineAnswer","chat":chat,"generation":self.generation,"token":token,"copy":value,
+                    "source":{"id":message,"row":row_index,"column":column,"button":button}}));
             }
             _ => {}
         }
+    }
+
+    pub(super) fn inline_copy_current(&self, event: &V) -> bool {
+        let token = n(&event["token"]);
+        let source = &event["source"];
+        let Some((chat, row)) = self.inline_target(token, n(&source["id"])) else {
+            return false;
+        };
+        let button =
+            &row["inlineKeyboard"][n(&source["row"]) as usize][n(&source["column"]) as usize];
+        event["chat"] == chat
+            && (token == 0 || self.comment_copy_allowed(token))
+            && row["pending"] != true
+            && row["timed"] != true
+            && row["ephemeral"] != true
+            && button == &source["button"]
+            && button["value"] == event["copy"]
     }
 
     pub(super) fn inline_answer(&mut self, value: &V) {

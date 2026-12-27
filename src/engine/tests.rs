@@ -2467,10 +2467,16 @@ fn bot_copy_button_stops_when_the_chat_becomes_protected() {
         "value":"button value"}});
     e.command(&click);
     assert!(e.flush().iter().any(|e| e["copy"] == "button value"));
+    e.command(&click);
     e.update(
         &json!({"@type":"updateChatHasProtectedContent","chat_id":77,"has_protected_content":true}),
     );
+    assert!(!e.flush().iter().any(|e| e.get("copy").is_some()));
     e.command(&click);
+    assert!(!e.flush().iter().any(|e| e.get("copy").is_some()));
+    e.update(&json!({"@type":"updateChatHasProtectedContent","chat_id":77,"has_protected_content":false}));
+    e.command(&click);
+    e.update(&json!({"@type":"updateMessageEdited","chat_id":77,"message_id":42}));
     assert!(!e.flush().iter().any(|e| e.get("copy").is_some()));
 }
 

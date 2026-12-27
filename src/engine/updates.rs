@@ -1027,8 +1027,10 @@ impl Engine {
                         && row["ephemeral"] != true
                         && row["spoiler"] != true
                     {
-                        self.events
-                            .push(json!({"event":"copied","chat":self.chat,"text":row["text"]}));
+                        self.events.push(
+                            json!({"event":"copied","chat":self.chat,"generation":self.generation,
+                                "copyIds":[extra[2]],"text":row["text"]}),
+                        );
                     } else {
                         self.error(tr!("Копирование запрещено", "Copying is prohibited"));
                     }
@@ -1648,6 +1650,7 @@ impl Engine {
 
     pub fn flush(&mut self) -> Vec<V> {
         self.guard_secret_media();
+        self.guard_clipboard();
         if self.idle_requested
             && !self.foreground
             && !self.network_paused
