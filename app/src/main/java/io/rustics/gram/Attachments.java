@@ -34,6 +34,8 @@ final class Attachments {
     private long owner, checkToken;
     private int checkEpoch;
     private AlertDialog dialog;
+    private DocumentViewer textViewer;
+    private boolean textResumed;
     private JSONObject document;
     private Uri destination;
     private long exportTicket;
@@ -161,6 +163,7 @@ final class Attachments {
     }
     void reset(){clear(false);}
     private void clear(boolean keepPermit){
+        if(textViewer!=null)textViewer.dismiss();
         if(!keepPermit)permit=null;
         generation++;
         if(album!=null){album.cancel();album=null;}
@@ -240,6 +243,7 @@ final class Attachments {
         if(target==null || event==null || !host.showsConversation(target))return false;
         JSONObject source=event.optJSONObject("source");
         return source!=null && source.has("generation") && source.has("topic") &&
+                (!source.has("textFormat") || source.optBoolean("canSave")) &&
                 source.optLong("chat")==target.id && matchesCurrent(target,source.optLong("generation"),
                 source.optLong("topic"),source.optLong("message"),source.optLong("file"));
     }
@@ -249,12 +253,13 @@ final class Attachments {
                 topic!=target.attachmentTopic() || message<=0 || file<=0)return false;
         JSONObject row=target.currentItem(message);
         JSONObject media=row==null?null:row.optJSONObject("media");
-        return row!=null && row.optLong("id")==message && !row.optBoolean("ad") &&
+        return row!=null && row.optLong("id")==message && !row.optBoolean("ad") && !row.optBoolean("documentRestricted") &&
                 !row.optBoolean("pending") && !row.optBoolean("timed") && !row.optBoolean("ephemeral") &&
                 media!=null && "document".equals(media.optString("kind")) && media.optLong("file")==file;
     }
 
     void documentChanged(Conversation room){
+        if(textViewer!=null && !textViewer.current())textViewer.dismiss();
         DocumentPermit active=permit;
         if(active!=null && (active.room!=room || !matchesCurrent(room,active.generation,active.topic,
                 active.message,active.file)))permit=null;
@@ -267,6 +272,23 @@ final class Attachments {
 
     private boolean canContinueExport(int ticket,DocumentPermit active){
         return active!=null && permit==active && generation==ticket;
+    }
+
+    void textResumed(boolean resumed){
+        textResumed=resumed;
+        if(!resumed && textViewer!=null)textViewer.dismiss();
+    }
+    void textClosed(DocumentViewer viewer){
+        if(textViewer==viewer)textViewer=null;
+    }
+    void openDocument(JSONObject event,Conversation target){
+        JSONObject source=event.optJSONObject("source");
+        if(source==null)return;
+        if(!source.has("textFormat")){save(event,target);return;}
+        if(!textResumed || !target.canReadText() || !DocumentViewer.accepts(source))return;
+        reset();
+        textViewer=new DocumentViewer(host,target,event);
+        textViewer.load();
     }
 
     void save(JSONObject event,Conversation target){
@@ -300,8 +322,7 @@ final class Attachments {
         Media.DECODER.execute(()->{
             boolean ok=false;
             try{
-                if(!file.getCanonicalPath().startsWith(files.getCanonicalPath()+File.separator) ||
-                        !file.isFile() || file.length()>32L*1024*1024)throw new IOException();
+                if(!DocumentViewer.local(file,files))throw new IOException();
                 if(!canContinueExport(current,active))throw new IOException();
                 try(FileInputStream in=new FileInputStream(file)){
                     if(!canContinueExport(current,active))throw new IOException();

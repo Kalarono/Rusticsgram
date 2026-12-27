@@ -197,7 +197,12 @@ public class MainActivity extends Activity implements Native.Listener {
         client.attach(this);
         if(Delivery.direct(this))Delivery.start(this);
     }
+    @Override protected void onResume(){
+        super.onResume();
+        attachments.textResumed(true);
+    }
     @Override protected void onPause(){
+        attachments.textResumed(false);
         if(viewer!=null)viewer.cancelCheck();
         if(conversation!=null){
             conversation.closeSecret();
@@ -1070,7 +1075,7 @@ public class MainActivity extends Activity implements Native.Listener {
         if(src==null || (src.optLong("story")==0 && !ordinarySource(conversation,src)))return;
         if(e.optString("kind").equals("document")){
             if(conversation!=null && conversation.id==src.optLong("chat"))
-                attachments.save(e,conversation);
+                attachments.openDocument(e,conversation);
             return;
         }
         long chat=src.optLong("chat"), story=src.optLong("story");

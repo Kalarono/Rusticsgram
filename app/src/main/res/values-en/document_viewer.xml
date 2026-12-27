@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dv_download">Download</string>
+    <string name="dv_limited">Showing only the beginning of the file</string>
+    <string name="dv_unreadable">Unable to read this file as text</string>
+    <string name="dv_empty">The file is empty</string>
+    <string name="dv_previous">Previous page</string>
+    <string name="dv_next">Next page</string>
+    <string name="dv_page">Page %1$d of %2$d</string>
+    <string name="dv_source">Source</string>
+    <string name="dv_error">File unavailable. Reopen the message.</string>
+</resources>

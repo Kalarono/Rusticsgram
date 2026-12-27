@@ -1129,23 +1129,22 @@ impl Engine {
             }
             "saveCheck" => {
                 let mid = n(&extra[2]);
-                let info = self.history.rows.get(&mid).map(|row| &row["media"]);
-                if ty(u) != "messageProperties"
-                    || u["can_be_saved"] != true
-                    || protected_message(u)
-                    || !self.can_export_document(mid, &extra[3])
-                {
+                let preview = extra[4].is_null() && self.can_preview_document(mid, &extra[3]);
+                let save = local_save_allowed(u) && self.can_export_document(mid, &extra[3]);
+                if ty(u) != "messageProperties" || (!preview && !save) {
                     self.error(tr!(
                         "Сохранение этого файла недоступно",
                         "Saving this file is unavailable"
                     ));
                 } else if extra[4].is_null() {
-                    let file = info.unwrap();
-                    self.download(
-                        file.clone(),
-                        json!({"chat":self.chat,"message":mid,"file":file["file"],
-                        "name":file["name"],"generation":self.generation,"topic":self.topic_id()}),
-                    );
+                    let file = &self.history.rows[&mid]["media"];
+                    let mut source = json!({"chat":self.chat,"message":mid,"file":file["file"],
+                        "name":file["name"],"generation":self.generation,"topic":self.topic_id()});
+                    if preview {
+                        source["textFormat"] = file["textFormat"].clone();
+                        source["canSave"] = json!(save);
+                    }
+                    self.download(file.clone(), source);
                 } else {
                     self.events
                         .push(json!({"event":"export","ticket":extra[4]}));
@@ -1167,7 +1166,14 @@ impl Engine {
                     && (src["generation"] != self.generation
                         || n(&src["chat"]) != self.chat
                         || n(&src["topic"]) != self.topic_id()
-                        || !self.can_export_document(mid, &info["file"])
+                        || (src["canSave"] != false
+                            && !self.can_export_document(mid, &info["file"]))
+                        || (src["canSave"] == false
+                            && !self.can_preview_document(mid, &info["file"]))
+                        || !row.is_some_and(|r| {
+                            r["media"]["name"] == src["name"]
+                                && r["media"]["textFormat"] == src["textFormat"]
+                        })
                         || ty(u) != "file"
                         || u["id"] != info["file"])
                 {
