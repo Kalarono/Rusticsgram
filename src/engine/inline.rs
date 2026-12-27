@@ -1,5 +1,15 @@
 use super::*;
 
+pub(super) struct Pending {
+    generation: u64,
+    token: i64,
+    pub(super) serial: u64,
+    message: i64,
+    row: usize,
+    column: usize,
+    button: V,
+}
+
 impl Engine {
     fn inline_target(&self, token: i64, message: i64) -> Option<(i64, &V)> {
         if token != 0 {
@@ -45,8 +55,8 @@ impl Engine {
         };
         match s(&button["type"]) {
             "inlineKeyboardButtonTypeCallback" => {
-                if self.inline_pending.is_some_and(|(generation, pending, _)| {
-                    generation == self.generation && pending == token
+                if self.inline_pending.as_ref().is_some_and(|pending| {
+                    pending.generation == self.generation && pending.token == token
                 }) {
                     return;
                 }
@@ -54,12 +64,21 @@ impl Engine {
                 let request = json!({"@type":"getCallbackQueryAnswer","chat_id":chat,"message_id":message,
                     "payload":{"@type":"callbackQueryPayloadData","data":value},
                     "@extra":["inlineAnswer",self.generation,chat,message,token,serial]});
+                self.inline_pending = Some(Pending {
+                    generation: self.generation,
+                    token,
+                    serial,
+                    message,
+                    row: row_index as usize,
+                    column: column as usize,
+                    button: button.clone(),
+                });
                 self.inline_serial = serial;
-                self.inline_pending = Some((self.generation, token, serial));
                 self.send(request);
             }
             "inlineKeyboardButtonTypeUrl" if !value.is_empty() => {
-                self.events.push(json!({"event":"inlineAnswer","chat":chat,"generation":self.generation,"token":token,"url":value}));
+                self.events.push(json!({"event":"inlineAnswer","chat":chat,"generation":self.generation,"token":token,"url":value,
+                    "source":{"id":message,"row":row_index,"column":column,"button":button}}));
             }
             "inlineKeyboardButtonTypeCopyText" if !value.is_empty() => {
                 if !self.export_allowed()
@@ -82,15 +101,25 @@ impl Engine {
         let chat = n(&extra[2]);
         let token = n(&extra[4]);
         let serial = extra[5].as_u64().unwrap_or_default();
-        if self.inline_pending != Some((generation, token, serial)) {
+        let Some(pending) = self.inline_pending.take_if(|pending| {
+            pending.generation == generation
+                && pending.token == token
+                && pending.serial == serial
+                && pending.message == n(&extra[3])
+        }) else {
             return;
-        }
-        self.inline_pending = None;
+        };
         if !self.foreground
             || generation != self.generation
             || !self
-                .inline_target(token, n(&extra[3]))
-                .is_some_and(|(target, _)| target == chat)
+                .inline_target(token, pending.message)
+                .is_some_and(|(target, row)| {
+                    target == chat
+                        && row["timed"] != true
+                        && row["ephemeral"] != true
+                        && row["pending"] != true
+                        && row["inlineKeyboard"][pending.row][pending.column] == pending.button
+                })
         {
             return;
         }
@@ -105,6 +134,7 @@ impl Engine {
         self.events.push(
             json!({"event":"inlineAnswer","chat":chat,"generation":self.generation,"token":token,
             "text":clip(s(&value["text"]),512),"alert":value["show_alert"]==true,
+            "source":{"id":pending.message,"row":pending.row,"column":pending.column,"button":pending.button},
             "url":if url.len()<=4096 {url} else {""}}),
         );
     }

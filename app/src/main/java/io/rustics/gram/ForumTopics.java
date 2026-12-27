@@ -106,9 +106,7 @@ final class ForumTopics {
         list.setAdapter(adapter);
         // The overflow button does not take focus away from the list row.
         list.setOnKeyListener((view,code,event)->{
-            boolean menu=code==KeyEvent.KEYCODE_MENU && event.hasNoModifiers();
-            boolean shortcut=code==KeyEvent.KEYCODE_F10 && event.hasModifiers(KeyEvent.META_SHIFT_ON);
-            if(!menu && !shortcut)return false;
+            if(!Ui.menuShortcut(code,event))return false;
             long id=list.getSelectedItemId();
             if(!allowed("menu",id,generation))return false;
             if(event.getAction()==KeyEvent.ACTION_DOWN && event.getRepeatCount()==0)topicMenu(id);

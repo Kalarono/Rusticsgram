@@ -73,12 +73,18 @@ final class RichText {
             return start>=0 && end>start && text.getSpans(start,end,Hidden.class).length==0;
         }
 
-        @Override public void onClick(View view){
+        private boolean current(View view){
             CharSequence value=((TextView)view).getText();
-            if(!(value instanceof Spanned) || !visible((Spanned)value))return;
+            return value instanceof Spanned && visible((Spanned)value);
+        }
+
+        @Override public void onClick(View view){
+            if(!current(view))return;
             new AlertDialog.Builder(view.getContext()).setTitle(Texts.get(R.string.ui_open_link))
                     .setMessage(url).setNegativeButton(android.R.string.cancel,null)
-                    .setPositiveButton(Texts.get(R.string.ui_open),(dialog,which)->openWebUrl(view.getContext(),url)).show();
+                    .setPositiveButton(Texts.get(R.string.ui_open),(dialog,which)->{
+                        if(view.isShown() && view.isAttachedToWindow() && current(view))openWebUrl(view.getContext(),url);
+                    }).show();
         }
     }
 
@@ -111,6 +117,11 @@ final class RichText {
             }
             return true;
         }
+    }
+
+    static boolean hasHiddenText(TextView view){
+        CharSequence value=view.getText();
+        return value instanceof Spanned && ((Spanned)value).getSpans(0,value.length(),Hidden.class).length!=0;
     }
 
     private static final View.AccessibilityDelegate TEXT_ACTIONS=new View.AccessibilityDelegate(){

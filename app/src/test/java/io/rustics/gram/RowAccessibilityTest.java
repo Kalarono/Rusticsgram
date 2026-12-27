@@ -217,6 +217,21 @@ public class RowAccessibilityTest {
         }
     }
 
+    @Test public void formattingInAPhotoCaptionDoesNotSuppressTheMediaSpoilerWarning(){
+        try(ActivityController<ScreenTest.OfflineActivity> controller=Robolectric.buildActivity(ScreenTest.OfflineActivity.class).setup()){
+            Ui.Rows rows=new Ui(controller.get()).new Rows(true);
+            rows.set(new JSONArray().put(obj("id",1,"text","Фото","spoiler",true,"media",obj("kind","photo"),
+                    "entities",new JSONArray().put(obj("offset",0,"length",4,
+                    "type",obj("@type","textEntityTypeBold")))))
+                    .put(obj("id",2,"text","Фото","media",obj("kind","photo"))));
+            FrameLayout parent=new FrameLayout(controller.get());
+            View row=rows.getView(0,null,parent);
+            assertNotNull(descriptionContaining(row,"Спойлер"));
+            assertSame(row,rows.getView(1,row,parent));
+            assertNull(descriptionContaining(row,"Спойлер"));
+        }
+    }
+
     @Test public void spoilerTextIsAbsentFromAccessibilityNodesUntilRevealed() {
         ActivityController<ScreenTest.OfflineActivity> controller=Robolectric.buildActivity(ScreenTest.OfflineActivity.class).setup();
         ScreenTest.OfflineActivity activity=controller.get();

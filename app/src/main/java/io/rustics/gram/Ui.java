@@ -14,6 +14,7 @@ import android.text.Layout;
 import android.text.TextUtils;
 import android.util.LongSparseArray;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.*;
@@ -28,6 +29,10 @@ class Ui {
     final int surface, panel, ink, muted, accent, tint, divider, bubble, warning;
     final boolean dark;
     static final int FILL = -1, WRAP = -2;
+    static boolean menuShortcut(int key,KeyEvent event){
+        return (key==KeyEvent.KEYCODE_MENU && event.hasNoModifiers())
+                || (key==KeyEvent.KEYCODE_F10 && event.hasModifiers(KeyEvent.META_SHIFT_ON));
+    }
     Ui(Activity context) {
         ctx = context;
         dark = (ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
@@ -171,7 +176,57 @@ class Ui {
         void bindInput(ListView list){
             list.setOnTouchListener((v,e)->{captureTap(e);return false;});
             // A scroll or a long press can leave touch coordinates behind.
-            list.setOnKeyListener((v,key,e)->{tapX=tapY=-1;return false;});
+            list.setOnKeyListener((v,key,e)->{
+                tapX=tapY=-1;
+                if(!menuShortcut(key,e) || !selected.isEmpty())return false;
+                if(e.getAction()!=KeyEvent.ACTION_DOWN || e.getRepeatCount()!=0)return true;
+                return showControls(list);
+            });
+        }
+
+        // The list keeps keyboard focus, so expose the enabled controls of
+        // the selected row without moving focus into recycled child views.
+        private boolean showControls(ListView list){
+            View row=list.getSelectedView();
+            if(row==null || !(row.getTag() instanceof Holder))return false;
+            Holder holder=(Holder)row.getTag();
+            JSONObject item=getItem(list.getSelectedItemPosition()-list.getHeaderViewsCount());
+            if(item==null || holder.boundId!=item.optLong("id") || item.optBoolean("timed")
+                    || item.optBoolean("ephemeral") || item.optBoolean("ad"))return false;
+            ArrayList<TextView> controls=new ArrayList<>();
+            collectControls(holder.quoteBox,controls);
+            collectControls(holder.preview,controls);
+            collectControls(holder.richSegments,controls);
+            collectControls(holder.reactionText,controls);
+            collectControls(holder.commentLink,controls);
+            collectControls(holder.keyboard,controls);
+            if(controls.isEmpty())return false;
+            String[] labels=new String[controls.size()];
+            for(int i=0;i<labels.length;i++){
+                TextView control=controls.get(i);
+                if(RichText.hasHiddenText(control))labels[i]=Texts.get(R.string.ui_reveal_spoiler);
+                else if(control==holder.reactionText)labels[i]=Texts.get(R.string.ui_reaction);
+                else labels[i]=(control instanceof Button?Texts.get(R.string.ui_bot)+" · ":"")+control.getText();
+            }
+            new AlertDialog.Builder(ctx).setTitle(Texts.get(R.string.ui_message))
+                    .setItems(labels,(d,index)->{
+                        TextView control=controls.get(index);
+                        if(!selected.isEmpty() || !control.isAttachedToWindow() || !control.isShown()
+                                || !control.isEnabled() || list.getSelectedItem()!=item
+                                || holder.boundId!=item.optLong("id"))return;
+                        if(RichText.hasHiddenText(control))control.performAccessibilityAction(R.id.reveal_spoiler,null);
+                        else control.performClick();
+                    }).setNegativeButton(android.R.string.cancel,null).show();
+            return true;
+        }
+
+        private void collectControls(View view,ArrayList<TextView> controls){
+            if(view==null || !view.isShown() || !view.isEnabled())return;
+            if(view instanceof ViewGroup){
+                ViewGroup group=(ViewGroup)view;
+                for(int i=0;i<group.getChildCount();i++)collectControls(group.getChildAt(i),controls);
+            }else if(view instanceof TextView && ((view.isClickable() && view.hasOnClickListeners())
+                    || RichText.hasHiddenText((TextView)view)))controls.add((TextView)view);
         }
         void captureTap(android.view.MotionEvent e){
             if(e.getActionMasked()==android.view.MotionEvent.ACTION_UP){tapX=e.getRawX();tapY=e.getRawY();}
@@ -622,6 +677,8 @@ class Ui {
                 if(item.optBoolean("pinned"))status.add(Texts.get(R.string.ui_pinned_message));
                 if(disappearing)status.add(Texts.get(R.string.ui_disappearing_message));
                 else if(hiddenMedia)status.add(Texts.get(R.string.ui_message_with_spoiler));
+                else if(item.optBoolean("spoiler") && item.optJSONObject("media")!=null)
+                    status.add(Texts.get(R.string.ui_spoiler));
                 if(item.optBoolean("album"))status.add(Texts.get(R.string.ui_album));
                 if(item.optBoolean("failed"))status.add(Texts.get(R.string.ui_not_sent_2));
                 else if(item.optBoolean("pending"))status.add(Texts.get(R.string.ui_sending_2));

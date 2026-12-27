@@ -185,7 +185,7 @@ final class Comments {
         if(event.optLong("token")!=token || !dialog.isShowing())return;
         switch(event.optString("event")){
             case "inlineAnswer":
-                InlineButtons.answer(host,list,event);
+                InlineButtons.answer(host,list,rows,event);
                 break;
             case "commentError":
                 status.setText(event.optString("text"));

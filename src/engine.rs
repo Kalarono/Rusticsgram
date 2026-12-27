@@ -99,7 +99,7 @@ pub struct Engine {
     forum_online: bool,
     global_search: global_search::GlobalSearch,
     checking_forum: bool,
-    inline_pending: Option<(u64, i64, u64)>,
+    inline_pending: Option<inline::Pending>,
     inline_serial: u64,
     reply_keyboard: Option<reply_keyboard::ReplyKeyboard>,
     reply_serial: u64,
