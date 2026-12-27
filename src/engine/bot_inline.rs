@@ -1,5 +1,6 @@
 use super::*;
 
+mod preview;
 mod resolve;
 mod results;
 mod send;
@@ -58,6 +59,8 @@ enum Step {
     Review,
     Query,
     Results,
+    Preview,
+    Confirm,
     Permission,
     Group,
     FinalChat,
@@ -67,10 +70,11 @@ enum Step {
     Finished,
 }
 
+#[derive(Clone)]
 struct Selection {
     query: i64,
     result: String,
-    permission: Option<&'static str>,
+    permission: String,
     target: i64,
     topic: i64,
     topic_name: String,
@@ -106,6 +110,7 @@ pub(super) struct Session {
     offsets: Vec<String>,
     pages: Vec<Vec<Selection>>,
     selection: Option<Selection>,
+    preview: Option<preview::Preview>,
     step: Step,
     ticket: u64,
     pending: i64,
@@ -166,11 +171,11 @@ impl Session {
     fn event(&self, stage: &str) -> V {
         let mut event = json!({"event":"botInline","chat":self.chat,"topic":self.topic,
             "generation":self.generation,"owner":self.owner,"session":self.session,"stage":stage});
-        if matches!(stage, "review" | "results" | "topics") {
+        if matches!(stage, "review" | "results" | "topics" | "preview") {
             event["target"] = json!(self.target);
             event["title"] = json!(self.title);
         }
-        if matches!(stage, "review" | "results") {
+        if matches!(stage, "review" | "results" | "preview") {
             event["username"] = json!(self.username);
             event["bot"] = json!(self.bot);
             event["targetType"] = json!(self.kind);
@@ -227,7 +232,7 @@ impl Session {
             page.push(Selection {
                 query,
                 result: item.id,
-                permission: item.permission,
+                permission: String::new(),
                 target: self.target,
                 topic: self.destination_topic(),
                 topic_name: self.destination_name.clone(),
@@ -311,7 +316,16 @@ impl Engine {
             {
                 flow.search(self)
             }
-            ("botInlineSend", Step::Results) => {
+            ("botInlinePreview", Step::Results) => {
+                if let Err(msg) = flow.preview(self, c) {
+                    flow.finish(self, Err(msg));
+                }
+            }
+            ("botInlineBack", Step::Confirm) => {
+                flow.preview = None;
+                flow.step = Step::Results;
+            }
+            ("botInlineSend", Step::Confirm) => {
                 if let Err(msg) = flow.select(self, c) {
                     flow.finish(self, Err(msg));
                 }
@@ -338,6 +352,7 @@ impl Engine {
         } else {
             match flow.step {
                 Step::Query => flow.results(self, u),
+                Step::Preview => flow.preview_response(self, u),
                 Step::Resolve
                 | Step::Source
                 | Step::Bot

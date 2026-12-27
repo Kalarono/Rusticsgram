@@ -21,6 +21,7 @@
     <string name="bot_inline_results">Bot results</string>
     <string name="bot_inline_more">More</string>
     <string name="bot_inline_empty">The bot returned no results.</string>
+    <string name="bot_inline_preview">Message preview</string>
     <string name="bot_inline_sendTitle">Send result?</string>
     <string name="bot_inline_sendDisclosure">The bot determines the message content. Telegram will show which bot you used.</string>
     <string name="bot_inline_result">Result</string>

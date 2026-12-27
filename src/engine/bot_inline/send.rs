@@ -22,33 +22,6 @@ fn failed() -> &'static str {
 }
 
 impl Session {
-    pub(super) fn select(&mut self, e: &mut Engine, c: &V) -> Checked {
-        let item = c["page"]
-            .as_u64()
-            .and_then(|i| i.checked_sub(1))
-            .and_then(|i| usize::try_from(i).ok())
-            .and_then(|i| self.pages.get_mut(i))
-            .and_then(|p| {
-                c["index"]
-                    .as_u64()
-                    .and_then(|i| usize::try_from(i).ok())
-                    .filter(|&i| i < p.len())
-                    .map(|i| p.swap_remove(i))
-            })
-            .ok_or_else(unavailable)?;
-        if item.target != self.target
-            || item.topic != self.destination_topic()
-            || item.topic_name != self.destination_name
-        {
-            return Err(unavailable());
-        }
-        self.selection = Some(item);
-        self.pages.clear();
-        self.offsets.clear();
-        self.fetch_source(e);
-        Ok(())
-    }
-
     pub(super) fn destination_topic(&self) -> i64 {
         if self.chat == self.target {
             self.topic
@@ -90,7 +63,7 @@ impl Session {
             && self
                 .selection
                 .as_ref()
-                .is_none_or(|item| item.permission.is_none_or(|key| p[key] == true))
+                .is_none_or(|item| p[item.permission.as_str()] == true)
     }
 
     // An unsolicited update can supersede an earlier getChat/getUser reply
@@ -284,20 +257,8 @@ impl Session {
 
     fn send(&mut self, e: &mut Engine) -> Checked {
         let item = self.selection.as_ref().ok_or_else(unavailable)?;
-        if item.target != self.target
-            || item.topic != self.destination_topic()
-            || item.topic_name != self.destination_name
-        {
-            return Err(unavailable());
-        }
-        let topic = if self.destination_topic() != 0 {
-            json!({"@type":"messageTopicForum","forum_topic_id":self.destination_topic()})
-        } else {
-            V::Null
-        };
-        self.request(e,Step::Send,json!({"@type":"sendInlineQueryResultMessage","chat_id":self.target,
-            "topic_id":topic,"reply_to":null,"options":{"@type":"messageSendOptions","paid_message_star_count":0},
-            "query_id":item.query.to_string(),"result_id":item.result,"hide_via_bot":false}));
+        let request = self.inline_message(item, false)?;
+        self.request(e, Step::Send, request);
         Ok(())
     }
 

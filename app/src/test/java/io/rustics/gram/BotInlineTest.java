@@ -198,11 +198,52 @@ public class BotInlineTest {
         }
     }
 
+    private void preview(long session,long page,int index){
+        assertEquals("botInlinePreview",host.commands.get(host.commands.size()-1));
+        assertFalse(host.commands.contains("botInlineSend"));
+        JSONObject event=response(session,"preview");
+        try{
+            event.put("page",page);event.put("index",index);
+            event.put("token",871);event.put("summary","Text instead of a picture");
+        }catch(org.json.JSONException impossible){throw new AssertionError(impossible);}
+        host.onEvent(event);
+        ShadowLooper.idleMainLooper();
+        assertTrue(containsText(ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView(),
+            "Text instead of a picture"));
+        assertFalse(host.commands.contains("botInlineSend"));
+    }
+
+    @Test public void actualMessageRequiresConfirmationAndCancelReturnsToResults(){
+        long session=startSearch();
+        host.onEvent(results(session,1,false,"Picture"));
+        ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,0,0);
+        ShadowLooper.idleMainLooper();
+        preview(session,1,0);
+        AlertDialog confirm=ShadowAlertDialog.getLatestAlertDialog();
+        confirm.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertEquals("botInlineBack",host.commands.get(3));
+        assertNotNull(ShadowAlertDialog.getLatestAlertDialog().getListView());
+        assertFalse(host.commands.contains("botInlineSend"));
+    }
+
+    @Test public void mismatchedPreviewDoesNotArmTheSendButton() throws Exception {
+        long session=startSearch();
+        host.onEvent(results(session,1,false,"Picture"));
+        ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,0,0);
+        ShadowLooper.idleMainLooper();
+        assertEquals("botInlinePreview",host.commands.get(2));
+        host.onEvent(response(session,"preview").put("page",1).put("index",1).put("token",781).put("summary","Other result"));
+        assertEquals("botInlineClose",host.commands.get(3));
+        assertFalse(host.commands.contains("botInlineSend"));
+    }
+
     @Test public void waitingForDeliveryDoesNotOfferToRecallTheMessage(){
         long session=startSearch();
         host.onEvent(results(session,1,false,"First"));
         ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,0,0);
         ShadowLooper.idleMainLooper();
+        preview(session,1,0);
         clickPositive(ShadowAlertDialog.getLatestAlertDialog());
         AlertDialog sent=ShadowAlertDialog.getLatestAlertDialog();
         assertEquals(host.getText(R.string.ui_close),sent.getButton(AlertDialog.BUTTON_NEGATIVE).getText());
@@ -341,16 +382,18 @@ public class BotInlineTest {
         assertEquals(2,list.getListView().getAdapter().getCount());
         list.getListView().performItemClick(null,1,1);
         ShadowLooper.idleMainLooper();
-        assertEquals(3,host.commands.size());
+        assertEquals(4,host.commands.size());
+        preview(session,1,0);
         AlertDialog confirm=ShadowAlertDialog.getLatestAlertDialog();
         clickPositive(confirm);
-        assertEquals("botInlineSend",host.commands.get(3));
-        assertEquals(1,host.payloads.get(3).optLong("page"));
-        assertEquals(0,host.payloads.get(3).optInt("index",-1));
+        assertEquals("botInlineSend",host.commands.get(4));
+        assertEquals(1,host.payloads.get(4).optLong("page"));
+        assertEquals(0,host.payloads.get(4).optInt("index",-1));
+        assertEquals(871,host.payloads.get(4).optLong("token"));
         host.onEvent(response(session,"sent"));
-        assertEquals("botInlineClose",host.commands.get(4));
+        assertEquals("botInlineClose",host.commands.get(5));
         host.onEvent(response(session,"sent"));
-        assertEquals(5,host.commands.size());
+        assertEquals(6,host.commands.size());
     }
     @Test public void queryLimitsCountUnicodeCharactersAndUtf8Bytes(){
         assertTrue(InlineSearch.validQuery(new String(new char[256]).replace('\0','a')));
@@ -378,9 +421,10 @@ public class BotInlineTest {
         host.onEvent(results(session,1,false,"Second"));
         ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,0,0);
         ShadowLooper.idleMainLooper();
+        preview(session,0,0);
         clickPositive(ShadowAlertDialog.getLatestAlertDialog());
-        JSONObject send=host.payloads.get(3);
-        assertEquals("botInlineSend",host.commands.get(3));
+        JSONObject send=host.payloads.get(4);
+        assertEquals("botInlineSend",host.commands.get(4));
         assertEquals(0,send.optLong("page",-1));
         assertEquals(0,send.optInt("index",-1));
     }
@@ -402,13 +446,14 @@ public class BotInlineTest {
         AlertDialog list=ShadowAlertDialog.getLatestAlertDialog();
         list.getListView().performItemClick(null,0,0);
         ShadowLooper.idleMainLooper();
+        preview(session,0,0);
         clickPositive(ShadowAlertDialog.getLatestAlertDialog());
-        assertEquals("botInlineSend",host.commands.get(2));
+        assertEquals("botInlineSend",host.commands.get(3));
         org.robolectric.shadows.ShadowLooper looper=org.robolectric.shadow.api.Shadow.extract(android.os.Looper.getMainLooper());
         looper.idleFor(java.time.Duration.ofSeconds(31));
-        assertEquals("botInlineClose",host.commands.get(3));
+        assertEquals("botInlineClose",host.commands.get(4));
         host.onEvent(response(session,"sent"));
-        assertEquals(4,host.commands.size());
+        assertEquals(5,host.commands.size());
     }
     @Test public void mediaOnlyGroupsOfferInlineSearchOnlyWhenOtherMessagesAreAllowed(){
         for(boolean allowed:new boolean[]{false,true}){

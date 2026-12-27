@@ -76,6 +76,7 @@ impl Session {
             offsets: Vec::new(),
             pages: Vec::new(),
             selection: None,
+            preview: None,
             step: Step::Resolve,
             ticket: 0,
             pending: 0,

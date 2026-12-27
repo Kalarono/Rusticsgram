@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
 
 /** A query is disclosed only after the user has reviewed the bot and destination. */
 final class InlineSearch {
-    private enum Stage { EDIT, CHOOSE, PREPARE, TOPICS, TOPIC_MORE, REVIEW, SEARCH, RESULTS, MORE, CONFIRM, SEND }
+    private enum Stage { EDIT, CHOOSE, PREPARE, TOPICS, TOPIC_MORE, REVIEW, SEARCH, RESULTS, MORE, PREVIEW, CONFIRM, SEND }
     private static final long TIMEOUT_MS=30000;
     private static long nextSession;
     private static final Pattern NAME=Pattern.compile("[A-Za-z0-9_]{1,32}");
@@ -40,6 +40,7 @@ final class InlineSearch {
     private AlertDialog dialog;
     private Recipients chooser;
     private Stage stage;
+    private Result selected;
     private long session, account, generation, topic, target, bot, page, destinationTopic, topicPage;
     private int slot, epoch;
     private JSONObject source;
@@ -404,7 +405,7 @@ final class InlineSearch {
         AlertDialog.Builder builder=Dialogs.alert(host).setTitle(R.string.bot_inline_results)
             .setNegativeButton(R.string.ui_close,null)
             .setAdapter(adapter,(d,i)->{
-                if(stage==Stage.RESULTS && valid() && i>=0 && i<results.size())confirm(results.get(i));
+                if(stage==Stage.RESULTS && valid() && i>=0 && i<results.size())preview(results.get(i));
             });
         if(results.isEmpty())builder.setMessage(R.string.bot_inline_empty);
         if(more)builder.setPositiveButton(R.string.bot_inline_more,null);
@@ -414,18 +415,34 @@ final class InlineSearch {
             waiting(Stage.MORE);host.cmd("botInlineMore","session",session,"page",page);
         });
     }
-    private void confirm(Result result){
-        stage=Stage.CONFIRM;
-        String message=identity()+"\n\n"+text(R.string.bot_inline_result)+"  "
-            +(result.title.isEmpty()?text(R.string.bot_inline_result):result.title)+"\n"
-            +result.kind+"\n"+result.detail+"\n\n"+text(R.string.bot_inline_sendDisclosure);
+    private void preview(Result result){
+        selected=result;
+        waiting(Stage.PREVIEW);
+        host.cmd("botInlinePreview","session",session,"page",result.page,"index",result.index);
+    }
+    private void confirm(JSONObject event){
+        Result result=selected;
+        long token=event.optLong("token");
+        String summary=safe(event.optString("summary"));
+        if(!matchesResult(event) || !title.equals(event.optString("title")) || result==null
+                || event.optLong("page",-1)!=result.page || event.optInt("index",-1)!=result.index
+                || token<=0 || summary.isEmpty()){
+            close();toast(R.string.bot_inline_error);return;
+        }
+        clearTimeout();stage=Stage.CONFIRM;
+        String message=identity()+"\n\n"+text(R.string.bot_inline_preview)+"\n"+summary
+            +"\n\n"+text(R.string.bot_inline_sendDisclosure);
         show(Dialogs.alert(host).setTitle(R.string.bot_inline_sendTitle).setView(messageView(message))
             .setNegativeButton(R.string.ui_cancel,(d,w)->{
-                if(stage==Stage.CONFIRM && valid()){stage=Stage.RESULTS;resultsDialog();}
+                if(stage==Stage.CONFIRM && selected==result && valid()){
+                    selected=null;stage=Stage.RESULTS;
+                    host.cmd("botInlineBack","session",session);
+                    resultsDialog();
+                }
             }).setPositiveButton(R.string.ui_send,(d,w)->{
-                if(stage!=Stage.CONFIRM || !valid()){close();return;}
+                if(stage!=Stage.CONFIRM || selected!=result || !valid()){close();return;}
                 waiting(Stage.SEND);
-                host.cmd("botInlineSend","session",session,"page",result.page,"index",result.index);
+                host.cmd("botInlineSend","session",session,"page",result.page,"index",result.index,"token",token);
             }));
     }
     void event(JSONObject e){
@@ -435,6 +452,7 @@ final class InlineSearch {
         if("review".equals(event) && stage==Stage.PREPARE)review(e);
         else if("topics".equals(event) && (stage==Stage.PREPARE || stage==Stage.TOPIC_MORE))topics(e);
         else if("results".equals(event) && (stage==Stage.SEARCH || stage==Stage.MORE))receiveResults(e);
+        else if("preview".equals(event) && stage==Stage.PREVIEW)confirm(e);
         else if("sent".equals(event) && stage==Stage.SEND){close();toast(R.string.bot_inline_sent);}
         else if("error".equals(event)){
             String message=safe(e.optString("text"));close();
@@ -447,7 +465,7 @@ final class InlineSearch {
         clearTimeout();
         long old=session;boolean notify=prepared;
         session=0;prepared=false;stage=null;source=null;chooserDismiss();dismissDialog();
-        results.clear();username=query=title=targetType="";target=bot=page=0;more=false;
+        selected=null;results.clear();username=query=title=targetType="";target=bot=page=0;more=false;
         destinationTopic=topicPage=0;destinationTopicName="";
         if(notify && old>0)host.cmd("botInlineClose","session",old);
     }

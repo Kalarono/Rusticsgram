@@ -3,7 +3,6 @@ use super::*;
 pub(super) struct Item {
     pub(super) id: String,
     pub(super) view: V,
-    pub(super) permission: Option<&'static str>,
 }
 
 fn label(v: &V, limit: usize) -> String {
@@ -50,16 +49,13 @@ pub(super) fn parse(value: &V) -> Option<Item> {
     let title;
     let mut detail = String::new();
     let mut thumb = "";
-    let mut permission = None;
     let kind = match ty(value) {
         "inlineQueryResultArticle" => {
-            permission = Some("can_send_basic_messages");
             title = label(&value["title"], 120);
             detail = label(&value["description"], 200);
             tr!("Статья", "Article")
         }
         "inlineQueryResultContact" => {
-            permission = Some("can_send_basic_messages");
             let contact = &value["contact"];
             let first = label(&contact["first_name"], 120);
             let last = label(&contact["last_name"], 120);
@@ -72,12 +68,10 @@ pub(super) fn parse(value: &V) -> Option<Item> {
             tr!("Контакт", "Contact")
         }
         "inlineQueryResultLocation" => {
-            permission = Some("can_send_basic_messages");
             title = label(&value["title"], 120);
             tr!("Местоположение", "Location")
         }
         "inlineQueryResultVenue" => {
-            permission = Some("can_send_basic_messages");
             title = label(&value["venue"]["title"], 120);
             detail = label(&value["venue"]["address"], 200);
             tr!("Место", "Venue")
@@ -103,7 +97,6 @@ pub(super) fn parse(value: &V) -> Option<Item> {
             title = fallback(&media["title"], &media["file_name"], 120);
             detail = label(&media["performer"], 200);
             thumb = mini_data(&media["album_cover_minithumbnail"]);
-            permission = Some("can_send_audios");
             tr!("Аудио", "Audio")
         }
         "inlineQueryResultDocument" => {
@@ -111,14 +104,12 @@ pub(super) fn parse(value: &V) -> Option<Item> {
             title = fallback(&value["title"], &media["file_name"], 120);
             detail = label(&value["description"], 200);
             thumb = mini(media);
-            permission = Some("can_send_documents");
             tr!("Документ", "Document")
         }
         "inlineQueryResultPhoto" => {
             title = label(&value["title"], 120);
             detail = label(&value["description"], 200);
             thumb = mini(&value["photo"]);
-            permission = Some("can_send_photos");
             tr!("Фото", "Photo")
         }
         "inlineQueryResultSticker" => {
@@ -130,12 +121,10 @@ pub(super) fn parse(value: &V) -> Option<Item> {
             title = fallback(&value["title"], &media["file_name"], 120);
             detail = label(&value["description"], 200);
             thumb = mini(media);
-            permission = Some("can_send_videos");
             tr!("Видео", "Video")
         }
         "inlineQueryResultVoiceNote" => {
             title = label(&value["title"], 120);
-            permission = Some("can_send_voice_notes");
             tr!("Голосовое сообщение", "Voice note")
         }
         _ => return None,
@@ -143,7 +132,6 @@ pub(super) fn parse(value: &V) -> Option<Item> {
     Some(Item {
         id: id.to_owned(),
         view: json!({"title": title, "detail": detail, "kind": kind, "thumb": thumb}),
-        permission,
     })
 }
 
@@ -152,26 +140,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn recognizes_all_result_types_and_permissions() {
-        let cases = [
-            ("Article", Some("can_send_basic_messages")),
-            ("Contact", Some("can_send_basic_messages")),
-            ("Location", Some("can_send_basic_messages")),
-            ("Venue", Some("can_send_basic_messages")),
-            ("Game", None),
-            ("Animation", None),
-            ("Audio", Some("can_send_audios")),
-            ("Document", Some("can_send_documents")),
-            ("Photo", Some("can_send_photos")),
-            ("Sticker", None),
-            ("Video", Some("can_send_videos")),
-            ("VoiceNote", Some("can_send_voice_notes")),
-        ];
-        for (kind, permission) in cases {
+    fn recognizes_all_result_card_types() {
+        for kind in [
+            "Article",
+            "Contact",
+            "Location",
+            "Venue",
+            "Game",
+            "Animation",
+            "Audio",
+            "Document",
+            "Photo",
+            "Sticker",
+            "Video",
+            "VoiceNote",
+        ] {
             let source = json!({"@type": format!("inlineQueryResult{kind}"), "id": "opaque"});
             let item = parse(&source).expect(kind);
             assert_eq!(item.id, "opaque");
-            assert_eq!(item.permission, permission, "{kind}");
             assert!(item.view["kind"].as_str().is_some_and(|s| !s.is_empty()));
             assert_eq!(item.view.as_object().unwrap().len(), 4);
             assert!(!item.view.to_string().contains("opaque"));

@@ -21,6 +21,7 @@
     <string name="bot_inline_results">Результаты бота</string>
     <string name="bot_inline_more">Ещё</string>
     <string name="bot_inline_empty">Бот не вернул результатов.</string>
+    <string name="bot_inline_preview">Предпросмотр сообщения</string>
     <string name="bot_inline_sendTitle">Отправить результат?</string>
     <string name="bot_inline_sendDisclosure">Бот определяет содержание сообщения. Telegram укажет, через какого бота вы его отправили.</string>
     <string name="bot_inline_result">Результат</string>
