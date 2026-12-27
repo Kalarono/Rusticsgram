@@ -42,6 +42,7 @@ final class Conversation {
     private boolean restoring,modified,loaded,editedWhileSending;
     private boolean changedBeforeRead;
     private JSONObject uncertain;
+    private AlertDialog sendReview;
     private final Button recover;
     private final Button resumeReading;
     private long positionId,requestedPosition;
@@ -791,8 +792,13 @@ final class Conversation {
             host.notice(Texts.get(R.string.room_save_error));
             return;
         }
-        boolean resolving=uncertain!=null && event.isNull("uncertain");
-        uncertain=event.optJSONObject("uncertain");
+        JSONObject next=event.optJSONObject("uncertain");
+        boolean resolving=uncertain!=null && (next==null ||
+                uncertain.optLong("pendingId")!=next.optLong("pendingId") || uncertain.optLong("token")!=next.optLong("token"));
+        if(uncertain==null || resolving || next!=null && uncertain.optBoolean("rejected")!=next.optBoolean("rejected")){
+            closeSendReview();
+            uncertain=next;
+        }
         boolean waiting=event.optBoolean("waiting");
         recover.setVisibility(uncertain!=null && pending==null?View.VISIBLE:View.GONE);
         recover.setEnabled(!waiting);
@@ -863,12 +869,21 @@ final class Conversation {
         JSONObject held=uncertain;
         if(held==null || !recover.isEnabled() || !host.showsConversation(this))return;
         String message=Texts.get(held.optBoolean("rejected")?R.string.room_rejected:R.string.room_unknown);
+        String text=held.optString("text");
+        if(!text.isEmpty())message+="\n\n"+(text.length()>240?text.substring(0,240)+"…":text);
         if(!canRestore())message+="\n\n"+Texts.get(R.string.room_occupied);
         AlertDialog.Builder confirm=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.room_review))
                 .setMessage(message).setNegativeButton(Texts.get(R.string.ui_cancel),null)
                 .setNeutralButton(Texts.get(R.string.room_discard),(d,i)->resolveSend(held,false));
         if(canRestore())confirm.setPositiveButton(Texts.get(R.string.room_restore),(d,i)->resolveSend(held,true));
-        confirm.show();
+        closeSendReview();
+        sendReview=confirm.show();
+        sendReview.setOnDismissListener(dialog->{if(sendReview==dialog)sendReview=null;});
+    }
+
+    private void closeSendReview(){
+        if(sendReview!=null)sendReview.dismiss();
+        sendReview=null;
     }
 
     private void resolveSend(JSONObject held,boolean restore){
@@ -876,13 +891,16 @@ final class Conversation {
                 || !host.connectionScope(roomSlot,roomEpoch) || owner!=host.currentUser)return;
         saveDraft();
         host.cmd("roomData","action","resolve","request",roomRequest,"owner",owner,"chat",id,"topic",topic,
-                "slot",roomSlot,"epoch",roomEpoch,"token",held.optLong("token"),"restore",restore);
+                "slot",roomSlot,"epoch",roomEpoch,"token",held.optLong("token"),
+                "pendingId",held.optLong("pendingId"),"restore",restore);
     }
 
     void pause(){
+        closeSendReview();
         savePosition();
         saveDraft();
-        if(!loaded || uncertain!=null || pending!=null)roomRequest=0;
+        // A final delivery (including a failure) can arrive with no attached activity.
+        roomRequest=0;
         closeSecret();
         if(stickerCatalog!=null){stickerCatalog.close();stickerCatalog=null;}
         selection.reset();
@@ -979,6 +997,11 @@ final class Conversation {
         if(draft.length()==0){if(editId==0)host.microphone(0);else host.notice(Texts.get(R.string.ui_enter_text));return;}
         String text=draft.getText().toString();
         if(text.trim().isEmpty() || pending!=null)return;
+        if(editId==0 && !secret && (roomRequest==0 || owner!=host.currentUser ||
+                !host.connectionScope(roomSlot,roomEpoch))){
+            host.notice(Texts.get(R.string.room_wait_profile));
+            return;
+        }
         if(editId==0 && uncertain!=null){
             if(recover.isEnabled())reviewSend();
             else host.notice(Texts.get(R.string.room_waiting));
@@ -995,7 +1018,7 @@ final class Conversation {
                 "generation",generation);
         }else{
             JSONObject local=null;
-            if(!secret && roomRequest!=0){
+            if(!secret){
                 host.main.removeCallbacks(saveLater);
                 modified=false;
                 local=Native.obj("action","sending","request",roomRequest,"slot",roomSlot,"owner",owner,

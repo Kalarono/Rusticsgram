@@ -17,6 +17,7 @@ import static io.rustics.gram.Native.obj;
 final class RoomRecoveryProbe {
     private static final String TAG="RusticsRecovery";
     private static final String PENDING="simulation · pending";
+    private static final String QUEUED="simulation · queued";
     private static final String NEXT="> **simulation** · unsent";
     private final BenchmarkActivity host;
     private final boolean restart;
@@ -43,7 +44,7 @@ final class RoomRecoveryProbe {
                     host.onEvent(auth);
                     host.onEvent(me);
                     host.onEvent(obj("event","connection","state","connectionStateWaitingForNetwork"));
-                    open(restart?9:8);
+                    open(restart?9:7);
                 });
             }catch(Exception e){Log.e(TAG,"storage setup failed");}
         });
@@ -61,11 +62,22 @@ final class RoomRecoveryProbe {
     void command(String cmd,JSONObject c){
         if("text".equals(cmd)){
             sends++;
-            require(!restart && sends==1 && PENDING.equals(c.optString("text")));
+            boolean queued=sends==1;
+            require(!restart && sends<=2 && (queued?QUEUED:PENDING).equals(c.optString("text")));
             worker.execute(()->{
                 require(store.command(c.optJSONObject("local"))==null);
-                // Stop at the uncertainty boundary, before any response from the server.
-                host.main.post(()->open(9));
+                if(queued){
+                    // This copy must survive even after the composer has been cleared.
+                    JSONObject ack=obj("event","sent","chat",-77,"token",c.optLong("token"),"ok",true,"pendingId",700);
+                    JSONObject result=store.event(ack);
+                    require(result!=null && result.isNull("uncertain") && !result.optBoolean("error"));
+                    host.main.post(()->{
+                        host.onEvent(ack);
+                        host.onEvent(result);
+                        require(((EditText)find(host.getWindow().getDecorView(),null)).length()==0);
+                        open(8);
+                    });
+                }else host.main.post(()->open(9)); // No sendMessage response at all.
             });
         }else if("roomData".equals(cmd)){
             boolean duringTrim=trimming;
@@ -98,17 +110,21 @@ final class RoomRecoveryProbe {
                 trimming=false;
             }
         }else if(!restart){
-            text.setText(PENDING);
+            text.setText(data.optInt("topic")==7?QUEUED:PENDING);
             View send=find(root,Texts.get(R.string.ui_send));
             require(send!=null && send.performClick());
         }else{
-            require(text.length()==0 && PENDING.equals(data.optJSONObject("uncertain").optString("text")));
+            boolean queued=data.optInt("topic")==7;
+            JSONObject held=data.optJSONObject("uncertain");
+            require(text.length()==0 && held!=null && (queued?QUEUED:PENDING).equals(held.optString("text")));
             View review=find(root,Texts.get(R.string.room_review));
             require(review!=null && review.isEnabled() && review.getVisibility()==View.VISIBLE);
+            if(!queued){open(7);return;}
+            require(held.optLong("pendingId")==700);
             host.onEvent(obj("event","connection","state","connectionStateReady"));
             host.main.postDelayed(()->{
                 require(sends==0 && text.length()==0);
-                Log.i(TAG,"draft=true review=true reconnected=true sends=0");
+                Log.i(TAG,"draft=true review=true reconnected=true sends=0 queued=true");
             },700);
         }
     }

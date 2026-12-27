@@ -2,6 +2,7 @@
 <resources>
     <string name="room_resume">Продолжить чтение на этом устройстве</string>
     <string name="room_review">Проверить отправку</string>
+    <string name="room_wait_profile">Профиль ещё загружается. Дождитесь загрузки и нажмите «Отправить» ещё раз.</string>
     <string name="room_waiting">Ждём подтверждения отправки…</string>
     <string name="room_unknown">Предыдущее сообщение могло уйти. Проверьте переписку и запланированные сообщения. Если вернуть текст в поле ввода, он останется черновиком.</string>
     <string name="room_rejected">Не удалось отправить предыдущий текст. Его можно вернуть в поле ввода.</string>

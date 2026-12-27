@@ -9,4 +9,5 @@
     <string name="room_restore">Restore text</string>
     <string name="room_discard">Discard copy</string>
     <string name="room_save_error">Could not read or save the draft. Check the free space on this device.</string>
+    <string name="room_wait_profile">Your profile is still loading. Once it loads, tap Send again.</string>
 </resources>

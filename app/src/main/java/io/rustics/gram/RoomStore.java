@@ -4,6 +4,9 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import java.io.IOException;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import static io.rustics.gram.Native.obj;
@@ -18,6 +21,8 @@ final class RoomStore {
     private final String name;
     private long owner,request,chat,topic,visibleChat,visibleTopic;
     private final HashMap<Long,String> sending=new HashMap<>();
+    private final HashSet<String> live=new HashSet<>();
+    private final LinkedHashMap<String,Boolean> early=new LinkedHashMap<>();
 
     RoomStore(Context app,Vault vault,int slot,int epoch){
         this.slot=slot;
@@ -30,11 +35,12 @@ final class RoomStore {
     JSONObject event(JSONObject e){
         switch(e.optString("event")){
             case "sent":return acknowledge(e);
+            case "roomDelivery":return delivery(e);
             case "auth":
                 String stage=e.optString("stage");
                 if(!"Ready".equals(stage)){
                     owner=request=visibleChat=0;
-                    sending.clear();
+                    clearAttempts();
                 }
                 if("LoggingOut".equals(stage) || "WaitPhoneNumber".equals(stage))
                     storage.edit().remove("sealed").commit();
@@ -42,7 +48,7 @@ final class RoomStore {
             case "me":
                 if(owner!=e.optLong("id")){
                     request=0;
-                    sending.clear();
+                    clearAttempts();
                 }
                 owner=e.optLong("id");
                 break;
@@ -55,6 +61,41 @@ final class RoomStore {
         return null;
     }
 
+    private void clearAttempts(){
+        sending.clear();
+        live.clear();
+        early.clear();
+    }
+
+    // TDLib can finish a message before returning the temporary ID to sendMessage.
+    private JSONObject delivery(JSONObject e){
+        long id=e.optLong("chat"),temp=e.optLong("pendingId");
+        if(owner<=0 || id==0 || temp==0)return null;
+        String ticket=id+":"+temp;
+        try{
+            JSONObject rooms=read(),box=rooms.optJSONObject("outbox");
+            JSONObject held=box==null?null:box.optJSONObject(ticket);
+            if(held==null){
+                if(!sending.isEmpty()){
+                    if(early.size()>=64)early.remove(early.keySet().iterator().next());
+                    early.put(ticket,e.optBoolean("ok"));
+                }
+                return null;
+            }
+            String key=held.optString("room");
+            if(e.optBoolean("ok"))box.remove(ticket);
+            else held.put("rejected",true);
+            if(box.length()==0)rooms.remove("outbox");
+            write(rooms);
+            live.remove(ticket);
+            return key.equals(chat+":"+topic)?view(rooms,rooms.optJSONObject(key)):null;
+        }catch(Exception unavailable){
+            live.remove(ticket);
+            return request>0?obj("event","roomData","request",request,"owner",owner,
+                    "chat",chat,"topic",topic,"error",true):null;
+        }
+    }
+
     private JSONObject acknowledge(JSONObject e){
         long token=e.optLong("token");
         String key=sending.get(token);
@@ -65,15 +106,29 @@ final class RoomStore {
             JSONObject rooms=read(),room=rooms.optJSONObject(key);
             JSONObject held=room==null?null:room.optJSONObject("uncertain");
             if(held==null || held.optLong("token")!=token)return null;
-            if(e.optBoolean("ok"))room.remove("uncertain");
-            else if(!room.has("draft")){
+            long temp=e.optLong("pendingId");
+            String ticket=e.optLong("chat")+":"+temp;
+            boolean queued=e.optBoolean("ok") && temp!=0;
+            Boolean terminal=queued?early.remove(ticket):null;
+            if(sending.isEmpty())early.clear();
+            if(queued && terminal==null){
+                // Keep each queued text independently. A process restart loses the live
+                // set, so unconfirmed copies can then be checked without auto-retrying.
+                JSONObject box=rooms.optJSONObject("outbox");
+                if(box==null)rooms.put("outbox",box=new JSONObject());
+                if(box.has(ticket))throw new IOException();
+                box.put(ticket,held.put("room",key).put("pendingId",temp));
+                room.remove("uncertain");
+            }else if(terminal!=null?terminal:e.optBoolean("ok"))room.remove("uncertain");
+            else if(!queued && !room.has("draft")){
                 room.remove("uncertain");
                 held.remove("token");
                 room.put("draft",held);
             }else held.put("rejected",true);
             rooms.put(key,room.length()==0?null:room);
             write(rooms);
-            return visible?view(room):null;
+            if(queued && terminal==null)live.add(ticket);
+            return visible?view(rooms,room):null;
         }catch(Exception unavailable){
             return visible?obj("event","roomData","request",request,"owner",owner,
                     "chat",chat,"topic",topic,"error",true):null;
@@ -104,8 +159,22 @@ final class RoomStore {
                 && c.optInt("epoch",-1)==epoch && c.optLong("request")>0;
     }
 
-    private JSONObject view(JSONObject room){
+    private JSONObject reviewCopy(JSONObject rooms,JSONObject room){
         JSONObject held=room.optJSONObject("uncertain");
+        JSONObject box=rooms.optJSONObject("outbox");
+        if(held!=null || box==null)return held;
+        String key=chat+":"+topic;
+        for(Iterator<String> it=box.keys();it.hasNext();){
+            String ticket=it.next();
+            JSONObject copy=box.optJSONObject(ticket);
+            if(!live.contains(ticket) && copy!=null && key.equals(copy.optString("room")))return copy;
+        }
+        return null;
+    }
+
+    private JSONObject view(JSONObject rooms,JSONObject room){
+        if(room==null)room=new JSONObject();
+        JSONObject held=reviewCopy(rooms,room);
         return obj("event","roomData","request",request,"owner",owner,"chat",chat,"topic",topic,
                 "draft",room.optJSONObject("draft"),"uncertain",held,
                 "message",room.optLong("message"),"offset",room.optInt("offset"),
@@ -153,29 +222,37 @@ final class RoomStore {
             String key=chat+":"+topic;
             JSONObject room=rooms.optJSONObject(key);
             if(room==null)room=new JSONObject();
-            if("read".equals(action))return view(room);
+            if("read".equals(action))return view(rooms,room);
             if("position".equals(action)){
                 position(rooms,key,room,c);
                 return null;
             }
             if("resolve".equals(action)){
-                JSONObject held=room.optJSONObject("uncertain");
-                long token=c.optLong("token");
-                if(held==null || held.optLong("token")!=token || key.equals(sending.get(token))
-                        || c.optBoolean("restore") && room.has("draft"))return view(room);
-                room.remove("uncertain");
+                JSONObject held=reviewCopy(rooms,room);
+                long token=c.optLong("token"),temp=c.optLong("pendingId");
+                if(held==null || held.optLong("token")!=token || held.optLong("pendingId")!=temp
+                        || key.equals(sending.get(token))
+                        || c.optBoolean("restore") && room.has("draft"))return view(rooms,room);
+                if(temp==0)room.remove("uncertain");
+                else{
+                    JSONObject box=rooms.getJSONObject("outbox");
+                    box.remove(id+":"+temp);
+                    if(box.length()==0)rooms.remove("outbox");
+                }
                 if(c.optBoolean("restore")){
                     held.remove("token");
                     held.remove("rejected");
+                    held.remove("room");
+                    held.remove("pendingId");
                     room.put("draft",held);
                 }
                 rooms.put(key,room.length()==0?null:room);
                 write(rooms);
-                return view(room);
+                return view(rooms,room);
             }
             if("sending".equals(action)){
                 long token=c.optLong("token");
-                if(token<=0 || visibleChat!=id || visibleTopic!=thread || room.has("uncertain")
+                if(token<=0 || visibleChat!=id || visibleTopic!=thread || reviewCopy(rooms,room)!=null
                         || sending.containsKey(token))return failed;
                 JSONObject copy=new JSONObject(c.getJSONObject("draft").toString()).put("token",token);
                 room.remove("draft");

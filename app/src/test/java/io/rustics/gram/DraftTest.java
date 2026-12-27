@@ -97,6 +97,20 @@ public class DraftTest {
         assertNull(host.write);
     }
 
+    @Test public void ordinaryTextCannotBypassRecoveryBeforeTheProfileIsKnown(){
+        host.onEvent(obj("event","me","id",0));
+        open(8);
+        input().setText("wait for identity");
+        button(host.getWindow().getDecorView(),"Отправить").performClick();
+        assertNull(host.lastText);
+        assertEquals("wait for identity",input().getText().toString());
+        host.onEvent(obj("event","me","id",123,"name","Me"));
+        assertNull(host.lastText);
+        restore(host.read,null);
+        button(host.getWindow().getDecorView(),"Отправить").performClick();
+        assertEquals(123,host.lastText.optJSONObject("local").optLong("owner"));
+    }
+
     @Test public void waitingForAccountIdentityDoesNotDropEarlyTyping(){
         host.onEvent(obj("event","me","id",0));
         open(8);
@@ -172,6 +186,19 @@ public class DraftTest {
             }
         }
         return null;
+    }
+
+    @Test public void switchingTopicsDismissesThePrivateReviewDialog(){
+        open(8);
+        host.onEvent(obj("event","roomData","chat",-77,"topic",8,"owner",123,
+                "request",host.read.optLong("request"),"uncertain",obj("token",8,"pendingId",244,"text","private")));
+        labelled(host.getWindow().getDecorView(),"Проверить отправку").performClick();
+        AlertDialog confirm=ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(confirm.isShowing());
+        open(9);
+        assertFalse(confirm.isShowing());
+        assertNull(host.resolve);
+        assertNull(host.lastText);
     }
 
     @Test public void aRecoveredSendNeedsExplicitReviewAndNeverSendsOnReconnection(){

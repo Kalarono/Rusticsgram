@@ -3222,6 +3222,30 @@ fn silent_upload_from_search_uses_the_original_permissions_before_jumping() {
 }
 
 #[test]
+fn ordinary_pending_text_and_final_delivery_share_the_same_temporary_id() {
+    for (outcome, ok) in [
+        ("updateMessageSendFailed", false),
+        ("updateMessageSendSucceeded", true),
+    ] {
+        let (mut e, generation) = search_result_for_composition();
+        e.command(&json!({"cmd":"text","chat":77,"generation":generation,"text":"kept","token":9}));
+        let mut pending = msg(77, 90);
+        pending["@extra"] = e.requests.last().unwrap()["@extra"].clone();
+        pending["sending_state"] = json!({"@type":"messageSendingStatePending"});
+        e.update(&pending);
+        let events = e.flush();
+        let ack = events.iter().find(|e| e["event"] == "sent").unwrap();
+        assert_eq!(ack["pendingId"], 90);
+        e.command(&json!({"cmd":"back"}));
+        e.command(&json!({"cmd":"foreground","active":false}));
+        e.update(&json!({"@type":outcome,"old_message_id":90,"message":msg(77,100)}));
+        assert!(e
+            .flush()
+            .contains(&json!({"event":"roomDelivery","chat":77,"pendingId":90,"ok":ok})));
+    }
+}
+
+#[test]
 fn rejected_text_cannot_clear_a_draft_even_if_tdlib_returns_a_message() {
     for (chat, id, state, accepted) in [
         (77, 90, "messageSendingStateFailed", false),

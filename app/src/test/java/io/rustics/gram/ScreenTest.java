@@ -506,6 +506,7 @@ public class ScreenTest {
         assertTrue(secure());
     }
     @Test public void longPressConfirmsSilentSendForOneMessageOnly(){
+        activity.onEvent(obj("event","me","id",123,"name","Me"));
         OfflineActivity host=(OfflineActivity)activity;
         JSONObject chat=obj("id",7,"title","Диалог","user",42,"write",true);
         host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",1));
@@ -569,6 +570,7 @@ public class ScreenTest {
     }
 
     @Test public void scheduledTextUsesLocalTimeAndPreservesDraftOnFailure(){
+        activity.onEvent(obj("event","me","id",123,"name","Me"));
         OfflineActivity host=(OfflineActivity)activity;
         JSONObject chat=obj("id",7,"title","Диалог","user",42,"write",true);
         host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",1));
@@ -733,6 +735,7 @@ public class ScreenTest {
     }
 
     @Test public void acceptedMessageWhileDetachedCannotBeSentAgain(){
+        activity.onEvent(obj("event","me","id",123,"name","Me"));
         JSONObject chat=obj("id",7,"title","Диалог","user",42,"write",true);
         activity.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",1));
         EditText draft=first(EditText.class);
@@ -754,6 +757,7 @@ public class ScreenTest {
     }
 
     @Test public void lateDeliveryCannotClearTheDraftSentFromADifferentTopic(){
+        activity.onEvent(obj("event","me","id",123,"name","Me"));
         OfflineActivity host=(OfflineActivity)activity;
         JSONObject chat=obj("id",7,"title","Группа","write",true);
         host.onEvent(obj("event","history","chat",chat,"topic",11,"items",new JSONArray(),"generation",1));
@@ -783,6 +787,7 @@ public class ScreenTest {
     }
 
     @Test public void searchResultKeepsItsScopeUntilSubmissionIsValidated(){
+        activity.onEvent(obj("event","me","id",123,"name","Me"));
         OfflineActivity host=(OfflineActivity)activity;
         JSONObject chat=obj("id",7,"title","Тема","write",true);
         host.onEvent(obj("event","history","chat",chat,"topic",11,"detached",true,
@@ -801,6 +806,7 @@ public class ScreenTest {
     }
 
     @Test public void localRejectionKeepsTheDraftAndEnablesRetry(){
+        activity.onEvent(obj("event","me","id",123,"name","Me"));
         JSONObject chat=obj("id",7,"title","Диалог","user",42,"write",true);
         activity.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",1));
         EditText draft=first(EditText.class);

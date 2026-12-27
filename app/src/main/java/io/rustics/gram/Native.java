@@ -424,7 +424,7 @@ final class Native {
                     if ("auth".equals(e.optString("event")) && "Closed".equals(e.optString("stage"))) active = false;
                     if ("cleanup".equals(e.optString("event"))) UploadFile.cleanup(app,new File(e.optString("path")));
                     else if ("retryUpload".equals(e.optString("event"))) returnUpload(e,current,account);
-                    else main.post(() -> deliver(e,current));
+                    else if(!"roomDelivery".equals(e.optString("event")))main.post(() -> deliver(e,current));
                     if(roomUpdate!=null)main.post(()->deliver(roomUpdate,current));
                 }
             } catch (InterruptedException stopped) {

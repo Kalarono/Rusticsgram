@@ -61,6 +61,58 @@ public class RoomStoreTest {
         assertEquals(71,read(restarted,1,123,8).optJSONObject("uncertain").optLong("token"));
     }
 
+    @Test public void queueAcceptanceIsNotFinalDeliveryAndDoesNotBlockMoreMessages(){
+        RoomStore store=session(1,123);
+        read(store,1,123,8);
+        assertNull(dispatch(store,51));
+        JSONObject ack=store.event(obj("event","sent","chat",-77,"token",51,"ok",true,"pendingId",900));
+        assertTrue(ack.isNull("uncertain"));
+        assertNull(dispatch(store,52));
+        store.event(obj("event","sent","chat",-77,"token",52,"ok",true,"pendingId",901));
+        save(store,8,"newer draft");
+        store.event(obj("event","roomDelivery","chat",-78,"pendingId",900,"ok",true));
+        store.event(obj("event","roomDelivery","chat",-77,"pendingId",901,"ok",true));
+        RoomStore after=session(1,123);
+        JSONObject state=read(after,1,123,8);
+        assertEquals("newer draft",state.optJSONObject("draft").optString("text"));
+        assertNotNull("A queued send still needs review after a crash",state.optJSONObject("uncertain"));
+        assertEquals(51,state.optJSONObject("uncertain").optLong("token"));
+        assertFalse(state.optBoolean("waiting"));
+        after.event(obj("event","roomDelivery","chat",-77,"pendingId",900,"ok",true));
+        assertTrue(read(session(1,123),1,123,8).isNull("uncertain"));
+    }
+
+    @Test public void statusArrivingBeforeQueueAcceptanceIsNotLostOrMatchedByChatAlone(){
+        for(boolean success:new boolean[]{true,false}){
+            RoomStore store=session(1,123);
+            read(store,1,123,8);
+            assertNull(dispatch(store,73));
+            store.event(obj("event","roomDelivery","chat",-77,"pendingId",900,"ok",!success));
+            store.event(obj("event","roomDelivery","chat",-77,"pendingId",901,"ok",success));
+            store.event(obj("event","sent","chat",-77,"token",73,"ok",true,"pendingId",901));
+            JSONObject state=read(session(1,123),1,123,8);
+            assertEquals(success,state.isNull("uncertain"));
+            if(!success)assertTrue(state.optJSONObject("uncertain").optBoolean("rejected"));
+        }
+    }
+
+    @Test public void aFailedQueuedMessageMustNotOverwriteLaterTyping(){
+        RoomStore store=session(1,123);
+        read(store,1,123,8);
+        assertNull(dispatch(store,77));
+        store.event(obj("event","sent","chat",-77,"token",77,"ok",true,"pendingId",910));
+        save(store,8,"other");
+        JSONObject data=store.event(obj("event","roomDelivery","chat",-77,"pendingId",910,"ok",false));
+        assertTrue(data.optJSONObject("uncertain").optBoolean("rejected"));
+        assertEquals("other",data.optJSONObject("draft").optString("text"));
+        save(store,8,"");
+        assertNotNull(resolve(store,77,false).optJSONObject("uncertain"));
+        data=store.command(obj("action","resolve","slot",1,"epoch",3,"owner",123,"chat",-77,
+                "topic",8,"request",17,"token",77,"pendingId",910,"restore",true));
+        assertTrue(data.isNull("uncertain"));
+        assertEquals("Are you there?",data.optJSONObject("draft").optString("text"));
+    }
+
     @Test public void deliveryDoesNotClearLaterTypingOrAReplyInADifferentTopic(){
         RoomStore store=session(1,123);
         read(store,1,123,8);

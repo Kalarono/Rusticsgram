@@ -723,8 +723,12 @@ impl Engine {
                             && n(&u["topic_id"]["forum_topic_id"]) == topic))
                     && (u["sending_state"].is_null()
                         || ty(&u["sending_state"]) == "messageSendingStatePending");
-                self.events
-                    .push(json!({"event":"sent","chat":key,"token":extra[2],"ok":accepted}));
+                let mut ack = json!({"event":"sent","chat":key,"token":extra[2],"ok":accepted});
+                if accepted && ty(&u["sending_state"]) == "messageSendingStatePending" {
+                    // This unlocks the composer, but the server has not acknowledged delivery.
+                    ack["pendingId"] = u["id"].clone();
+                }
+                self.events.push(ack);
             }
             _ => {}
         }
@@ -1255,6 +1259,13 @@ impl Engine {
             "updateMessageSendSucceeded" | "updateMessageSendFailed"
         ) {
             self.schedule_result(u);
+            let chat = n(&u["message"]["chat_id"]);
+            let old = n(&u["old_message_id"]);
+            if self.auth == "Ready" && chat != 0 && old != 0 && ty(&u["message"]) == "message" {
+                self.events
+                    .push(json!({"event":"roomDelivery","chat":chat,"pendingId":old,
+                    "ok":kind == "updateMessageSendSucceeded"}));
+            }
         }
         if matches!(
             kind,

@@ -66,12 +66,15 @@ for restart in false true; do
     pid=$(adb shell pidof -s "$package" | tr -d '\r')
     [[ "$pid" =~ ^[0-9]+$ ]]
     marker='pending=true trimSaved=true'
-    if [[ "$restart" == true ]]; then marker='draft=true review=true reconnected=true sends=0'; fi
+    if [[ "$restart" == true ]]; then marker='draft=true review=true reconnected=true sends=0 queued=true'; fi
     for i in {1..30}; do
         logs=$(adb logcat --pid="$pid" -d -s RusticsRecovery:I)
         if grep -Fq "$marker" <<< "$logs"; then break; fi
         sleep 1
     done
     printf '%s\n' "$logs"
-    grep -Fq "$marker" <<< "$logs"
+    if ! grep -Fq "$marker" <<< "$logs"; then
+        adb logcat -b crash --pid="$pid" -d | tail -60 >&2 || true
+        exit 1
+    fi
 done
