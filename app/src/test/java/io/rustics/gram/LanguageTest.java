@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
+import java.util.Locale;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.After;
@@ -159,6 +160,42 @@ public class LanguageTest {
         AlertDialog choices=ShadowAlertDialog.getLatestAlertDialog();
         String timer=String.valueOf(choices.getListView().getItemAtPosition(1));
         assertTrue(timer,timer.endsWith("12 s"));
+    }
+
+    @Test @Config(sdk={23,34}) public void storyTimesUseTheAppLanguageWhenSystemLocaleIsDifferent(){
+        Locale previous=Locale.getDefault();
+        try{
+            checkStoryTimes("ru",Locale.ENGLISH,"2 минуты назад","2 часа назад","1 день назад","только что");
+            // Robolectric 4.14.1's pre-N ShadowNativePluralRules only distinguishes 1 from other.
+            if(android.os.Build.VERSION.SDK_INT>=24){
+                assertEquals("8 минут назад",Texts.quantity(R.plurals.story_minutes_ago,8));
+                assertEquals("21 минуту назад",Texts.quantity(R.plurals.story_minutes_ago,21));
+            }
+            controller.pause().stop().destroy();
+            checkStoryTimes("en",new Locale("ru"),"2 minutes ago","2 hours ago","1 day ago","just now");
+        }finally{Locale.setDefault(previous);}
+    }
+
+    private void checkStoryTimes(String language,Locale system,String... expected){
+        ScreenTest.OfflineActivity host=launch(language);
+        host.onEvent(obj("event","auth","stage","Ready"));
+        Locale.setDefault(system);
+        long now=System.currentTimeMillis()/1000;
+        JSONArray items=new JSONArray();
+        for(long age:new long[]{150,2*3600+5,86400+60,10})
+            items.put(obj("id",1,"story",items.length()+1,"title","Alice","date",now-age));
+        long older=now-8*86400;
+        items.put(obj("id",1,"story",items.length()+1,"title","Alice","date",older));
+        ReflectionHelpers.setField(host,"wantStories",true);
+        host.onEvent(obj("event","stories","items",items));
+        AlertDialog picker=ShadowAlertDialog.getLatestAlertDialog();
+        for(int i=0;i<expected.length;i++)
+            assertEquals("Alice  ·  "+expected[i],picker.getListView().getItemAtPosition(i).toString());
+        String date=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM,
+                java.text.DateFormat.SHORT,new Locale(language)).format(new java.util.Date(older*1000));
+        assertEquals("Alice  ·  "+date,picker.getListView().getItemAtPosition(expected.length).toString());
+        picker.dismiss();
+        assertEquals(system,Locale.getDefault());
     }
 
     @Test public void emojiPickerAndNumberedChoicesUseTheSelectedLanguage(){
