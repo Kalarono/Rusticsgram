@@ -99,14 +99,21 @@ fn transaction(e: &Engine, v: &V) -> Option<V> {
     let peer = kind["chat_id"]
         .as_i64()
         .or_else(|| positive(&kind["user_id"]))
-        .or_else(|| match ty(&kind["sender_id"]) {
-            "messageSenderUser" => positive(&kind["sender_id"]["user_id"]),
-            "messageSenderChat" => kind["sender_id"]["chat_id"].as_i64(),
-            _ => None,
+        .or_else(|| {
+            ["sender_id", "owner_id"].iter().find_map(|field| {
+                let sender = &kind[*field];
+                match ty(sender) {
+                    "messageSenderUser" => positive(&sender["user_id"]),
+                    "messageSenderChat" => sender["chat_id"].as_i64(),
+                    _ => None,
+                }
+            })
         })
         .filter(|id| (-MAX_I53..=MAX_I53).contains(id))
         .unwrap_or_default();
-    let message = positive(&kind["message_id"]).unwrap_or_default();
+    let message = positive(&kind["message_id"])
+        .or_else(|| positive(&kind["giveaway_message_id"]))
+        .unwrap_or_default();
     Some(
         json!({"date":date,"stars":stars,"nanos":nanos,"refund":refund,
         "title":title,"peer":peer,"name":name(e,peer),"message":message}),

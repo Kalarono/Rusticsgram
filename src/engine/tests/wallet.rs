@@ -683,3 +683,30 @@ fn expired_and_bot_terminated_plans_do_not_look_like_ongoing_renewals() {
     }
     assert!(e.requests.is_empty());
 }
+
+#[test]
+fn the_ledger_uses_tdlib_gift_owners_and_giveaway_post_ids_without_exposing_gift_payloads() {
+    let mut e = account();
+    e.users.insert(31, "Maria".into());
+    open(&mut e, 1, "history");
+    let mut tx = transactions();
+    let mut rows = Vec::new();
+    for kind in [
+        json!({"@type":"starTransactionTypeGiftPurchase","owner_id":{"@type":"messageSenderUser","user_id":31},"gift":{"text":CONFIDENTIAL}}),
+        json!({"@type":"starTransactionTypeGiftTransfer","owner_id":{"@type":"messageSenderChat","chat_id":CHANNEL}}),
+        json!({"@type":"starTransactionTypeGiveawayDeposit","chat_id":CHANNEL,"giveaway_message_id":441}),
+    ] {
+        let mut row = tx["transactions"][0].clone();
+        row["type"] = kind;
+        rows.push(row);
+    }
+    tx["transactions"] = V::Array(rows);
+    answer(&mut e, "getStarTransactions", tx);
+    let data = event(&mut e, "data");
+    let rows = array(&data["items"]);
+    assert_eq!(rows[0]["peer"], 31);
+    assert_eq!(rows[0]["name"], "Maria");
+    assert_eq!(rows[1]["peer"], CHANNEL);
+    assert_eq!(rows[1]["name"], "News");
+    assert_eq!(rows[2]["message"], 441);
+}
