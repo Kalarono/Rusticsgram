@@ -138,7 +138,7 @@ fn location_is_one_reviewed_point_not_a_live_share() {
     assert_eq!(e.events.last().unwrap()["event"], "error");
     e.command(&request);
     assert!(e.requests.is_empty());
-    assert!(!e.reply_pending);
+    assert!(!e.reply_pending());
 }
 
 #[test]
@@ -324,7 +324,7 @@ fn rechecks_the_recipient_permissions_and_original_button_after_consent() {
         }
         assert!(e.requests.is_empty());
         assert_eq!(e.events.pop().unwrap()["event"], "error");
-        assert!(!e.reply_pending && !e.reply_keyboard_snapshot().is_null());
+        assert!(!e.reply_pending() && !e.reply_keyboard_snapshot().is_null());
     }
 }
 
@@ -370,4 +370,104 @@ fn a_newer_request_supersedes_a_late_contact_and_no_private_prompt_survives_back
     assert_eq!(e.events.last().unwrap()["kind"], "location");
     e.command(&json!({"cmd":"foreground","active":false}));
     assert!(!e.flush().iter().any(|e| e["event"] == "botShare"));
+}
+
+fn queued() -> V {
+    json!({"@type":"message","chat_id":77,"id":123,"sending_state":{"@type":"messageSendingStatePending"}})
+}
+
+fn delivery(ok: bool) -> V {
+    json!({"@type":if ok{"updateMessageSendSucceeded"}else{"updateMessageSendFailed"},
+        "old_message_id":123,"message":{"@type":"message","id":124,"chat_id":77,"is_outgoing":true,
+        "sender_id":{"@type":"messageSenderUser","user_id":8}}})
+}
+
+fn submitted() -> Engine {
+    let mut e = room(markup());
+    let c = prompt(&mut e, 1);
+    e.command(&c);
+    finish_checks(&mut e);
+    e
+}
+
+#[test]
+fn queued_share_waits_for_delivery_before_hiding_a_one_time_keyboard() {
+    for ok in [true, false] {
+        let mut e = submitted();
+        answer(&mut e, "sendMessage", queued());
+        assert!(
+            !e.reply_keyboard_snapshot().is_null(),
+            "queued is not delivered"
+        );
+        assert!(e.requests.is_empty());
+        press(&mut e, 1);
+        assert!(e.requests.is_empty(), "no duplicate while pending");
+        let mut other = delivery(true);
+        other["message"]["chat_id"] = json!(64);
+        e.update(&other);
+        assert!(!e.reply_keyboard_snapshot().is_null());
+        e.update(&delivery(ok));
+        e.update(&delivery(ok));
+        assert_eq!(e.reply_keyboard_snapshot().is_null(), ok);
+        assert_eq!(
+            e.requests
+                .iter()
+                .filter(|v| ty(v) == "deleteChatReplyMarkup")
+                .count(),
+            usize::from(ok)
+        );
+        if !ok {
+            e.requests.clear();
+            press(&mut e, 1);
+            assert_eq!(ty(&e.requests[0]), "getUser");
+        }
+    }
+}
+
+#[test]
+fn delivery_arriving_before_the_send_response_also_requires_success() {
+    for ok in [false, true] {
+        let mut e = submitted();
+        let response = e.requests.pop().unwrap();
+        e.update(&delivery(ok));
+        let mut m = queued();
+        m["@extra"] = response["@extra"].clone();
+        e.update(&m);
+        assert_eq!(e.reply_keyboard_snapshot().is_null(), ok);
+        assert_eq!(
+            e.requests.iter().any(|v| ty(v) == "deleteChatReplyMarkup"),
+            ok
+        );
+    }
+}
+
+#[test]
+fn failed_state_or_deleted_outbox_message_keeps_the_request_available() {
+    let mut e = submitted();
+    let mut failed = queued();
+    failed["sending_state"] = json!({"@type":"messageSendingStateFailed"});
+    answer(&mut e, "sendMessage", failed);
+    assert!(!e.reply_keyboard_snapshot().is_null());
+    let mut e = submitted();
+    answer(&mut e, "sendMessage", queued());
+    e.update(&json!({"@type":"updateDeleteMessages","chat_id":77,"message_ids":[123],"from_cache":false,"is_permanent":true}));
+    e.requests.clear();
+    press(&mut e, 0);
+    assert_eq!(ty(&e.requests[0]), "getUser");
+}
+
+#[test]
+fn delivery_after_replacing_a_keyboard_cannot_hide_its_new_buttons() {
+    let mut e = submitted();
+    answer(&mut e, "sendMessage", queued());
+    e.update(&json!({"@type":"updateMessageEdited","chat_id":77,"message_id":42}));
+    let mut replacement = markup();
+    replacement["reply_markup"]["rows"][0][1]["text"] = json!("Replacement");
+    answer(&mut e, "getMessage", replacement);
+    e.update(&delivery(true));
+    assert_eq!(
+        e.reply_keyboard_snapshot()["rows"][0][1]["text"],
+        "Replacement"
+    );
+    assert!(!e.requests.iter().any(|r| ty(r) == "deleteChatReplyMarkup"));
 }

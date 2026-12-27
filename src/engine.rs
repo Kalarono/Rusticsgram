@@ -135,7 +135,8 @@ pub struct Engine {
     inline_serial: u64,
     reply_keyboard: Option<reply_keyboard::ReplyKeyboard>,
     reply_serial: u64,
-    reply_pending: bool,
+    keyboard_send_serial: u64,
+    keyboard_sends: HashMap<(i64, i64), reply_keyboard::Delivery>,
     bot_share: Option<reply_keyboard::BotShare>,
     bot_share_serial: u64,
     pending_schedules: HashMap<schedule::ScheduleKey, schedule::PendingSchedule>,
@@ -339,6 +340,7 @@ impl Engine {
             self.diagnostics_invalidate();
         }
         if self.auth == "Ready" && ty(a) != "authorizationStateReady" {
+            self.keyboard_sends.clear();
             self.expire_transfers(true);
             self.pending_push = Default::default();
             self.me = 0;
@@ -467,7 +469,6 @@ impl Engine {
         self.inline_copy_pending = None;
         self.reply_keyboard = None;
         self.clear_bot_share();
-        self.reply_pending = false;
         self.reply_serial += 1;
         self.comments = None;
         self.forum = None;

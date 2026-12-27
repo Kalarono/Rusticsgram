@@ -1323,6 +1323,7 @@ impl Engine {
     pub fn update(&mut self, u: &V) {
         let kind = ty(u);
         self.picture_update(u);
+        self.reply_keyboard_update(u);
         self.update_quick_actions(u);
         self.comment_update(u);
         self.saved_update(u);

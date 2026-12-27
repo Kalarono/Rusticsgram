@@ -21,7 +21,7 @@ impl BotShare {
             && e.reply_serial == self.revision
             && e.me == self.owner
             && e.chat == self.chat
-            && !e.reply_pending
+            && !e.reply_pending()
             && e.can_share_with_bot()
             && e.chats
                 .get(&self.chat)
