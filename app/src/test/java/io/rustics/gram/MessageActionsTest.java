@@ -182,7 +182,7 @@ public class MessageActionsTest {
         for(int i=0;i<3;i++)links.put(obj("offset",i*4,"length",3,"type",
                 obj("@type","textEntityTypeTextUrl","url","https://example.org/"+i)));
         links.put(obj("offset",8,"length",3,"type",obj("@type","textEntityTypeSpoiler")));
-        history(4,new JSONArray().put(obj("id",1,"text","one two hid","entities",links)));
+        history(4,new JSONArray().put(obj("id",1,"text","one two hid","media",JSONObject.NULL,"entities",links)));
         focusFirstMessage();
         list.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_ENTER));
         list.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_ENTER));
@@ -191,6 +191,7 @@ public class MessageActionsTest {
         assertNotNull(choices);
         assertNotNull(choices.getListView());
         assertEquals(2,choices.getListView().getCount());
+        assertNull(find(choices.getWindow().getDecorView(),"Открыть сообщение"));
         choose("two");
         AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
         assertNotNull(find(dialog.getWindow().getDecorView(),"https://example.org/1"));
@@ -275,7 +276,8 @@ public class MessageActionsTest {
     }
 
     @Test public void linkConfirmationDoesNotOutliveItsMessageOrChat(){
-        JSONArray original=new JSONArray().put(obj("id",42,"text","link",
+        // The Rust bridge serializes an explicit null media value for ordinary text.
+        JSONArray original=new JSONArray().put(obj("id",42,"text","link","media",JSONObject.NULL,
                 "entities",new JSONArray().put(obj("offset",0,"length",4,
                 "type",obj("@type","textEntityTypeTextUrl","url","https://example.org")))));
         org.robolectric.shadows.ShadowActivity activity=Shadow.extract(host);
