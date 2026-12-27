@@ -308,6 +308,9 @@ impl Engine {
         self.idle_requested = false;
         if std::mem::take(&mut self.network_paused) {
             self.send(json!({"@type":"setNetworkType","type":{"@type":"networkTypeOther"},"@extra":["quiet"]}));
+            if self.connection_available() {
+                self.composer_reconnected();
+            }
         }
     }
     fn start_inbox(&mut self) {
