@@ -951,7 +951,10 @@ impl Engine {
                     self.chat_pane_token = None;
                 }
                 if c["active"] != true {self.dismiss_secret_media(); self.pause_picture_check();}
-                if c["active"]==true { self.resume_network(); }
+                if c["active"]==true {
+                    if !self.foreground {self.retry_mini_menu();}
+                    self.resume_network();
+                }
                 if self.chat!=0 && self.foreground!=(c["active"]==true) && self.auth=="Ready" {
                     self.send(json!({"@type":if c["active"]==true {"openChat"}else{"closeChat"},"chat_id":self.chat,"@extra":["quiet"]}));
                 }

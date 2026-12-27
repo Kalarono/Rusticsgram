@@ -465,3 +465,44 @@ fn a_new_menu_update_wins_over_the_initial_lookup_and_never_leaks_to_the_next_ch
     e.update(&stale);
     assert_ne!(mini_history(&mut e)["chat"]["botMiniMenu"], true);
 }
+
+#[test]
+fn retry_a_failed_menu_lookup_once_on_reconnect_even_if_the_error_is_late() {
+    for late in [false, true] {
+        let mut e = room();
+        e.update(&json!({"@type":"updateConnectionState","state":{"@type":"connectionStateWaitingForNetwork"}}));
+        mini_history(&mut e);
+        let first = e.requests.pop().expect("menu lookup");
+        assert_eq!(ty(&first), "getUserFullInfo");
+        let failure =
+            json!({"@type":"error","code":500,"message":"offline","@extra":first["@extra"]});
+        if !late {
+            e.update(&failure);
+            for _ in 0..3 {
+                mini_history(&mut e);
+            }
+            assert!(!e.requests.iter().any(|r| ty(r) == "getUserFullInfo"));
+        }
+        let ready =
+            json!({"@type":"updateConnectionState","state":{"@type":"connectionStateReady"}});
+        e.update(&ready);
+        if late {
+            e.update(&failure);
+        }
+        e.flush();
+        e.update(&ready);
+        mini_history(&mut e);
+        let mut retries = e.requests.iter().filter(|r| ty(r) == "getUserFullInfo");
+        let next = retries
+            .next()
+            .expect("one retry after a transient network failure")
+            .clone();
+        assert_ne!(next["@extra"], first["@extra"]);
+        assert!(retries.next().is_none());
+        e.update(&failure);
+        e.update(&json!({"@type":"userFullInfo","bot_info":{"@type":"botInfo","menu_button":{
+            "@type":"botMenuButton","text":"App","url":"https://example.com/mini"}},"@extra":next["@extra"]}));
+        assert_eq!(mini_history(&mut e)["chat"]["botMiniMenu"], true);
+        assert!(e.requests.iter().all(|v| ty(v) != "openWebApp"));
+    }
+}

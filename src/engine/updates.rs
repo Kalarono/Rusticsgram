@@ -1488,6 +1488,7 @@ impl Engine {
                 self.diagnostics_connection(ty(&u["state"]));
                 if !was_online && self.connection_available() {
                     self.composer_reconnected();
+                    self.retry_mini_menu();
                 }
                 self.sticker_catalog_connection(ty(&u["state"]));
                 self.events

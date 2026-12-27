@@ -19,11 +19,11 @@ fn fallback(primary: &V, secondary: &V, limit: usize) -> String {
 }
 
 // TDLib exposes minithumbnail bytes as base64 in JSON. Never follow file references.
-fn mini(v: &V) -> &str {
+pub(super) fn mini(v: &V) -> &str {
     mini_data(&v["minithumbnail"])
 }
 
-fn mini_data(v: &V) -> &str {
+pub(super) fn mini_data(v: &V) -> &str {
     let data = s(&v["data"]);
     if data.is_empty() || data.len() > 2048 || !data.len().is_multiple_of(4) {
         return "";

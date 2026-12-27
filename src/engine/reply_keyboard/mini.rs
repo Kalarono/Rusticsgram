@@ -14,7 +14,8 @@ pub(in crate::engine) struct MiniState {
 #[derive(Default)]
 struct Menu {
     scope: (i64, i64, u64),
-    pending: bool,
+    pending: u64,
+    failed: bool,
     available: bool,
 }
 
@@ -255,13 +256,15 @@ impl Engine {
             return false;
         }
         if self.bot_mini.menu.scope != self.mini_scope() {
+            self.bot_mini.ticket = self.bot_mini.ticket.wrapping_add(1).max(1);
             self.bot_mini.menu = Menu {
                 scope: self.mini_scope(),
-                pending: true,
+                pending: self.bot_mini.ticket,
+                failed: false,
                 available: false,
             };
             self.send(json!({"@type":"getUserFullInfo","user_id":self.chat,
-                "@extra":["miniMenu",self.me,self.chat,self.generation]}));
+                "@extra":["miniMenu",self.me,self.chat,self.generation,self.bot_mini.ticket]}));
         }
         self.bot_mini.menu.available
     }
@@ -276,14 +279,16 @@ impl Engine {
             || self.bot_mini.menu.scope != self.mini_scope();
         self.bot_mini.menu = Menu {
             scope: self.mini_scope(),
-            pending: false,
+            pending: 0,
+            failed: ty(u) != "userFullInfo",
             available,
         };
     }
 
     pub(in crate::engine) fn mini_menu_response(&mut self, u: &V) {
         let extra = &u["@extra"];
-        if self.bot_mini.menu.pending
+        if self.bot_mini.menu.pending != 0
+            && extra[4] == self.bot_mini.menu.pending
             && self.bot_mini.menu.scope == self.mini_scope()
             && extra[1] == self.me
             && extra[2] == self.chat
@@ -593,6 +598,16 @@ impl Engine {
             .is_some_and(|f| !f.current(self))
         {
             self.clear_bot_mini();
+        }
+    }
+
+    pub(in crate::engine) fn retry_mini_menu(&mut self) {
+        let menu = &self.bot_mini.menu;
+        // A successful lookup without a button is authoritative. Retry only
+        // a failed or interrupted connection, never every history redraw.
+        if menu.scope == self.mini_scope() && (menu.failed || menu.pending != 0) {
+            self.bot_mini.menu = Menu::default();
+            self.dirty_history = true;
         }
     }
 
