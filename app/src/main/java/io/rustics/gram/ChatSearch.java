@@ -30,6 +30,8 @@ final class ChatSearch {
     private Button dateButton;
     private JSONObject sender;
     private boolean choosingSender;
+    private boolean memberLookup;
+    private long senderToken;
     private int filterIndex;
     private static final String[] FILTERS={"","photo","video","photoVideo","document","audio","voice","videoNote","animation","url"};
     private static final int[] FILTER_NAMES={R.string.cs_all,R.string.cs_photo,R.string.cs_video,R.string.cs_photo_video,
@@ -63,11 +65,14 @@ final class ChatSearch {
         input.addView(submit);
         box.addView(input);
         LinearLayout filters=host.ui.row();
+        boolean narrow=host.getResources().getConfiguration().screenWidthDp<360;
         Button type=typeButton=host.ui.button(Texts.get(R.string.cs_type),false,this::chooseType);
         type.setTag("chatSearchFilter");
         type.setContentDescription(Texts.get(R.string.cs_choose_type));
         type.setSingleLine(true); type.setEllipsize(android.text.TextUtils.TruncateAt.END);
         host.ui.flex(filters,type);
+        box.addView(filters);
+        if(narrow)filters=host.ui.row();
         if(!secret){
             Button author=senderButton=host.ui.button(Texts.get(R.string.cs_sender),false,this::chooseSender);
             author.setTag("chatSearchSender");
@@ -79,7 +84,7 @@ final class ChatSearch {
         date.setTag("chatSearchDate");
         date.setContentDescription(Texts.get(R.string.cs_go_date));
         host.ui.flex(filters,date);
-        box.addView(filters);
+        if(narrow || filters.getParent()==null)box.addView(filters);
         status=host.ui.text("",14,host.ui.muted,false); box.addView(status);
         LinearLayout buttons=host.ui.row();
         previous=host.ui.button(Texts.get(R.string.ui_newer),false,()->step(-1));
@@ -94,6 +99,7 @@ final class ChatSearch {
     }
     private void find() {
         if(!host.showsConversation(room))return;
+        choosingSender=false; senderToken=0;
         selected=0;
         token=TOKENS.incrementAndGet();
         host.cmd("chatSearch","chat",room.id,"generation",generation,"token",token,"query",query.getText().toString(),
@@ -119,14 +125,60 @@ final class ChatSearch {
     private void chooseSender() {
         if(secret || !host.showsConversation(room))return;
         choosingSender=true;
-        host.cmd("chatSearch","chat",room.id,"generation",generation,"token",token,"listSenders",true);
+        memberLookup=false;
+        senderToken=TOKENS.incrementAndGet();
+        host.cmd("chatSearch","chat",room.id,"generation",generation,"token",senderToken,"listSenders",true);
     }
-    private void showSenders(JSONArray senders) {
+    private void searchMembers() {
+        if(secret || box==null || !host.showsConversation(room))return;
+        EditText name=new EditText(host);
+        name.setId(android.R.id.edit);
+        name.setSingleLine(true);
+        name.setHint(Texts.get(R.string.cs_member_name));
+        name.setSaveEnabled(false);
+        AlertDialog input=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.cs_search_members))
+            .setView(name).setPositiveButton(Texts.get(R.string.ui_find),null)
+            .setNegativeButton(Texts.get(R.string.ui_close),null).show();
+        input.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String value=name.getText().toString().trim();
+            if(value.isEmpty()){name.setError(Texts.get(R.string.cs_member_name));return;}
+            if(!host.showsConversation(room) || box==null){input.dismiss();return;}
+            input.dismiss();
+            choosingSender=true;
+            memberLookup=true;
+            senderToken=TOKENS.incrementAndGet();
+            choiceDialog=new AlertDialog.Builder(host).setMessage(Texts.get(R.string.ui_search))
+                .setNegativeButton(Texts.get(R.string.ui_close),(d,i)->cancelSenderLookup()).show();
+            choiceDialog.setOnCancelListener(d->cancelSenderLookup());
+            host.cmd("chatSearch","chat",room.id,"generation",generation,"token",senderToken,
+                "listSenders",true,"senderQuery",value);
+        });
+        choiceDialog=input;
+    }
+    private void cancelSenderLookup() {
+        choosingSender=false; senderToken=0;
+    }
+    private void selectSender(JSONObject selectedSender) {
+        sender=selectedSender;
+        if(senderButton!=null){
+            senderButton.setText(sender==null?Texts.get(R.string.cs_sender):sender.optString("name"));
+            senderButton.setContentDescription(Texts.get(R.string.cs_choose_sender)+", "+
+                (sender==null?Texts.get(R.string.cs_all):sender.optString("name")));
+        }
+        if(sender==null && filterIndex==0 && query.length()==0)invalidateResults();
+        else find();
+    }
+    private void showSenders(JSONArray senders, String error) {
         if(!choosingSender)return;
-        choosingSender=false;
-        if(senders==null || senders.length()==0){
-            choiceDialog=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.cs_choose_sender))
-                .setMessage(Texts.get(R.string.cs_no_senders)).setPositiveButton(Texts.get(R.string.ui_close),null).show();
+        cancelSenderLookup();
+        if(choiceDialog!=null)choiceDialog.dismiss();
+        if(!error.isEmpty() || senders==null || senders.length()==0){
+            AlertDialog.Builder empty=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.cs_choose_sender))
+                .setMessage(error.isEmpty()?Texts.get(memberLookup?R.string.cs_no_members:R.string.cs_no_senders):error)
+                .setNeutralButton(Texts.get(R.string.cs_search_members),(d,i)->searchMembers())
+                .setNegativeButton(Texts.get(R.string.ui_close),null);
+            if(sender!=null)empty.setPositiveButton(Texts.get(R.string.cs_all),(d,i)->selectSender(null));
+            choiceDialog=empty.show();
             return;
         }
         String[] names=new String[senders.length()+1];
@@ -140,14 +192,10 @@ final class ChatSearch {
         }
         choiceDialog=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.cs_choose_sender))
             .setSingleChoiceItems(names,checked,(d,i)->{
-                sender=i==0?null:senders.optJSONObject(i-1); d.dismiss();
-                if(senderButton!=null){
-                    senderButton.setText(sender==null?Texts.get(R.string.cs_sender):sender.optString("name"));
-                    senderButton.setContentDescription(Texts.get(R.string.cs_choose_sender)+", "+names[i]);
-                }
-                if(sender==null && filterIndex==0 && query.length()==0)invalidateResults();
-                else find();
-            }).setNegativeButton(Texts.get(R.string.ui_close),null).show();
+                d.dismiss();
+                selectSender(i==0?null:senders.optJSONObject(i-1));
+            }).setNeutralButton(Texts.get(R.string.cs_search_members),(d,i)->searchMembers())
+            .setNegativeButton(Texts.get(R.string.ui_close),null).show();
     }
     private void chooseDate() {
         Calendar now=Calendar.getInstance();
@@ -175,8 +223,12 @@ final class ChatSearch {
     }
     void event(JSONObject e) {
         if(box==null || box.getVisibility()!=View.VISIBLE || !host.showsConversation(room) ||
-            e.optLong("chat",room.id)!=room.id || e.optLong("generation")!=generation || e.optLong("token")!=token)return;
-        if(e.optBoolean("senderList")){showSenders(e.optJSONArray("senders"));return;}
+            e.optLong("chat",room.id)!=room.id || e.optLong("generation")!=generation)return;
+        if(e.optBoolean("senderList")){
+            if(choosingSender && e.optLong("token")==senderToken)showSenders(e.optJSONArray("senders"),e.optString("error"));
+            return;
+        }
+        if(e.optLong("token")!=token)return;
         boolean loading=e.optBoolean("loading");
         int index=e.optInt("index"), count=e.optInt("count");
         String error=e.optString("error");
@@ -192,7 +244,7 @@ final class ChatSearch {
     }
     void close() {
         if(box==null)return;
-        choosingSender=false;
+        cancelSenderLookup();
         if(choiceDialog!=null)choiceDialog.dismiss();
         if(dateDialog!=null)dateDialog.dismiss();
         query.setText("");

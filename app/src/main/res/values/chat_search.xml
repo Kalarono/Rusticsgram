@@ -17,4 +17,7 @@
     <string name="cs_choose_sender">Автор сообщения</string>
     <string name="cs_no_senders">В текущем окне нет известных авторов</string>
     <string name="cs_go_date">Перейти к дате</string>
+    <string name="cs_search_members">Поиск участника</string>
+    <string name="cs_member_name">Имя или имя пользователя</string>
+    <string name="cs_no_members">Участники не найдены</string>
 </resources>

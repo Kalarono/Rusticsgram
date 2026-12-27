@@ -22,9 +22,13 @@ import static io.rustics.gram.Native.obj;
 public class ChatFiltersTest {
     public static class Host extends ScreenTest.OfflineActivity {
         JSONObject searchCommand;
+        boolean searchClosed;
         @Override void cmd(String command,Object... fields) {
             if(command.equals("chatSearch"))searchCommand=obj(fields);
-            else super.cmd(command,fields);
+            else {
+                if(command.equals("chatSearchClose"))searchClosed=true;
+                super.cmd(command,fields);
+            }
         }
     }
     private ChatSearch open(Host host, boolean secret) {
@@ -82,6 +86,50 @@ public class ChatFiltersTest {
         host.findViewById(android.R.id.content).findViewWithTag("chatSearchSubmit").performClick();
         assertEquals("photo",host.searchCommand.optString("filter"));
         assertEquals("holiday",host.searchCommand.optString("query"));
+        search.close();
+    }
+
+    @Test public void senderCanBeSearchedExplicitlyAndSelectedOutsideHistory() {
+        Host host=Robolectric.buildActivity(Host.class).setup().get();
+        ChatSearch search=open(host,false);
+        host.findViewById(android.R.id.content).findViewWithTag("chatSearchSender").performClick();
+        long localToken=host.searchCommand.optLong("token");
+        search.event(obj("chat",77,"generation",3,"token",localToken,"senderList",true,"senders",new JSONArray()));
+        AlertDialog picker=ShadowAlertDialog.getLatestAlertDialog();
+        picker.getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
+        AlertDialog input=ShadowAlertDialog.getLatestAlertDialog();
+        EditText name=input.findViewById(android.R.id.edit);
+        name.setText("alice");
+        assertFalse(host.searchCommand.has("senderQuery"));
+        input.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        assertEquals("alice",host.searchCommand.optString("senderQuery"));
+        long lookupToken=host.searchCommand.optLong("token");
+        search.event(obj("chat",77,"generation",3,"token",lookupToken,"senderList",true,
+            "senders",new JSONArray().put(obj("type","user","id",42,"name","Alice"))));
+        ListView list=ShadowAlertDialog.getLatestAlertDialog().getListView();
+        list.performItemClick(null,1,list.getAdapter().getItemId(1));
+        assertEquals(42,host.searchCommand.optJSONObject("sender").optLong("id"));
+        search.close();
+    }
+
+    @Test public void selectedMemberCanBeClearedWhenLocalHistoryHasNoSenders() {
+        Host host=Robolectric.buildActivity(Host.class).setup().get();
+        ChatSearch search=open(host,false);
+        View button=host.findViewById(android.R.id.content).findViewWithTag("chatSearchSender");
+        button.performClick();
+        long token=host.searchCommand.optLong("token");
+        search.event(obj("chat",77,"generation",3,"token",token,"senderList",true,
+            "senders",new JSONArray().put(obj("type","user","id",42,"name","Alice"))));
+        ListView list=ShadowAlertDialog.getLatestAlertDialog().getListView();
+        list.performItemClick(null,1,list.getAdapter().getItemId(1));
+        button.performClick();
+        token=host.searchCommand.optLong("token");
+        search.event(obj("chat",77,"generation",3,"token",token,"senderList",true,"senders",new JSONArray()));
+        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
+        assertTrue(host.searchClosed);
+        assertEquals(Texts.get(R.string.cs_sender),((android.widget.TextView)button).getText().toString());
         search.close();
     }
 }

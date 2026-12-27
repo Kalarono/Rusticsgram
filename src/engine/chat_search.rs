@@ -14,6 +14,8 @@ pub(super) struct ChatSearch {
     next: i64,
     secret_offset: String,
     loading: bool,
+    sender_serial: u64,
+    sender_pending: Option<(i64, V)>,
     pub(super) focus: i64,
     pub(super) pending_jump: bool,
 }
@@ -54,6 +56,8 @@ impl Engine {
         self.chat_search.secret_offset.clear();
         self.chat_search.next = 0;
         self.chat_search.loading = false;
+        self.chat_search.sender_serial += 1;
+        self.chat_search.sender_pending = None;
         self.chat_search.focus = 0;
         if self.chat_search.pending_jump {
             self.history.page += 1;
@@ -74,6 +78,25 @@ impl Engine {
         }
         match s(&c["cmd"]) {
             "chatSearch" if c["listSenders"] == true => {
+                self.chat_search.sender_serial += 1;
+                self.chat_search.sender_pending = None;
+                let query = clip(s(&c["senderQuery"]).trim(), 128);
+                if !query.is_empty() {
+                    let chat = &self.chats[&self.chat];
+                    if n(&chat["secret"]) != 0
+                        || (n(&chat["basicGroup"]) == 0 && n(&chat["supergroup"]) == 0)
+                    {
+                        self.events.push(json!({"event":"chatSearch","chat":self.chat,
+                            "generation":self.generation,"token":n(&c["token"]),"senderList":true,
+                            "error":tr!("Поиск участников недоступен", "Member search unavailable")}));
+                        return;
+                    }
+                    self.chat_search.sender_pending = Some((n(&c["token"]), self.topic_key()));
+                    self.send(json!({"@type":"searchChatMembers","chat_id":self.chat,
+                        "query":query,"limit":50,"filter":{"@type":"chatMembersFilterMembers"},
+                        "@extra":["chatSearch",self.generation,self.chat_search.sender_serial,0,false,"senders",self.chat]}));
+                    return;
+                }
                 let mut senders = Vec::new();
                 if n(&self.chats[&self.chat]["secret"]) == 0 {
                     let mut seen = std::collections::HashSet::new();
@@ -220,6 +243,53 @@ impl Engine {
     }
     pub(super) fn chat_search_response(&mut self, u: &V) {
         let e = &u["@extra"];
+        if s(&e[5]) == "senders" {
+            let Some((token, topic)) = self.chat_search.sender_pending.as_ref() else {
+                return;
+            };
+            if self.auth != "Ready"
+                || !self.foreground
+                || n(&e[1]) != self.generation as i64
+                || n(&e[2]) != self.chat_search.sender_serial as i64
+                || n(&e[6]) != self.chat
+                || !self.chats.contains_key(&self.chat)
+                || *topic != self.topic_key()
+            {
+                return;
+            }
+            let token = *token;
+            self.chat_search.sender_pending = None;
+            let mut senders = Vec::new();
+            if ty(u) == "chatMembers" {
+                let mut seen = std::collections::HashSet::new();
+                for member in array(&u["members"]).iter().take(50) {
+                    let id = n(&member["member_id"]["user_id"]);
+                    if ty(&member["member_id"]) != "messageSenderUser"
+                        || id <= 0
+                        || !seen.insert(id)
+                    {
+                        continue;
+                    }
+                    let name = self.users.get(&id).map_or("", String::as_str);
+                    if !name.is_empty() {
+                        senders.push(json!({"type":"user","id":id,"name":clip(name,80)}));
+                    }
+                }
+            }
+            let error = if ty(u) == "chatMembers" {
+                ""
+            } else {
+                tr!(
+                    "Поиск участников недоступен или нет прав",
+                    "Member search unavailable or access denied"
+                )
+            };
+            self.events.push(
+                json!({"event":"chatSearch","chat":self.chat,"generation":self.generation,
+                "token":token,"senderList":true,"senders":senders,"error":error}),
+            );
+            return;
+        }
         if self.auth != "Ready"
             || !self.foreground
             || n(&e[1]) != self.generation as i64
@@ -395,6 +465,70 @@ mod tests {
             event["senders"],
             json!([{"type":"user","id":42,"name":"Alice"}])
         );
+    }
+
+    #[test]
+    fn member_lookup_is_explicit_scoped_and_uses_the_tdlib_members_filter() {
+        let mut e = engine();
+        e.users.insert(42, "Alice".into());
+        e.chats.get_mut(&77).unwrap()["supergroup"] = json!(9);
+        e.command(
+            &json!({"cmd":"chatSearch","chat":77,"generation":3,"token":1,"listSenders":true}),
+        );
+        assert!(e.requests.is_empty());
+        e.command(
+            &json!({"cmd":"chatSearch","chat":77,"generation":3,"token":2,
+            "listSenders":true,"senderQuery":" alice "}),
+        );
+        let req = e.requests.last().expect("explicit member search").clone();
+        assert_eq!(req["@type"], "searchChatMembers");
+        assert_eq!(req["chat_id"], 77);
+        assert_eq!(req["query"], "alice");
+        assert_eq!(req["limit"], 50);
+        assert_eq!(req["filter"]["@type"], "chatMembersFilterMembers");
+        e.update(&json!({"@type":"chatMembers","@extra":req["@extra"],"members":[
+            {"member_id":{"@type":"messageSenderUser","user_id":42},"status":{"secret":"unused"}},
+            {"member_id":{"@type":"messageSenderChat","chat_id":99}}
+        ]}));
+        assert_eq!(
+            e.events.last().unwrap()["senders"],
+            json!([{"type":"user","id":42,"name":"Alice"}])
+        );
+    }
+
+    #[test]
+    fn member_lookup_rejects_secret_chats_and_ignores_superseded_results() {
+        let mut e = engine();
+        e.chats.get_mut(&77).unwrap()["supergroup"] = json!(9);
+        e.chats.get_mut(&77).unwrap()["secret"] = json!(1);
+        e.command(
+            &json!({"cmd":"chatSearch","chat":77,"generation":3,"token":1,
+            "listSenders":true,"senderQuery":"alice"}),
+        );
+        assert!(e.requests.is_empty());
+        assert!(!s(&e.events.last().unwrap()["error"]).is_empty());
+        e.chats.get_mut(&77).unwrap()["secret"] = json!(0);
+        e.command(
+            &json!({"cmd":"chatSearch","chat":77,"generation":3,"token":2,
+            "listSenders":true,"senderQuery":"alice"}),
+        );
+        let old = e.requests.last().unwrap().clone();
+        e.command(
+            &json!({"cmd":"chatSearch","chat":77,"generation":3,"token":3,
+            "listSenders":true,"senderQuery":"bob"}),
+        );
+        let current = e.requests.last().unwrap().clone();
+        e.events.clear();
+        e.update(&json!({"@type":"chatMembers","@extra":old["@extra"],"members":[]}));
+        assert!(e.events.is_empty());
+        e.update(
+            &json!({"@type":"error","code":403,"message":"CHAT_ADMIN_REQUIRED",
+            "@extra":current["@extra"]}),
+        );
+        let event = e.events.last().unwrap();
+        assert_eq!(event["token"], 3);
+        assert!(!s(&event["error"]).is_empty());
+        assert_eq!(event["senders"], json!([]));
     }
 
     #[test]
