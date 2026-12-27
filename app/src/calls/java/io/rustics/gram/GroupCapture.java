@@ -19,6 +19,8 @@ final class GroupCapture {
     private final Runnable expireGrant=this::cancelApproval;
     private Runnable projection;
     private volatile long activeDisplay;
+    private volatile Object screenConnection;
+    private boolean screenConnected;
     private boolean presentation,screenPublished,starting,advertised;
     private int width,height;
     private long sequence,receipt;
@@ -91,6 +93,20 @@ final class GroupCapture {
         if(pending("mic"))off("mic");
         // An established screen share survives switching apps. An unconfirmed one does not.
         if(pending("share") || grant!=null)stopShare();
+    }
+    void interrupted(){
+        clearRequest();
+        off("mic");
+        videoRevoked();
+    }
+    void screenState(GroupMedia.Link link){
+        Object current=screenConnection;
+        if(current==null)return;
+        call.main.post(()->{
+            if(current!=screenConnection || !active() || !presentation)return;
+            if(link==GroupMedia.Link.CONNECTED)screenConnected=true;
+            else if(link==GroupMedia.Link.CLOSED || screenConnected)stopShare();
+        });
     }
     void self(JSONObject person){
         seen=!person.optBoolean("removed");
@@ -215,10 +231,12 @@ final class GroupCapture {
         if(!fresh() || requester.get()!=call.host || !call.canPublish() || !call.canVideo
                 || !pending.isEmpty() || presentation){clearRequest();call.refresh();return;}
         try{
+            screenConnection=new Object();
             String payload=call.media.presentation();
             presentation=true;
             ask("share",true,payload);
         }catch(Exception | LinkageError failure){
+            screenConnection=null;
             clearRequest();
             call.notice(R.string.group_denied);
             call.refresh();
@@ -317,7 +335,8 @@ final class GroupCapture {
         if(projectionCode>=0 || grant!=null)clearRequest();
         if(pending("share"))reset();
         if(presentation){
-            presentation=screenPublished=false;
+            screenConnection=null;
+            presentation=screenPublished=screenConnected=false;
             boolean transmitting=width>0;
             releaseDisplay();
             call.command("endShare","enable",false,"seq",++sequence);
@@ -329,6 +348,7 @@ final class GroupCapture {
         call.refresh();
     }
     void close(){
+        screenConnection=null;
         clearRequest();
         reset();
         releaseDisplay();

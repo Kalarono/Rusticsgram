@@ -39,7 +39,7 @@ public final class GroupOfferProbe extends Activity {
         GroupRtc rtc=new GroupRtc();
         try{
             String payload=rtc.create(getApplicationContext(),-1000000000042L,new GroupMedia.Events(){
-                public void state(boolean presentation,boolean connected){}
+                public void state(boolean presentation,GroupMedia.Link link){}
                 public void frame(byte[] data,int w,int h,int rotation,boolean screen,long ssrc){}
                 public void clock(){}
                 public void segment(long id,int part,long time,int scale,int channel,String quality){}

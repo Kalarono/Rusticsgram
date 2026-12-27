@@ -43,6 +43,7 @@ final class GroupSession implements GroupCallService.Owner, CallAudio.Listener, 
     private final Runnable done;
     private final Calls.Sink sink;
     private final Runnable timeout=()->fail(R.string.group_inactive);
+    private final Runnable disconnect=()->fail(R.string.group_cut);
     private boolean resumed=true,service,created;
     private long callId;
     private volatile CallVideoView video;
@@ -54,7 +55,7 @@ final class GroupSession implements GroupCallService.Owner, CallAudio.Listener, 
     JSONObject offer;
     long watching;
     int count;
-    boolean channel,stream,canVideo,all,paging,rtc;
+    boolean channel,stream,canVideo,all,paging,rtc,reconnecting;
 
     GroupSession(MainActivity host,long owner,long chat,long generation,String title,Calls.Sink sink,
                  GroupMedia media,Platform platform,Runnable done){
@@ -85,7 +86,7 @@ final class GroupSession implements GroupCallService.Owner, CallAudio.Listener, 
                 && !host.deviceLock.locked() && host.currentUser==owner;
     }
     private boolean sameRoom(){return visible() && host.groupCallScreen(owner,chat,generation);}
-    boolean interactive(){return phase==Phase.LIVE && visible() && audio!=null && audio.available();}
+    boolean interactive(){return phase==Phase.LIVE && !reconnecting && visible() && audio!=null && audio.available();}
     boolean canPublish(){return interactive() && rtc && !stream && capture.canSpeak;}
 
     private void waitFor(Phase next){
@@ -190,14 +191,28 @@ final class GroupSession implements GroupCallService.Owner, CallAudio.Listener, 
         refresh();
     }
 
-    @Override public void state(boolean presentation,boolean connected){
+    @Override public void state(boolean presentation,GroupMedia.Link link){
+        if(presentation){capture.screenState(link);return;}
         main.post(()->{
             if(phase!=Phase.CONNECT && phase!=Phase.LIVE)return;
-            if(presentation){
-                if(!connected)stopPresentation();
+            if(link==GroupMedia.Link.CLOSED){fail(R.string.group_cut);return;}
+            if(link==GroupMedia.Link.CONNECTING){
+                // NTgCalls times out the first connection only. Repeated losses must not extend our deadline.
+                if(phase==Phase.LIVE && !reconnecting){
+                    reconnecting=true;
+                    main.postDelayed(disconnect,10000);
+                    hide();
+                    capture.interrupted();
+                    refresh();
+                }
                 return;
             }
-            if(!connected){fail(R.string.group_cut);return;}
+            if(reconnecting){
+                main.removeCallbacks(disconnect);
+                reconnecting=false;
+                refresh();
+                return;
+            }
             if(phase!=Phase.CONNECT)return;
             if(!sameRoom()){hangUp();return;}
             try{

@@ -115,6 +115,11 @@ final class GroupWindow {
             player.setVisibility(View.GONE);
             return null;
         }
+        if(call.reconnecting){
+            set(detail,get(R.string.group_reconnecting));
+            player.setVisibility(View.GONE);
+            return null;
+        }
         set(detail,format(R.string.group_members,call.count));
         display();
         actions();

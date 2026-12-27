@@ -46,6 +46,7 @@
     <string name="group_no_video">Hide video</string>
     <string name="group_playing">Now viewing · %1$s</string>
     <string name="group_audio_only">Live stream · waiting for video</string>
+    <string name="group_reconnecting">Reconnecting for up to 10 seconds. Your microphone, camera and screen sharing are off.</string>
     <string name="group_cut">Disconnected. Join the call again.</string>
     <string name="group_denied">Couldn’t change this setting. Check call and Android permissions.</string>
     <string name="group_media_denied">Permission denied. Capture did not start.</string>

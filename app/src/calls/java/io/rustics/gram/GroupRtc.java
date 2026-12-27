@@ -1,6 +1,7 @@
 package io.rustics.gram;
 
 import android.content.Context;
+import io.github.pytgcalls.ConnectionInfo;
 import io.github.pytgcalls.ConnectionKind;
 import io.github.pytgcalls.ConnectionMode;
 import io.github.pytgcalls.ConnectionState;
@@ -106,6 +107,13 @@ final class GroupRtc implements GroupMedia {
         return current;
     }
 
+    static void reportConnection(Events target, ConnectionInfo info) {
+        if (target == null || info == null || info.kind == null) return;
+        Link link = info.state == ConnectionState.CONNECTED ? Link.CONNECTED
+                : info.state == ConnectionState.CONNECTING ? Link.CONNECTING : Link.CLOSED;
+        target.state(info.kind == ConnectionKind.PRESENTATION, link);
+    }
+
     @Override public String create(Context app, long id, Events listener) throws Exception {
         if (closed || engine != null || id == 0 || listener == null) throw new IllegalStateException("Invalid group call");
         new WebRtcCall().prepare(app);
@@ -116,9 +124,7 @@ final class GroupRtc implements GroupMedia {
         try {
             current.onConnectionChange((call, state) -> {
                 Events target = events;
-                if (engine != current || call != id || target == null || state == null
-                        || state.state == ConnectionState.CONNECTING) return;
-                target.state(state.kind == ConnectionKind.PRESENTATION, state.state == ConnectionState.CONNECTED);
+                if (engine == current && call == id) reportConnection(target, state);
             });
             current.onFrames((call, stream, device, frames) -> {
                 Events target = events;

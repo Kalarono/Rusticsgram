@@ -12,6 +12,9 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.Button;
+import io.github.pytgcalls.ConnectionInfo;
+import io.github.pytgcalls.ConnectionKind;
+import io.github.pytgcalls.ConnectionState;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -48,7 +51,10 @@ public class GroupSessionTest {
         @Override public void connect(String payload,boolean share){
             assertEquals("{\"transport\":{}}",payload);
             connects++;
-            events.state(share,true);
+            GroupRtc.reportConnection(events,new ConnectionInfo(
+                    ConnectionState.CONNECTING,share?ConnectionKind.PRESENTATION:
+                    ConnectionKind.NORMAL));
+            events.state(share,GroupMedia.Link.CONNECTED);
         }
         @Override public boolean rtc(){return rtc;}
         @Override public void sources(boolean mic,CallMedia.Lens camera,int w,int h){
@@ -606,6 +612,96 @@ public class GroupSessionTest {
         assertEquals(0,platform.projections);
     }
 
+    private void connection(boolean screen,ConnectionState state){
+        GroupRtc.reportConnection(peer.events,new ConnectionInfo(state,
+            screen?ConnectionKind.PRESENTATION:ConnectionKind.NORMAL));
+        idle();
+    }
+
+    private void seconds(int seconds){
+        Shadow.<ShadowLooper>extract(Looper.getMainLooper()).idleFor(seconds,TimeUnit.SECONDS);
+    }
+
+    @Test public void brokenLinkStopsAllPublishingAndRepeatedConnectingCannotExtendTheDeadline()throws Exception{
+        join(false);
+        click(R.string.group_enable_mic);
+        ack("mic",true);
+        click(R.string.group_enable_video);
+        ack("camera",true);
+        click(R.string.group_display);
+        click(R.string.group_display_prompt);
+        session.result(host,platform.projectionCode,Activity.RESULT_OK,new Intent("approved"));
+        ack("share",true);
+        assertTrue(peer.mic && peer.screen);
+        assertEquals(CallMedia.Lens.FRONT,peer.camera);
+        connection(false,ConnectionState.CONNECTING);
+        assertFalse(peer.mic || peer.screen);
+        assertEquals(CallMedia.Lens.OFF,peer.camera);
+        assertEquals(1,platform.released);
+        assertEquals(0,ended);
+        assertNotNull(button(R.string.group_stop));
+        assertNull(button(R.string.group_enable_mic));
+        seconds(9);
+        connection(false,ConnectionState.CONNECTING);
+        assertEquals(0,ended);
+        seconds(1);
+        assertEquals(1,ended);
+        assertEquals(1,count("leave"));
+        assertEquals(1,platform.ended);
+        assertEquals(1,peer.stopped);
+        assertTrue(errors.contains(Texts.get(R.string.group_cut)));
+        connection(false,ConnectionState.CONNECTED);
+        assertEquals(1,ended);
+    }
+
+    @Test public void quickRecoveryDoesNotRestartCaptureOrAcceptAPreviousReply()throws Exception{
+        join(false);
+        click(R.string.group_enable_mic);
+        long old=last("mic").optLong("seq");
+        connection(false,ConnectionState.CONNECTING);
+        assertFalse(last("mic").optBoolean("enable"));
+        seconds(2);
+        connection(false,ConnectionState.CONNECTED);
+        deliver("action","op","mic","seq",old,"ok",true);
+        seconds(11);
+        assertEquals(0,ended);
+        assertFalse(peer.mic);
+        click(R.string.group_enable_mic);
+        ack("mic",true);
+        assertTrue(peer.mic);
+    }
+
+    @Test public void broadcastCanRecoverAndThenTimeOutOnASecondLoss()throws Exception{
+        join(true);
+        connection(false,ConnectionState.CONNECTING);
+        seconds(4);
+        connection(false,ConnectionState.CONNECTED);
+        seconds(11);
+        assertEquals(0,ended);
+        connection(false,ConnectionState.CONNECTING);
+        seconds(10);
+        assertEquals(1,ended);
+        assertEquals(1,count("leave"));
+        assertEquals(0,peer.inputs);
+    }
+
+    @Test public void presentationLossOnlyAfterItConnectedStopsJustThatDisplay()throws Exception{
+        join(false);
+        click(R.string.group_display);
+        click(R.string.group_display_prompt);
+        session.result(host,platform.projectionCode,Activity.RESULT_OK,new Intent("approved"));
+        connection(true,ConnectionState.CONNECTING);
+        assertEquals(0,count("endShare"));
+        ack("share",true);
+        assertTrue(peer.screen);
+        connection(true,ConnectionState.CONNECTING);
+        assertFalse(peer.screen);
+        assertEquals(1,count("endShare"));
+        assertEquals(1,platform.released);
+        assertEquals(0,ended);
+        assertNotNull(button(R.string.group_enable_mic));
+    }
+
     @Test public void audioInterruptionStopsAllTracksAndLateCallbacksCannotReopenThem()throws Exception{
         join(false);
         click(R.string.group_enable_mic);
@@ -621,7 +717,7 @@ public class GroupSessionTest {
         assertEquals(1,platform.ended);
         assertEquals(1,count("leave"));
         session.focus(true);
-        peer.events.state(false,true);
+        peer.events.state(false,GroupMedia.Link.CONNECTED);
         platform.display.stopped();
         ack("share",true);
         assertEquals(1,ended);

@@ -46,6 +46,7 @@
     <string name="group_no_video">Скрыть видео</string>
     <string name="group_playing">Сейчас на экране · %1$s</string>
     <string name="group_audio_only">Эфир · ожидание видео</string>
+    <string name="group_reconnecting">Связь прервалась. Ждём до 10 секунд. Микрофон, камера и показ экрана выключены.</string>
     <string name="group_cut">Соединение прервано. Войдите в звонок заново.</string>
     <string name="group_denied">Не удалось изменить настройку. Проверьте права в звонке и разрешения Android.</string>
     <string name="group_media_denied">Разрешение не выдано. Передача не началась.</string>

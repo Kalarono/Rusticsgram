@@ -5,8 +5,9 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 interface GroupMedia {
+    enum Link { CONNECTING, CONNECTED, CLOSED }
     interface Events {
-        void state(boolean presentation, boolean connected);
+        void state(boolean presentation, Link link);
         void frame(byte[] i420, int width, int height, int rotation, boolean screen, long ssrc);
         void clock();
         void segment(long segmentId, int partId, long timestamp, int scale, int channel, String quality);
