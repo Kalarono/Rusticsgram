@@ -63,7 +63,7 @@ jobs:
 
       - name: Build preview APKs
         # Compressing native libraries for all four ABIs can exceed the local 768 MiB heap.
-        run: ./gradlew --stacktrace -Dorg.gradle.jvmargs="-Xmx1536m -Dfile.encoding=UTF-8" :app:assembleLitePreview :app:assembleCallsPreview
+        run: ./gradlew --stacktrace -Dorg.gradle.jvmargs="-Xmx2560m -Dfile.encoding=UTF-8" :app:assembleLitePreview :app:assembleCallsPreview
 
       - name: Verify both variants on all four ABIs
         run: |
