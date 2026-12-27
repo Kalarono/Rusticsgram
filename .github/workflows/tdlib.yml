@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        abi: [arm64-v8a, armeabi-v7a]
+        abi: [arm64-v8a, armeabi-v7a, x86]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,6 +50,7 @@ jobs:
           case "$ABI" in
             arm64-v8a) target=aarch64-linux-android ;;
             armeabi-v7a) target=armv7-linux-androideabi ;;
+            x86) target=i686-linux-android ;;
             *) exit 1 ;;
           esac
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$target"

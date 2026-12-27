@@ -4,8 +4,8 @@ set -euo pipefail
 abi=${1:?expected ABI}
 page=${2:?expected page size}
 case "$abi" in
-    arm64-v8a) is64=true ;;
-    armeabi-v7a) is64=false ;;
+    arm64-v8a|x86_64) is64=true ;;
+    armeabi-v7a|x86) is64=false ;;
     *) exit 1 ;;
 esac
 package=io.rustics.gram.benchmark
