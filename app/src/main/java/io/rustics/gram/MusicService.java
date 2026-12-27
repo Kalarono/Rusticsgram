@@ -35,6 +35,13 @@ public class MusicService extends Service {
     private final Runnable timeout=this::stop;
 
     static MusicService current(){return active;}
+    static void refreshLanguage(){
+        if(active==null || active.controls==null)return;
+        try{active.publish();}
+        catch(RuntimeException unavailable){
+            // The next playback update will retry with the current language.
+        }
+    }
     static void pauseForOtherAudio(){if(active!=null)active.play(false);}
     static void stopAll(){
         pending=null;

@@ -1,7 +1,6 @@
 package io.rustics.gram;
 
 import android.app.Notification;
-import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
@@ -14,7 +13,6 @@ import android.os.IBinder;
 
 /** Runs only for an explicitly started call in this process. */
 public final class CallService extends Service {
-    private static final String CHANNEL = "voice_calls";
     private static final String END = "io.rustics.gram.END_CALL";
     private static final int NOTIFICATION = 941;
     private static Calls owner;
@@ -58,8 +56,7 @@ public final class CallService extends Service {
         try {
             NotificationManager manager = getSystemService(NotificationManager.class);
             if (Build.VERSION.SDK_INT >= 26) {
-                manager.createNotificationChannel(new NotificationChannel(CHANNEL,
-                        Texts.get(R.string.ui_voice_calls), NotificationManager.IMPORTANCE_LOW));
+                manager.createNotificationChannel(AlertChannel.CALLS.create(NotificationManager.IMPORTANCE_LOW));
             }
             Intent open = new Intent(this, owner.activityClass())
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -70,7 +67,7 @@ public final class CallService extends Service {
             PendingIntent action = PendingIntent.getService(this, 0, end,
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             Notification.Builder builder = Build.VERSION.SDK_INT >= 26
-                    ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
+                    ? new Notification.Builder(this, AlertChannel.CALLS.id) : new Notification.Builder(this);
             Notification notification = builder.setSmallIcon(android.R.drawable.ic_btn_speak_now)
                     .setContentTitle(Texts.get(R.string.ui_voice_call))
                     .setContentText(Texts.get(R.string.ui_tap_to_return_to_the_call))

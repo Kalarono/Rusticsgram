@@ -22,7 +22,11 @@ final class Texts {
     static void configure(Context context){
         String code=AppSettings.preferences(context).getString("ui.language","ru");
         Locale language="en".equals(code)?Locale.ENGLISH:new Locale("ru");
-        current=new Texts(context.getApplicationContext(),language);
+        Texts previous=current;
+        Context app=context.getApplicationContext();
+        current=new Texts(app,language);
+        if(android.os.Build.VERSION.SDK_INT>=26 && (previous==null || !language.equals(previous.language)))
+            AlertChannel.renameExisting(app);
     }
 
     static Locale locale(){return current.language;}

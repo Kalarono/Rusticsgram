@@ -135,6 +135,30 @@ public class MusicPlaybackTest {
         return Shadow.<ShadowPendingIntent>extract(notification().actions[index].actionIntent).getSavedIntent();
     }
 
+    @Test public void changingLanguageUpdatesActivePlayerControlsWithoutReloadingTheTrack(){
+        start();
+        host.onEvent(obj("event","chats","items",new JSONArray(),"query",""));
+        assertEquals("Пауза",notification().actions[1].title);
+        Intent original=action(1);
+        try {
+            new AppSettings(host).show(true);
+            View settings=ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView();
+            assertTrue(((View)find(settings,"Язык").getParent()).performClick());
+            Shadow.<ShadowAlertDialog>extract(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(1);
+            ShadowLooper.idleMainLooper();
+            assertEquals("Pause",notification().actions[1].title);
+            assertEquals("Stop",notification().actions[3].title);
+            assertEquals("Вторая",notification().extras.getCharSequence(Notification.EXTRA_TITLE));
+            assertEquals("Loading…",notification().extras.getCharSequence(Notification.EXTRA_TEXT));
+            assertEquals(original.getData(),action(1).getData());
+            assertSame(player,MusicService.current());
+            assertEquals(1,player.commands.size());
+        } finally {
+            AppSettings.preferences(host).edit().remove("ui.language").apply();
+            Texts.configure(host);
+        }
+    }
+
     @Test public void notificationSelectsOneTrackAtATimeAndIgnoresOldControls(){
         start();
         assertNotNull(notification());

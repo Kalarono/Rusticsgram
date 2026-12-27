@@ -16,8 +16,6 @@ import org.json.JSONObject;
 /** Local, process-lifetime message alerts. No conversation data is stored. */
 public final class Alerts {
     private static final String PREFIX = "rustics.message.";
-    private static final String CHANNEL = "local_messages";
-    private static final String QUIET = "local_messages_quiet";
     private static final int ID = 8241;
     private static final int LIMIT = 8;
     private final Context context;
@@ -45,10 +43,8 @@ public final class Alerts {
     }
     private void channels() {
         if (Build.VERSION.SDK_INT < 26 || channelsCreated) return;
-        NotificationChannel normal = new NotificationChannel(CHANNEL, Texts.get(R.string.ui_messages),
-                NotificationManager.IMPORTANCE_DEFAULT);
-        NotificationChannel quiet = new NotificationChannel(QUIET, Texts.get(R.string.ui_silent_messages),
-                NotificationManager.IMPORTANCE_LOW);
+        NotificationChannel normal = AlertChannel.MESSAGES.create(NotificationManager.IMPORTANCE_DEFAULT);
+        NotificationChannel quiet = AlertChannel.QUIET.create(NotificationManager.IMPORTANCE_LOW);
         quiet.setSound(null, null);
         quiet.enableVibration(false);
         manager.createNotificationChannel(normal);
@@ -80,7 +76,7 @@ public final class Alerts {
             PendingIntent content = PendingIntent.getActivity(context, 0, open,
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             Notification.Builder builder = Build.VERSION.SDK_INT >= 26
-                    ? new Notification.Builder(context, silent ? QUIET : CHANNEL)
+                    ? new Notification.Builder(context, silent ? AlertChannel.QUIET.id : AlertChannel.MESSAGES.id)
                     : new Notification.Builder(context);
             builder.setSmallIcon(R.drawable.ic_notify).setContentTitle(title)
                     .setContentIntent(content).setAutoCancel(true).setShowWhen(false);
