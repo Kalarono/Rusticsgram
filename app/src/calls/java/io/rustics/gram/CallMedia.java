@@ -13,7 +13,7 @@ interface CallMedia {
         void failed();
         void frame(byte[] i420,int width,int height,int rotation);
         void captured(byte[] i420,int width,int height,int rotation);
-        void remoteCameraOff();
+        void remoteCamera(boolean enabled);
     }
 
     void prepare(Context app) throws Exception;

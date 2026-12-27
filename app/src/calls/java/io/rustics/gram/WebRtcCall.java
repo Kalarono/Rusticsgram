@@ -64,8 +64,8 @@ final class WebRtcCall implements CallMedia {
             }
         });
         engine.onRemoteSourceChange((id,source)->{
-            if(id==user && source!=null && source.device==StreamDevice.CAMERA && source.state!=StreamStatus.ACTIVE)
-                events.remoteCameraOff();
+            if(id==user && source!=null && source.device==StreamDevice.CAMERA)
+                events.remoteCamera(source.state==StreamStatus.ACTIVE);
         });
         engine.onConnectionChange((ignored,state)->{
             if(state.state==ConnectionState.CONNECTED)events.connected();

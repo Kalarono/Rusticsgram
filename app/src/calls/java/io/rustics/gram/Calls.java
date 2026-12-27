@@ -217,7 +217,7 @@ public final class Calls implements CallAudio.Listener {
             public void captured(byte[] data,int width,int height,int rotation){
                 if(frames!=null)frames.captured(data,width,height,rotation);
             }
-            public void remoteCameraOff(){if(frames!=null)frames.remoteCameraOff();}
+            public void remoteCamera(boolean enabled){if(frames!=null)frames.remoteCamera(enabled);}
             public void signaling(byte[] data){
                 main.post(()->{
                     if(!live || session!=ticket || callId==0)return;

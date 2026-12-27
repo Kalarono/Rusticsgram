@@ -35,7 +35,7 @@ final class CallVideoView extends View {
     private final Runnable publisher = this::publish;
     private Frame pending;
     private Bitmap ready;
-    private Bitmap displayed;
+    private volatile Bitmap displayed;
     private long generation;
     private long lastStart;
     private boolean working;
@@ -80,8 +80,8 @@ final class CallVideoView extends View {
         }
     }
 
-    /** Called on the main thread. A frame already being converted is invalidated. */
-    void clear() {
+    /** Invalidate queued and in-flight frames before accepting a new source, including from the signalling thread. */
+    void discardFrames() {
         synchronized (lock) {
             generation++;
             scratch = null;
@@ -91,6 +91,10 @@ final class CallVideoView extends View {
             publishScheduled = false;
             main.removeCallbacks(publisher);
         }
+    }
+
+    void clear() {
+        discardFrames();
         invalidate();
     }
 

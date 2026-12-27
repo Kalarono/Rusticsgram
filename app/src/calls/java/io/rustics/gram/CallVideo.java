@@ -34,6 +34,8 @@ final class CallVideo {
     private int permission=-1;
     private Lens lens=Lens.OFF;
     private boolean active,connected,receiveFailed;
+    // Signalling and decoded frames arrive independently. Keep this for the entire call, even across rebinds.
+    private boolean remoteOff;
 
     CallVideo(CallMedia media,Calls.Sink sink,Runnable fail){
         this.media=media;
@@ -233,13 +235,16 @@ final class CallVideo {
     }
 
     synchronized void frame(byte[] data,int width,int height,int rotation){
-        if(output!=null)output.offer(data,width,height,rotation);
+        if(!remoteOff && output!=null)output.offer(data,width,height,rotation);
     }
 
-    synchronized void remoteCameraOff(){
+    synchronized void remoteCamera(boolean enabled){
+        remoteOff=!enabled;
         CallVideoView expected=output;
-        if(expected!=null)main.post(()->{
-            if(screen==expected && active){expected.clear();hint.setVisibility(View.VISIBLE);}
+        if(enabled || expected==null)return;
+        expected.discardFrames();
+        main.post(()->{
+            if(screen==expected && active){expected.invalidate();hint.setVisibility(View.VISIBLE);}
         });
     }
 

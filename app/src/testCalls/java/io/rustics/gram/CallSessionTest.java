@@ -449,6 +449,44 @@ public class CallSessionTest {
         screen.resume();
     }
 
+    private void remoteFrame(){
+        peer.events.frame(new byte[]{80,80,80,80,(byte)128,(byte)128},2,2,0);
+    }
+
+    private void awaitRemotePicture()throws Exception{
+        for(int i=0;i<200;i++){
+            ShadowLooper.idleMainLooper();
+            if(!visibleLabel("Ожидание видео собеседника"))return;
+            Thread.sleep(5);
+        }
+        fail("No camera picture");
+    }
+
+    @Test public void delayedVideoCannotRestoreTheRemotePictureAfterAnOffSignal()throws Exception{
+        connectVideo(98);
+        assertTrue(visibleLabel("Ожидание видео собеседника"));
+        remoteFrame();
+        awaitRemotePicture();
+        peer.events.remoteCamera(false);
+        ShadowLooper.idleMainLooper();
+        assertTrue(visibleLabel("Ожидание видео собеседника"));
+        remoteFrame();
+        for(int i=0;i<30;i++){
+            Thread.sleep(5);
+            ShadowLooper.idleMainLooper();
+            assertTrue("A late frame was displayed",visibleLabel("Ожидание видео собеседника"));
+        }
+        peer.events.remoteCamera(true);
+        remoteFrame();
+        awaitRemotePicture();
+        peer.events.remoteCamera(false);
+        remoteFrame();
+        peer.events.remoteCamera(true);
+        remoteFrame();
+        ShadowLooper.idleMainLooper();
+        awaitRemotePicture();
+    }
+
     private void captureFrame(){
         peer.events.captured(new byte[]{80,80,80,80,(byte)128,(byte)128},2,2,0);
         ShadowLooper.idleMainLooper();
