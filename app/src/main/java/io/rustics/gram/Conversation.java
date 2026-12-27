@@ -804,7 +804,7 @@ final class Conversation {
         botKeyboard.setVisibility(visible?View.VISIBLE:View.GONE);
         botToggle.setVisibility(available?View.VISIBLE:View.GONE);
         botToggle.setContentDescription(visible?Texts.get(R.string.ui_switch_to_android_keyboard):Texts.get(R.string.ui_show_bot_buttons));
-        int width=host.getResources().getDisplayMetrics().widthPixels;
+        int width=page.getWidth()>0?page.getWidth():host.getResources().getDisplayMetrics().widthPixels;
         formatButton.setVisibility(available && width<ui.dp(400)?View.GONE:View.VISIBLE);
         String placeholder=visible?botKeyboard.placeholder():"";
         draft.setHint(placeholder.isEmpty()?(width<ui.dp(310)?Texts.get(R.string.ui_text):Texts.get(R.string.ui_message)):placeholder);
@@ -819,6 +819,16 @@ final class Conversation {
         if(active)host.main.postDelayed(stopTyping,4500);
     }
     boolean clearSelection(){return selection.clear();}
+    boolean canShowChatPane(){
+        return !secret && topic==0 && owner>0 && owner==host.currentUser
+                && host.connectionScope(roomSlot,roomEpoch);
+    }
+    boolean preparePaneSwitch(){
+        if(!canShowChatPane() || selection.active() || editId!=0 || pending!=null || host.voice.recording())return false;
+        saveDraft();
+        savePosition();
+        return true;
+    }
     boolean canShowSecret(long message){
         JSONObject row=currentItem(message);
         return secret && secretReady && host.showsConversation(this) && !host.audioBusy()

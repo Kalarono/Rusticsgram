@@ -46,6 +46,8 @@ public class MainActivity extends Activity implements Native.Listener {
     final MessageCards.Picker cardPicker=new MessageCards.Picker();
     final Handler main = new Handler(Looper.getMainLooper());
     private FrameLayout root;
+    private ChatPane chatPane;
+    private final Runnable fitPane=this::refreshChatPane;
     private LinearLayout page;
     private MusicBar musicBar;
     private String screen = "", status = "", currentName = "";
@@ -102,6 +104,9 @@ public class MainActivity extends Activity implements Native.Listener {
         voice = new Voice(this);
         calls = client.calls();
         root=new FrameLayout(this);
+        root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            if(started && conversation!=null)schedulePane();
+        });
         root.setBackgroundColor(ui.surface);
         setContentView(root);
         if (Build.VERSION.SDK_INT >= 30) {
@@ -111,6 +116,7 @@ public class MainActivity extends Activity implements Native.Listener {
                         WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
                 v.setPadding(insets.left,insets.top,insets.right,insets.bottom);
                 imeVisibility(windowInsets.isVisible(WindowInsets.Type.ime()));
+                if(started && conversation!=null)schedulePane();
                 return WindowInsets.CONSUMED;
             });
             WindowInsetsController c=getWindow().getInsetsController();
@@ -188,6 +194,7 @@ public class MainActivity extends Activity implements Native.Listener {
         Portrait.scrolling(false);
         MotionSettings.scrolling(false);
         connect();
+        refreshChatPane();
         resolveIncomingMessage();
         ownProfile.resume();
         downloads.start();
@@ -238,6 +245,7 @@ public class MainActivity extends Activity implements Native.Listener {
         cache.close();
         downloads.stop();
         incomingShares.stop();
+        closeChatPane();
         closeCommunity();
         diagnostics.close();
         if(recipients!=null)recipients.dismiss();
@@ -319,6 +327,25 @@ public class MainActivity extends Activity implements Native.Listener {
         if(imeVisible==visible)return;
         imeVisible=visible;
         if(conversation!=null)conversation.imeVisibility(visible);
+        if(started && conversation!=null)schedulePane();
+    }
+    private void schedulePane(){
+        main.removeCallbacks(fitPane);
+        main.post(fitPane);
+    }
+    private void closeChatPane(){
+        main.removeCallbacks(fitPane);
+        if(chatPane!=null){chatPane.close();chatPane=null;}
+    }
+    void refreshChatPane(){
+        if(!started || conversation==null || !conversation.canShowChatPane()
+                || !ChatPane.fits(this,root,chatPane!=null)){
+            closeChatPane();
+            return;
+        }
+        if(chatPane!=null && chatPane.current())return;
+        closeChatPane();
+        chatPane=new ChatPane(this,root,page,conversation);
     }
     private void refreshPlayer(){
         MusicService player=started && ("room".equals(screen) || "list".equals(screen)
@@ -333,6 +360,7 @@ public class MainActivity extends Activity implements Native.Listener {
     }
 
     private void reset(String name,boolean secure){
+        closeChatPane();
         microphoneRoom=null;
         if(viewer!=null)media.close();
         if(signIn!=null){signIn.close();signIn=null;}
@@ -1188,6 +1216,7 @@ public class MainActivity extends Activity implements Native.Listener {
                 resolveIncomingMessage();
                 downloads.account(currentUser);
                 if(conversation!=null)conversation.bindRoom();
+                refreshChatPane();
                 cache.refreshProfiles();
                 incomingShares.account(e.optLong("id"),currentName);
                 break;
@@ -1204,6 +1233,7 @@ public class MainActivity extends Activity implements Native.Listener {
             case "connectionDiagnostics":diagnostics.event(e);break;
             case "savedProxies":diagnostics.saved.event(e);break;
             case "chats":list(e);break;
+            case "chatPane":if(chatPane!=null)chatPane.render(e);break;
             case "globalSearch":if(globalSearch!=null)globalSearch.render(e);break;
             case "forum":
                 long forumChat=e.optLong("chat");
@@ -1223,7 +1253,9 @@ public class MainActivity extends Activity implements Native.Listener {
                     roomTopic=topic;
                     conversation=new Conversation(this,page,chat);
                 }
-                conversation.render(e);break;
+                conversation.render(e);
+                refreshChatPane();
+                break;
             case "roomData":case "secretMedia":case "chatSearch":case "sharedMedia":case "selectionResult":case "selectionDeleteChoices":
             case "sent":case "stickerSent":case "typing":case "stickers":case "copied":case "forwardChoices":case "forwardResult":
             case "reactionChoices":case "reactionPeople":case "deleteChoices":case "stickerSets":case "stickerCatalog":
