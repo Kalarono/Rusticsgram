@@ -195,6 +195,75 @@ public class ChatEntryPointsTest {
         }
     }
 
+    @Test public void unhandledTelegramLinksOfferAnExternalAppWithoutReopeningRusticsgram(){
+        org.robolectric.shadows.ShadowActivity activity=Shadow.extract(host);
+        for(String url:new String[]{"https://t.me/addstickers/SomePack","https://t.me/ExampleGroup/123?single",
+                "tg://resolve?domain=ExampleGroup&post=33&comment=8"}){
+            host.onNewIntent(viewLink(url).putExtra("incoming","do not forward").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+            ShadowLooper.idleMainLooper();
+            assertNull(host.linkCommand);
+            assertNull(activity.getNextStartedActivity());
+            AlertDialog confirm=ShadowAlertDialog.getLatestAlertDialog();
+            assertNotNull(url,confirm);
+            confirm.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            ShadowLooper.idleMainLooper();
+            Intent chooser=activity.getNextStartedActivity();
+            assertNotNull(url,chooser);
+            assertEquals(Intent.ACTION_CHOOSER,chooser.getAction());
+            Intent launched=chooser.getParcelableExtra(Intent.EXTRA_INTENT);
+            assertEquals(Intent.ACTION_VIEW,launched.getAction());
+            assertEquals(url,launched.getDataString());
+            assertNull(launched.getExtras());
+            assertEquals(0,launched.getFlags()&Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            assertEquals(new android.content.ComponentName(host,MainActivity.class),
+                chooser.getParcelableArrayExtra(Intent.EXTRA_EXCLUDE_COMPONENTS)[0]);
+        }
+        assertTrue(host.openUrl("https://t.me/addstickers/SomePack"));
+        assertEquals(Intent.ACTION_CHOOSER,activity.getNextStartedActivity().getAction());
+    }
+
+    @Test public void unrelatedExplicitIntentsDoNotCreateExternalHandoffs(){
+        for(String url:new String[]{"https://t.me.evil.org/addstickers/pack","https://t.me@other.example/a/b",
+                "tg://join?invite=abc","file:///tmp/test","tg://resolve?domain=ExampleGroup&start=promo"}){
+            host.onNewIntent(viewLink(url));
+            ShadowLooper.idleMainLooper();
+            assertNull(host.linkCommand);
+            assertNull(ShadowAlertDialog.getLatestAlertDialog());
+            assertNull(Shadow.<org.robolectric.shadows.ShadowActivity>extract(host).getNextStartedActivity());
+        }
+    }
+
+    @Test @Config(sdk=23) public void androidSixChooserHasOnlyExternalExplicitComponents(){
+        String url="https://t.me/addstickers/SomePack";
+        android.content.pm.ResolveInfo info=new android.content.pm.ResolveInfo();
+        info.activityInfo=new android.content.pm.ActivityInfo();
+        info.activityInfo.packageName="org.example.browser";
+        info.activityInfo.name="Browser";
+        info.activityInfo.enabled=true;
+        info.activityInfo.exported=true;
+        info.isDefault=true;
+        Shadow.<org.robolectric.shadows.ShadowPackageManager>extract(host.getPackageManager())
+            .addResolveInfoForIntent(viewLink(url),info);
+        assertTrue(host.openUrl(url));
+        Intent chooser=Shadow.<org.robolectric.shadows.ShadowActivity>extract(host).getNextStartedActivity();
+        assertEquals(Intent.ACTION_CHOOSER,chooser.getAction());
+        Intent target=chooser.getParcelableExtra(Intent.EXTRA_INTENT);
+        assertEquals("org.example.browser",target.getComponent().getPackageName());
+        assertNull(chooser.getParcelableArrayExtra(Intent.EXTRA_INITIAL_INTENTS));
+    }
+
+    @Test public void aNewLinkInvalidatesThePreviousExternalConfirmation(){
+        host.onNewIntent(viewLink("https://t.me/addstickers/SomePack"));
+        AlertDialog confirm=ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(confirm);
+        host.onNewIntent(viewLink("https://t.me.fake/addstickers/SomePack"));
+        ShadowLooper.idleMainLooper();
+        assertFalse(confirm.isShowing());
+        confirm.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertNull(Shadow.<org.robolectric.shadows.ShadowActivity>extract(host).getNextStartedActivity());
+    }
+
     @Test public void menuOpensSavedMessagesAndRequiresTheSameProfile(){
         AlertDialog choices=menu();
         int index=option(choices,Texts.get(R.string.saved_title));

@@ -3,7 +3,15 @@ package io.rustics.gram;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.net.Uri;
+import android.os.Build;
 import android.os.PersistableBundle;
+import java.util.ArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -26,6 +34,59 @@ final class MessageLinks {
         return null;
     }
     static boolean supported(String url) { return canonical(url)!=null; }
+    // The simple glob available on Android 6 cannot distinguish every post
+    // from a sticker pack or a post with extra parameters.
+    static boolean external(String url) {
+        if(url==null || url.length()>2048 || !url.matches("[!-~]+") || url.indexOf('\\')>=0)return false;
+        if(url.startsWith("https://t.me/"))return Uri.parse(url).getPathSegments().size()>=2;
+        if(!url.startsWith("tg:"))return false;
+        String ssp=Uri.parse(url).getEncodedSchemeSpecificPart();
+        if(ssp==null)return false;
+        if(ssp.startsWith("//"))ssp=ssp.substring(2);
+        return ((ssp.startsWith("resolve?domain=") || ssp.startsWith("privatepost?channel="))
+                && ssp.contains("&post="))
+                || (ssp.startsWith("resolve?post=") && ssp.contains("&domain="))
+                || (ssp.startsWith("privatepost?post=") && ssp.contains("&channel="));
+    }
+
+    void offerExternal(String url){
+        AlertDialog confirm=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ml_external))
+            .setMessage(url).setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton(Texts.get(R.string.ui_open),(d,i)->{
+                if(dialog==d && !host.isFinishing() && !host.isDestroyed())openExternal(url);
+            }).create();
+        dialog=confirm;
+        confirm.setOnDismissListener(d->{if(dialog==d)dialog=null;});
+        confirm.show();
+    }
+
+    boolean openExternal(String url){
+        if(!external(url))return false;
+        // Never forward the sender's Intent, flags, ClipData or extras.
+        Intent view=new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
+        try {
+            Intent chooser;
+            if(Build.VERSION.SDK_INT>=24){
+                chooser=Intent.createChooser(view,null).putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,
+                    new ComponentName[]{new ComponentName(host,MainActivity.class)});
+            }else{
+                ArrayList<Intent> handlers=new ArrayList<>();
+                for(ResolveInfo info:host.getPackageManager().queryIntentActivities(view,PackageManager.MATCH_DEFAULT_ONLY)){
+                    ActivityInfo app=info.activityInfo;
+                    if(app!=null && app.exported && app.enabled && !host.getPackageName().equals(app.packageName))
+                        handlers.add(new Intent(view).setClassName(app.packageName,app.name));
+                }
+                if(handlers.isEmpty())throw new android.content.ActivityNotFoundException();
+                chooser=Intent.createChooser(handlers.remove(0),null);
+                if(!handlers.isEmpty())chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS,handlers.toArray(new Intent[0]));
+            }
+            host.startActivity(chooser);
+            return true;
+        }catch(android.content.ActivityNotFoundException | SecurityException unavailable){
+            host.notice(Texts.get(R.string.ui_no_app_found_to_open_the_link));
+            return false;
+        }
+    }
     private static final AtomicLong REQUESTS=new AtomicLong();
     private final MainActivity host;
     private long request, chat, message, generation, token;
@@ -114,7 +175,7 @@ final class MessageLinks {
                         }
                     }).create();
             dialog.setOnDismissListener(d->{
-                dialog=null;
+                if(dialog==d)dialog=null;
                 if(request==expected && !visiting)close();
             });
             dialog.show();

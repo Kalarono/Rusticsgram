@@ -159,9 +159,11 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     private void receiveMessageLink(Intent intent){
         if(!Intent.ACTION_VIEW.equals(intent.getAction()))return;
+        messageLinks.close();
         incomingMessage=null;
         String link=intent.getDataString();
         if(link==null || !MessageLinks.supported(link)){
+            if(MessageLinks.external(link)){messageLinks.offerExternal(link);return;}
             notice(Texts.get(R.string.ui_link_not_supported));
             return;
         }
@@ -1018,6 +1020,7 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     boolean openUrl(String link){
         if(messageLinks.open(link))return true;
+        if(MessageLinks.external(link))return messageLinks.openExternal(link);
         Uri uri=Uri.parse(link);
         if(!"https".equalsIgnoreCase(uri.getScheme()) && !"tg".equalsIgnoreCase(uri.getScheme())){notice(Texts.get(R.string.ui_link_not_supported));return false;}
         try {startActivity(new Intent(Intent.ACTION_VIEW,uri).addCategory(Intent.CATEGORY_BROWSABLE));return true;}
