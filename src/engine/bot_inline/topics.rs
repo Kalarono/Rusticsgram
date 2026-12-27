@@ -20,30 +20,22 @@ fn topic_info(u: &V, chat: i64) -> Option<(i64, String)> {
 
 impl Session {
     pub(super) fn target_group(&mut self, e: &mut Engine, u: &V) -> Checked {
-        if ty(u) != "supergroup"
-            || n(&u["id"]) != self.group
-            || u["is_channel"] != false
-            || !u["is_forum"].is_boolean()
-            || u["is_direct_messages_group"] == true
-            || n(&u["paid_message_star_count"]) != 0
-            || !matches!(
-                ty(&u["status"]),
-                "chatMemberStatusMember"
-                    | "chatMemberStatusAdministrator"
-                    | "chatMemberStatusCreator"
-                    | "chatMemberStatusRestricted"
-            )
-            || (ty(&u["status"]) == "chatMemberStatusRestricted"
-                && u["status"]["is_member"] != true)
-            || (ty(&u["status"]) == "chatMemberStatusCreator" && u["status"]["is_member"] != true)
-        {
+        let latest = self.group_update.take();
+        self.membership(latest.as_ref().unwrap_or(u), self.target != self.chat)?;
+        if self.group > 0 {
+            self.target_forum = Some(latest.as_ref().unwrap_or(u)["is_forum"] == true);
+        }
+        if !self.elevated && !self.permissions.as_ref().is_some_and(|p| self.permits(p)) {
             return Err(forbidden());
         }
-        if u["is_forum"] == true {
+        if self.target != self.chat
+            && self.group > 0
+            && latest.as_ref().unwrap_or(u)["is_forum"] == true
+        {
             self.topic_list(e);
             Ok(())
         } else {
-            self.review(e, "group")
+            self.review(e, self.kind)
         }
     }
 

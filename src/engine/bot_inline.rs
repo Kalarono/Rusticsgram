@@ -28,6 +28,7 @@ enum Step {
     ChooseTopic,
     ChosenTopic,
     Recipient,
+    RecipientPermission,
     Review,
     Query,
     Results,
@@ -70,6 +71,12 @@ pub(super) struct Session {
     kind: &'static str,
     group: i64,
     elevated: bool,
+    permissions: Option<V>,
+    group_update: Option<V>,
+    recipient_update: Option<V>,
+    recipient_privacy: Option<(bool, bool, bool)>,
+    target_forum: Option<bool>,
+    group_checked: bool,
     offsets: Vec<String>,
     pages: Vec<Vec<Selection>>,
     selection: Option<Selection>,
@@ -120,6 +127,12 @@ impl Session {
         e.bot_inline_serial = e.bot_inline_serial.wrapping_add(1).max(1);
         self.ticket = e.bot_inline_serial;
         self.step = step;
+        if step == Step::Target {
+            self.permissions = None;
+        }
+        if matches!(step, Step::Group | Step::TargetGroup) {
+            self.group_update = None;
+        }
         request["@extra"] = json!(["botInline", self.ticket]);
         e.send(request);
     }
@@ -304,7 +317,8 @@ impl Engine {
                 | Step::Bot
                 | Step::Target
                 | Step::TargetGroup
-                | Step::Recipient => flow.resolve(self, u),
+                | Step::Recipient
+                | Step::RecipientPermission => flow.resolve(self, u),
                 Step::TopicList | Step::ChosenTopic => flow.topic_response(self, u),
                 _ => flow.send_response(self, u),
             }

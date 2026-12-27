@@ -74,6 +74,16 @@ fn bot() -> V {
     json!({"@type":"user","id":91,"usernames":{"active_usernames":["picbot","other"]},
         "type":{"@type":"userTypeBot","is_inline":true,"need_location":true}})
 }
+fn allow_recipient(e: &mut Engine, id: i64) {
+    let req = reply(
+        e,
+        "canSendMessageToUser",
+        json!({"@type":"canSendMessageToUserResultOk"}),
+    );
+    assert_eq!(req["user_id"], id);
+    assert_eq!(req["only_local"], false);
+}
+
 fn review(e: &mut Engine) -> V {
     e.command(&prepare(e));
     assert_eq!(
@@ -83,6 +93,7 @@ fn review(e: &mut Engine) -> V {
     assert_eq!(reply(e, "getUser", bot())["user_id"], 91);
     assert_eq!(reply(e, "getChat", direct(77))["chat_id"], 77);
     assert_eq!(reply(e, "getUser", user(77))["user_id"], 77);
+    allow_recipient(e, 77);
     event(e, "review")
 }
 fn query(e: &mut Engine) {
@@ -265,6 +276,7 @@ fn switch_inline_respects_the_message_sender_and_the_chosen_chat_filter() {
         assert_eq!(reply(&mut e, "getUser", bot())["user_id"], 91);
         assert_eq!(reply(&mut e, "getChat", direct(55))["chat_id"], 55);
         reply(&mut e, "getUser", recipient.clone());
+        allow_recipient(&mut e, 55);
         if ty(&recipient["type"]) == "userTypeBot" {
             event(&mut e, "error");
             query(&mut e);
@@ -615,6 +627,7 @@ fn choose_a_different_destination_from_a_read_only_chat_but_never_a_protected_bu
             reply(&mut e, "getUser", bot());
             reply(&mut e, "getChat", direct(55));
             reply(&mut e, "getUser", user(55));
+            allow_recipient(&mut e, 55);
             assert_eq!(event(&mut e, "review")["target"], 55);
         }
         no_request(&e);
@@ -628,11 +641,11 @@ fn choose_a_different_destination_from_a_read_only_chat_but_never_a_protected_bu
     }
 }
 
-fn chosen_forum() -> Engine {
+fn chosen_chat(chat: V) -> Engine {
     let mut e = room();
     let (mut cmd, mut m) = switch_source(&mut e, true);
     m["reply_markup"]["rows"][0][0]["type"]["target_chat"]["types"] =
-        json!({"@type":"targetChatTypes","allow_group_chats":true});
+        json!({"@type":"targetChatTypes","allow_group_chats":true,"allow_channel_chats":true});
     post(&mut e, m);
     cmd["source"]["button"] = e.history.rows[&42]["inlineKeyboard"][0][0].clone();
     let mut dest = e.chats[&77].clone();
@@ -647,18 +660,23 @@ fn chosen_forum() -> Engine {
         m["via_bot_user_id"] = json!(91);
         m["reply_markup"] = json!({"@type":"replyMarkupInlineKeyboard","rows":[[
             {"text":"Find","type":{"@type":"inlineKeyboardButtonTypeSwitchInline","query":"new",
-            "target_chat":{"@type":"targetChatChosen","types":{"@type":"targetChatTypes","allow_group_chats":true}}}}
+            "target_chat":{"@type":"targetChatChosen","types":{"@type":"targetChatTypes","allow_group_chats":true,"allow_channel_chats":true}}}}
         ]]});
         m
     });
     reply(&mut e, "getUser", bot());
-    reply(
-        &mut e,
-        "getChat",
-        json!({"@type":"chat","id":55,"title":"Чат 55","view_as_topics":false,
-        "type":{"@type":"chatTypeSupergroup","supergroup_id":42,"is_channel":false},"permissions":rights()}),
-    );
+    reply(&mut e, "getChat", chat);
     e
+}
+
+fn chosen_group_chat(channel: bool, permissions: V) -> V {
+    json!({"@type":"chat","id":55,"title":"Чат 55","view_as_topics":false,
+        "type":{"@type":"chatTypeSupergroup","supergroup_id":42,"is_channel":channel},
+        "permissions":permissions})
+}
+
+fn chosen_forum() -> Engine {
+    chosen_chat(chosen_group_chat(false, rights()))
 }
 
 #[test]
@@ -771,7 +789,7 @@ fn chosen_forum_sends_only_to_the_confirmed_unchanged_topic() {
             m["via_bot_user_id"] = json!(91);
             m["reply_markup"] = json!({"@type":"replyMarkupInlineKeyboard","rows":[[
                 {"text":"Find","type":{"@type":"inlineKeyboardButtonTypeSwitchInline","query":"new",
-                "target_chat":{"@type":"targetChatChosen","types":{"@type":"targetChatTypes","allow_group_chats":true}}}}
+                "target_chat":{"@type":"targetChatChosen","types":{"@type":"targetChatTypes","allow_group_chats":true,"allow_channel_chats":true}}}}
             ]]});
             m
         });
@@ -808,4 +826,191 @@ fn chosen_forum_sends_only_to_the_confirmed_unchanged_topic() {
         }
         no_request(&e);
     }
+}
+
+#[test]
+fn chosen_forum_rejects_restricted_members_without_inline_permission_before_review() {
+    let mut e = chosen_forum();
+    reply(
+        &mut e,
+        "getSupergroup",
+        json!({"@type":"supergroup","id":42,"is_channel":false,"is_forum":true,
+            "status":{"@type":"chatMemberStatusRestricted","is_member":true,
+                "permissions":{"can_send_basic_messages":true,"can_send_other_messages":false}}}),
+    );
+    event(&mut e, "error");
+    query(&mut e);
+    no_request(&e);
+}
+
+#[test]
+fn chosen_groups_require_inline_permission_before_review_without_requiring_text() {
+    for basic in [true, false] {
+        for allowed in [true, false] {
+            let permissions = json!({"can_send_basic_messages":false,
+                "can_send_other_messages":allowed,"can_send_photos":true});
+            let mut chat = chosen_group_chat(false, permissions);
+            if basic {
+                chat["type"] = json!({"@type":"chatTypeBasicGroup","basic_group_id":42});
+            }
+            let mut e = chosen_chat(chat);
+            let group = if basic {
+                json!({"@type":"basicGroup","id":42,"is_active":true,
+                    "status":{"@type":"chatMemberStatusMember"}})
+            } else {
+                json!({"@type":"supergroup","id":42,"is_channel":false,"is_forum":false,
+                    "status":{"@type":"chatMemberStatusMember"}})
+            };
+            reply(
+                &mut e,
+                if basic {
+                    "getBasicGroup"
+                } else {
+                    "getSupergroup"
+                },
+                group,
+            );
+            event(&mut e, if allowed { "review" } else { "error" });
+            query(&mut e);
+            if allowed {
+                assert_eq!(take(&mut e, "getInlineQueryResults")["chat_id"], 55);
+            }
+            no_request(&e);
+        }
+    }
+}
+
+#[test]
+fn chosen_channels_require_post_rights_and_reject_paid_messages_before_review() {
+    for (post_right, paid, allowed) in [(true, 0, true), (false, 0, false), (true, 5, false)] {
+        let mut e = chosen_chat(chosen_group_chat(true, rights()));
+        reply(
+            &mut e,
+            "getSupergroup",
+            json!({"@type":"supergroup","id":42,
+            "is_channel":true,"is_forum":false,"paid_message_star_count":paid,
+            "status":{"@type":"chatMemberStatusAdministrator","rights":{"can_post_messages":post_right}}}),
+        );
+        event(&mut e, if allowed { "review" } else { "error" });
+        query(&mut e);
+        if allowed {
+            assert_eq!(take(&mut e, "getInlineQueryResults")["chat_id"], 55);
+        }
+        no_request(&e);
+    }
+}
+
+#[test]
+fn permission_and_membership_updates_supersede_late_group_replies() {
+    for update in [
+        json!({"@type":"updateChatPermissions","chat_id":55,"permissions":{"can_send_basic_messages":true,"can_send_other_messages":false}}),
+        json!({"@type":"updateSupergroup","supergroup":{"@type":"supergroup","id":42,"is_channel":false,
+            "is_forum":false,"status":{"@type":"chatMemberStatusBanned"}}}),
+    ] {
+        let mut e = chosen_chat(chosen_group_chat(false, rights()));
+        let ticket = take(&mut e, "getSupergroup")["@extra"].clone();
+        e.update(&update);
+        e.update(
+            &json!({"@type":"supergroup","id":42,"is_channel":false,"is_forum":false,
+            "status":{"@type":"chatMemberStatusMember"},"@extra":ticket}),
+        );
+        event(&mut e, "error");
+        query(&mut e);
+        no_request(&e);
+        assert!(!e.flush().iter().any(|v| v["stage"] == "review"));
+    }
+}
+
+#[test]
+fn personal_restrictions_and_paid_recipients_are_checked_before_review() {
+    for result in [
+        json!({"@type":"canSendMessageToUserResultUserHasPaidMessages","outgoing_paid_message_star_count":4}),
+        json!({"@type":"canSendMessageToUserResultUserRestrictsNewChats"}),
+        json!({"@type":"canSendMessageToUserResultUserIsDeleted"}),
+    ] {
+        let mut e = room();
+        e.command(&prepare(&e));
+        reply(&mut e, "searchPublicChat", direct(91));
+        reply(&mut e, "getUser", bot());
+        reply(&mut e, "getChat", direct(77));
+        reply(&mut e, "getUser", user(77));
+        query(&mut e);
+        let req = reply(&mut e, "canSendMessageToUser", result);
+        assert_eq!(req["only_local"], false);
+        event(&mut e, "error");
+        query(&mut e);
+        no_request(&e);
+    }
+}
+
+#[test]
+fn recipient_updates_and_permission_revocation_cancel_late_responses() {
+    let mut e = room();
+    e.command(&prepare(&e));
+    reply(&mut e, "searchPublicChat", direct(91));
+    reply(&mut e, "getUser", bot());
+    reply(&mut e, "getChat", direct(77));
+    let ticket = take(&mut e, "getUser")["@extra"].clone();
+    e.update(&json!({"@type":"updateUser","user":{"@type":"user","id":77,
+        "type":{"@type":"userTypeDeleted"}}}));
+    event(&mut e, "error");
+    let mut stale = user(77);
+    stale["@extra"] = ticket;
+    e.update(&stale);
+    no_request(&e);
+    let mut e = room();
+    review(&mut e);
+    e.update(&json!({"@type":"updateChatPermissions","chat_id":77,
+        "permissions":{"can_send_basic_messages":true,"can_send_other_messages":false}}));
+    event(&mut e, "error");
+    query(&mut e);
+    no_request(&e);
+}
+
+#[test]
+fn paid_recipient_update_cancels_review_and_ignores_late_results() {
+    let mut e = room();
+    review(&mut e);
+    query(&mut e);
+    let ticket = take(&mut e, "getInlineQueryResults")["@extra"].clone();
+    e.update(&json!({"@type":"updateUserFullInfo","user_id":77,
+        "user_full_info":{"outgoing_paid_message_star_count":4}}));
+    event(&mut e, "error");
+    let mut response = page("12", "");
+    response["@extra"] = ticket;
+    e.update(&response);
+    assert!(!e.flush().iter().any(|v| v["stage"] == "results"));
+    no_request(&e);
+}
+
+#[test]
+fn a_chosen_forum_that_changes_while_topics_load_cannot_be_searched() {
+    let mut e = chosen_forum();
+    reply(
+        &mut e,
+        "getSupergroup",
+        json!({"@type":"supergroup","id":42,
+        "is_channel":false,"is_forum":true,"status":{"@type":"chatMemberStatusMember"}}),
+    );
+    let ticket = take(&mut e, "getForumTopics")["@extra"].clone();
+    e.update(
+        &json!({"@type":"updateSupergroup","supergroup":{"@type":"supergroup",
+        "id":42,"is_channel":false,"is_forum":false,"status":{"@type":"chatMemberStatusMember"}}}),
+    );
+    event(&mut e, "error");
+    e.update(&json!({"@type":"forumTopics","topics":[],"@extra":ticket}));
+    query(&mut e);
+    no_request(&e);
+}
+
+#[test]
+fn a_new_personal_restriction_invalidates_the_previous_permission_check() {
+    let mut e = room();
+    review(&mut e);
+    let mut restricted = user(77);
+    restricted["restricts_new_chats"] = json!(true);
+    e.update(&json!({"@type":"updateUser","user":restricted}));
+    event(&mut e, "error");
+    query(&mut e);
+    no_request(&e);
 }

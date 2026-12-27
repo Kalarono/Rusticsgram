@@ -85,12 +85,12 @@ impl Session {
         );
     }
 
-    fn permits(&self, p: &V) -> bool {
+    pub(super) fn permits(&self, p: &V) -> bool {
         p["can_send_other_messages"] == true
             && self
                 .selection
                 .as_ref()
-                .is_some_and(|item| item.permission.is_none_or(|key| p[key] == true))
+                .is_none_or(|item| item.permission.is_none_or(|key| p[key] == true))
     }
 
     // An unsolicited update can supersede an earlier getChat/getUser reply
@@ -130,31 +130,18 @@ impl Session {
         {
             return Err(draft());
         }
-        if self.target != self.chat
-            && self.destination_topic_id > 0
-            && ty(u) == "updateSupergroup"
-            && n(&u["supergroup"]["id"]) == self.group
-            && (u["supergroup"]["is_forum"] != true
-                || !matches!(
-                    ty(&u["supergroup"]["status"]),
-                    "chatMemberStatusMember"
-                        | "chatMemberStatusAdministrator"
-                        | "chatMemberStatusCreator"
-                        | "chatMemberStatusRestricted"
-                )
-                || (ty(&u["supergroup"]["status"]) == "chatMemberStatusRestricted"
-                    && u["supergroup"]["status"]["is_member"] != true))
-        {
-            return Err(forbidden());
-        }
-        if self.selection.is_none() {
-            return Ok(());
-        }
         match ty(u) {
-            "updateChatPermissions"
-                if target && !self.elevated && !self.permits(&u["permissions"]) =>
-            {
-                Err(forbidden())
+            "updateChatPermissions" if target => {
+                self.permissions = Some(u["permissions"].clone());
+                if !self.elevated
+                    && !self.kind.is_empty()
+                    && self.kind != "channel"
+                    && !self.permits(&u["permissions"])
+                    && (self.group_checked || self.group == 0 || self.target == self.chat)
+                {
+                    return Err(forbidden());
+                }
+                Ok(())
             }
             "updateChatDraftMessage" | "updateForumTopic"
                 if target
@@ -165,38 +152,52 @@ impl Session {
                 Err(draft())
             }
             "updateChatMessageSender" if target => Err(unavailable()),
-            "updateUser"
-                if n(&user["id"]) == self.target
-                    && self.target != self.owner
-                    && (n(&user["paid_message_star_count"]) != 0
-                        || !matches!(
-                            (self.kind, ty(&user["type"])),
-                            ("user", "userTypeRegular") | ("bot", "userTypeBot")
-                        )) =>
+            "updateUserFullInfo"
+                if n(&u["user_id"]) == self.target
+                    && n(&u["user_full_info"]["outgoing_paid_message_star_count"]) != 0 =>
             {
                 Err(forbidden())
             }
-            "updateForumTopicInfo"
-                if self.destination_topic() != 0
-                    && n(&info["chat_id"]) == self.target
-                    && n(&info["forum_topic_id"]) == self.destination_topic()
-                    && (info["is_closed"] == true || info["is_hidden"] == true) =>
-            {
-                Err(forbidden())
+            "updateUser" if n(&user["id"]) == self.target && self.target != self.owner => {
+                let valid_type = match self.kind {
+                    "user" => ty(&user["type"]) == "userTypeRegular",
+                    "bot" => ty(&user["type"]) == "userTypeBot",
+                    "" => matches!(ty(&user["type"]), "userTypeRegular" | "userTypeBot"),
+                    _ => false,
+                };
+                if n(&user["paid_message_star_count"]) != 0 || !valid_type {
+                    return Err(forbidden());
+                }
+                let privacy = Self::recipient_privacy(user);
+                if self
+                    .recipient_privacy
+                    .is_some_and(|previous| (previous.0 || privacy.0) && previous != privacy)
+                {
+                    return Err(forbidden());
+                }
+                self.recipient_update = Some(user.clone());
+                Ok(())
             }
             "updateBasicGroup" | "updateSupergroup" if self.group != 0 => {
-                let g = if self.group > 0 {
+                let g = if ty(u) == "updateSupergroup" {
                     &u["supergroup"]
                 } else {
                     &u["basic_group"]
                 };
-                if n(&g["id"]) == self.group.abs() {
-                    let was_admin = self.elevated;
-                    self.elevated = false;
-                    self.membership(g)?;
-                    if was_admin && !self.elevated {
+                let correct_type = (self.group > 0) == (ty(u) == "updateSupergroup");
+                if correct_type && n(&g["id"]) == self.group.abs() {
+                    if self
+                        .target_forum
+                        .is_some_and(|forum| g["is_forum"] != forum)
+                    {
                         return Err(forbidden());
                     }
+                    self.membership(g, self.target != self.chat && self.destination_topic() == 0)?;
+                    if !self.elevated && !self.permissions.as_ref().is_some_and(|p| self.permits(p))
+                    {
+                        return Err(forbidden());
+                    }
+                    self.group_update = Some(g.clone());
                 }
                 Ok(())
             }
@@ -204,7 +205,7 @@ impl Session {
         }
     }
 
-    fn membership(&mut self, u: &V) -> Checked {
+    pub(super) fn membership(&mut self, u: &V, allow_unselected_forum: bool) -> Checked {
         self.elevated = false;
         let channel = self.kind == "channel";
         if self.group > 0 {
@@ -213,7 +214,9 @@ impl Session {
                 || u["is_channel"] != channel
                 || u["is_direct_messages_group"] == true
                 || n(&u["paid_message_star_count"]) != 0
-                || (u["is_forum"] == true) != (self.destination_topic() != 0)
+                || (!allow_unselected_forum
+                    && (u["is_forum"] == true) != (self.destination_topic() != 0))
+                || (allow_unselected_forum && !u["is_forum"].is_boolean())
             {
                 return Err(forbidden());
             }
@@ -240,6 +243,7 @@ impl Session {
                     && self.permits(&status["permissions"]) => {}
             _ => return Err(forbidden()),
         }
+        self.group_checked = true;
         Ok(())
     }
 
@@ -301,7 +305,8 @@ impl Session {
         match self.step {
             Step::Permission if ty(u) == "canSendMessageToUserResultOk" => self.last_check(e),
             Step::Group => {
-                self.membership(u)?;
+                let latest = self.group_update.take();
+                self.membership(latest.as_ref().unwrap_or(u), false)?;
                 self.last_check(e);
             }
             Step::FinalChat => return self.chat_check(e, u),

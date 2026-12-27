@@ -67,6 +67,12 @@ impl Session {
             kind: "",
             group: 0,
             elevated: false,
+            permissions: None,
+            group_update: None,
+            recipient_update: None,
+            recipient_privacy: None,
+            target_forum: None,
+            group_checked: false,
             offsets: Vec::new(),
             pages: Vec::new(),
             selection: None,
@@ -192,6 +198,12 @@ impl Session {
     }
 
     pub(super) fn review(&mut self, e: &mut Engine, kind: &'static str) -> Checked {
+        if !self.elevated
+            && kind != "channel"
+            && !self.permissions.as_ref().is_some_and(|p| self.permits(p))
+        {
+            return Err(forbidden());
+        }
         if let Some(source) = self
             .source
             .as_ref()
@@ -242,6 +254,9 @@ impl Session {
         if !self.target_chat(u) {
             return Err(unavailable());
         }
+        if self.permissions.is_none() {
+            self.permissions = Some(u["permissions"].clone());
+        }
         let kind = &u["type"];
         match ty(kind) {
             "chatTypePrivate"
@@ -249,6 +264,9 @@ impl Session {
                     && n(&kind["user_id"]) == self.target
                     && self.destination_topic() == 0 =>
             {
+                if !self.permissions.as_ref().is_some_and(|p| self.permits(p)) {
+                    return Err(forbidden());
+                }
                 if self.target == self.owner {
                     return self.review(e, "self");
                 }
@@ -258,44 +276,57 @@ impl Session {
             "chatTypeBasicGroup"
                 if n(&kind["basic_group_id"]) > 0 && self.destination_topic() == 0 =>
             {
+                self.kind = "group";
                 self.group = -n(&kind["basic_group_id"]);
-                self.review(e, "group")
+                if self.target == self.chat
+                    && self.permissions.as_ref().is_some_and(|p| self.permits(p))
+                {
+                    self.review(e, "group")
+                } else {
+                    self.request(
+                        e,
+                        Step::TargetGroup,
+                        json!({"@type":"getBasicGroup","basic_group_id":-self.group}),
+                    );
+                    Ok(())
+                }
             }
             "chatTypeSupergroup"
                 if n(&kind["supergroup_id"]) > 0 && kind["is_channel"].is_boolean() =>
             {
+                self.kind = if kind["is_channel"] == true {
+                    "channel"
+                } else {
+                    "group"
+                };
                 self.group = n(&kind["supergroup_id"]);
-                if self.target != self.chat && kind["is_channel"] == false {
-                    if self.source.as_ref().is_some_and(|source| {
-                        source["button"]["choose"] == true
-                            && source["button"]["types"]["allowGroupChats"] != true
-                    }) {
-                        return Err(tr!(
-                            "Бот не разрешает этот тип чата",
-                            "This bot does not allow this type of chat"
-                        ));
-                    }
-                    self.request(
-                        e,
-                        Step::TargetGroup,
-                        json!({"@type":"getSupergroup","supergroup_id":self.group}),
-                    );
-                    return Ok(());
+                if self.target == self.chat
+                    && (self.kind == "channel"
+                        || self.permissions.as_ref().is_some_and(|p| self.permits(p)))
+                {
+                    return self.review(e, self.kind);
                 }
-                self.review(
+                self.request(
                     e,
-                    if kind["is_channel"] == true {
-                        "channel"
-                    } else {
-                        "group"
-                    },
-                )
+                    Step::TargetGroup,
+                    json!({"@type":"getSupergroup","supergroup_id":self.group}),
+                );
+                Ok(())
             }
             _ => Err(unavailable()),
         }
     }
 
+    pub(super) fn recipient_privacy(u: &V) -> (bool, bool, bool) {
+        (
+            u["restricts_new_chats"] == true,
+            u["is_contact"] == true,
+            u["is_mutual_contact"] == true,
+        )
+    }
+
     pub(super) fn fetch_recipient(&mut self, e: &mut Engine) {
+        self.recipient_update = None;
         self.request(
             e,
             Step::Recipient,
@@ -304,6 +335,12 @@ impl Session {
     }
 
     pub(super) fn resolve(&mut self, e: &mut Engine, u: &V) -> Checked {
+        let latest = if self.step == Step::Recipient {
+            self.recipient_update.take()
+        } else {
+            None
+        };
+        let u = latest.as_ref().unwrap_or(u);
         match self.step {
             Step::Resolve
                 if ty(u) == "chat"
@@ -338,13 +375,22 @@ impl Session {
                     "userTypeBot" => "bot",
                     _ => return Err(unavailable()),
                 };
-                if self.selection.is_none() {
-                    return self.review(e, kind);
-                }
-                if kind != self.kind || n(&u["paid_message_star_count"]) != 0 {
+                if n(&u["paid_message_star_count"]) != 0
+                    || (self.selection.is_some() && kind != self.kind)
+                {
                     return Err(forbidden());
                 }
-                self.request(e,Step::Permission,json!({"@type":"canSendMessageToUser","user_id":self.target,"only_local":false}));
+                self.kind = kind;
+                self.recipient_privacy = Some(Self::recipient_privacy(u));
+                let step = if self.selection.is_some() {
+                    Step::Permission
+                } else {
+                    Step::RecipientPermission
+                };
+                self.request(e, step, json!({"@type":"canSendMessageToUser","user_id":self.target,"only_local":false}));
+            }
+            Step::RecipientPermission if ty(u) == "canSendMessageToUserResultOk" => {
+                return self.review(e, self.kind);
             }
             _ => return Err(unavailable()),
         }
