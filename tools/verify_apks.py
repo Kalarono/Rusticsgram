@@ -28,18 +28,27 @@ def run(name, *args):
 
 
 PAGE_SIZE = 16384
+ABI_ELF = {"armeabi-v7a": (1, 40), "arm64-v8a": (2, 183), "x86": (1, 3), "x86_64": (2, 62)}
+PAGE_SIZE_ABIS = {"arm64-v8a", "x86_64"}
+DEFAULT_ABIS = ("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
 
 
-def validate_elf(stream, size):
-    """Validate the ELF64 AArch64 load segments used on 16 KiB devices."""
-    header = stream.read(64)
-    if len(header) != 64 or header[:7] != b"\x7fELF\x02\x01\x01":
-        raise ValueError("expected a little-endian ELF64 header")
-    fields = struct.unpack("<16sHHIQQQIHHHHHH", header)
+def validate_elf(stream, size, abi="arm64-v8a"):
+    """Validate an ABI's little-endian shared object and 64-bit load alignment."""
+    try:
+        elf_class, expected_machine = ABI_ELF[abi]
+    except KeyError:
+        raise ValueError(f"unsupported ABI: {abi}") from None
+    is_64 = elf_class == 2
+    header_size, expected_phsize = (64, 56) if is_64 else (52, 32)
+    header = stream.read(header_size)
+    if len(header) != header_size or header[:7] != b"\x7fELF" + bytes((elf_class, 1, 1)):
+        raise ValueError(f"expected a little-endian ELF{elf_class * 32} header")
+    fields = struct.unpack("<16sHHIQQQIHHHHHH" if is_64 else "<16sHHIIIIIHHHHHH", header)
     _, kind, machine, version, _, phoff, _, _, ehsize, phsize, phnum, *_ = fields
-    if (kind, machine, version, ehsize, phsize) != (3, 183, 1, 64, 56):
-        raise ValueError("expected an AArch64 shared object with valid program headers")
-    if not 0 < phnum < 0xffff or phoff < 64 or phoff + phnum * phsize > size:
+    if (kind, machine, version, ehsize, phsize) != (3, expected_machine, 1, header_size, expected_phsize):
+        raise ValueError(f"expected an {abi} shared object with valid program headers")
+    if not 0 < phnum < 0xffff or phoff < header_size or phoff + phnum * phsize > size:
         raise ValueError("invalid or truncated program header table")
     stream.seek(phoff)
     loads = 0
@@ -47,13 +56,18 @@ def validate_elf(stream, size):
         entry = stream.read(phsize)
         if len(entry) != phsize:
             raise ValueError("truncated program header")
-        kind, _, offset, address, _, filesz, memsz, align = struct.unpack("<IIQQQQQQ", entry)
+        if is_64:
+            kind, _, offset, address, _, filesz, memsz, align = struct.unpack("<IIQQQQQQ", entry)
+        else:
+            kind, offset, address, _, filesz, memsz, _, align = struct.unpack("<IIIIIIII", entry)
         if kind != 1:  # PT_LOAD
             continue
         loads += 1
-        if filesz > memsz or offset + filesz > size or address + memsz > 1 << 64:
+        if filesz > memsz or offset + filesz > size or address + memsz > 1 << (64 if is_64 else 32):
             raise ValueError("invalid PT_LOAD file range")
-        if align < PAGE_SIZE or align & (align - 1) or (address - offset) % align:
+        if align and (align & (align - 1) or (address - offset) % align):
+            raise ValueError("PT_LOAD has invalid power-of-two alignment or incongruent offset/address")
+        if abi in PAGE_SIZE_ABIS and align < PAGE_SIZE:
             raise ValueError("PT_LOAD requires power-of-two alignment >= 16 KiB and congruent offset/address")
     if not loads:
         raise ValueError("no PT_LOAD segments")
@@ -89,15 +103,13 @@ def verify_native_pages(archive, abi):
             if info.filename in seen:
                 raise ValueError("duplicate library entry")
             seen.add(info.filename)
-            if abi != "arm64-v8a":
-                continue
-            if info.compress_type == zipfile.ZIP_STORED:
+            if abi in PAGE_SIZE_ABIS and info.compress_type == zipfile.ZIP_STORED:
                 if stored_data_offset(archive, info) % PAGE_SIZE:
                     raise ValueError("uncompressed library is not ZIP-aligned to 16 KiB")
-            elif info.compress_type != zipfile.ZIP_DEFLATED:
+            elif info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
                 raise ValueError("unsupported ZIP compression")
             with archive.open(info) as stream:
-                validate_elf(stream, info.file_size)
+                validate_elf(stream, info.file_size, abi)
         except (ValueError, OSError, EOFError, RuntimeError, zipfile.BadZipFile, struct.error, zlib.error) as error:
             raise ValueError(f"{info.filename}: {error}") from error
 
@@ -165,9 +177,10 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--release", action="store_true")
-    parser.add_argument("abis", nargs="*")
+    parser.add_argument("abis", nargs="*", help=argparse.SUPPRESS)
+    parser.add_argument("--abis", dest="selected_abis", nargs="+")
     options = parser.parse_args()
-    abis = options.abis or ["arm64-v8a", "armeabi-v7a"]
+    abis = options.selected_abis or options.abis or DEFAULT_ABIS
     build_type = "release" if options.release else "preview"
     signatures = {verify(flavor, abi, build_type) for abi in abis for flavor in ["lite", "calls"]}
     if len(signatures) != 1:

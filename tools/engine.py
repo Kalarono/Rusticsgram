@@ -13,10 +13,14 @@ TAG = "tdlib-1.8.71-d18edaa2992e-mithka-93baff483f92-build-fd9a506cd6c4-v2"
 RELEASE = "https://github.com/iebb/mithka-tdjson/releases/download/" + TAG
 # Independent source builds, pinned separately from the Mithka release.
 SOURCE_HASHES = {
+    "x86": "1c2a912c93fa921f09f2ac12e789a1c5ed7b64018c0550d4bb86384b2665d7e8",
     "arm64-v8a": "3ba020bd1b601b30a1dad62bc10d32b9076456e202e3c17135458687a27fd154",
     "armeabi-v7a": "f10d916f10053fc781e5c6d2f47276e2417bfe3c4c41f2d78d66e3cb7518f6c2",
 }
 TARGETS = {
+    "x86": ("i686-linux-android",
+            "8e51ebfaf507efc33b9ade18cd786127b8bde0ca54532aca1f526e1726d2f6d8",
+            SOURCE_HASHES["x86"]),
     "arm64-v8a": ("aarch64-linux-android",
                   "83e84b8c65fe194bc4554ef8ffd8bf25c069b7525fe9f7d2857b7af21fd87c9c",
                   "5569576c5eaeb2385191405169f57742e071c51d2c4b3273e2ba7d6611e3692b"),
@@ -55,12 +59,18 @@ def tdlib(abi, dest):
     _, archive_hash, so_hash = TARGETS[abi]
     if dest.exists() and digest(dest.read_bytes()) == so_hash:
         return
-    with urllib.request.urlopen(f"{RELEASE}/tdjson-android-{abi}.zip", timeout=90) as response:
+    # The upstream release omits 32-bit Intel. Our pinned source build has a flat archive.
+    base = ("https://github.com/artkovalsky/Rusticsgram/releases/download/v0.5.0-alpha.6"
+            if abi == "x86" else RELEASE)
+    filename = f"tdjson-android-{abi}.zip"
+    local = Path(__file__).resolve().parents[1] / "build/release-0.5.0-alpha.6" / filename
+    with (local.open("rb") if abi == "x86" and local.is_file()
+          else urllib.request.urlopen(f"{base}/{filename}", timeout=90)) as response:
         archive = response.read(16 * 1024 * 1024)
     if digest(archive) != archive_hash:
         raise ValueError(f"TDLib archive hash mismatch for {abi}")
     with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
-        so = bundle.read(f"{abi}/libtdjson.so")
+        so = bundle.read("libtdjson.so" if abi == "x86" else f"{abi}/libtdjson.so")
     if digest(so) != so_hash:
         raise ValueError(f"TDLib library hash mismatch for {abi}")
     dest.parent.mkdir(parents=True, exist_ok=True)

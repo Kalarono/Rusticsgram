@@ -4,7 +4,6 @@ import hashlib
 import os
 from pathlib import Path
 import re
-import struct
 import subprocess
 import tempfile
 
@@ -15,7 +14,7 @@ NDK = "29.0.14206865"
 TD = "d18edaa2992e9caf2968d44b5fb8bec52ebd1e66"
 VERSION = "1.8.71"
 OPENSSL = "3.5.10"
-ARCHES = {"arm64-v8a": "android-arm64", "armeabi-v7a": "android-arm"}
+ARCHES = {"arm64-v8a": "android-arm64", "armeabi-v7a": "android-arm", "x86": "android-x86"}
 SOURCES = {
     "td": (f"https://codeload.github.com/tdlib/td/tar.gz/{TD}",
            "8b3e5b7f2c81dd2f9db7d57fa4b0ce33f7d5f91311cb3bdaab72875c1c802781"),
@@ -52,12 +51,7 @@ def sources(directory):
 
 def verify(so, abi, tools):
     with so.open("rb") as stream:
-        if abi == "arm64-v8a":
-            validate_elf(stream, so.stat().st_size)
-        else:
-            header = stream.read(20)
-            if header[:7] != b"\x7fELF\x01\x01\x01" or struct.unpack_from("<HH", header, 16) != (3, 40):
-                raise ValueError("Expected an ARM32 shared library")
+        validate_elf(stream, so.stat().st_size, abi)
     dynamic = subprocess.check_output([tools / "llvm-readelf", "-d", so], text=True)
     dependencies = set(re.findall(r"NEEDED.*?\[(.*?)\]", dynamic))
     allowed = {"libc.so", "libm.so", "libz.so", "liblog.so", "libdl.so", "libandroid.so"}
