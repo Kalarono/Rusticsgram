@@ -5,6 +5,7 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
@@ -103,6 +104,16 @@ final class ForumTopics {
             }
         };
         list.setAdapter(adapter);
+        // The overflow button does not take focus away from the list row.
+        list.setOnKeyListener((view,code,event)->{
+            boolean menu=code==KeyEvent.KEYCODE_MENU && event.hasNoModifiers();
+            boolean shortcut=code==KeyEvent.KEYCODE_F10 && event.hasModifiers(KeyEvent.META_SHIFT_ON);
+            if(!menu && !shortcut)return false;
+            long id=list.getSelectedItemId();
+            if(!allowed("menu",id,generation))return false;
+            if(event.getAction()==KeyEvent.ACTION_DOWN && event.getRepeatCount()==0)topicMenu(id);
+            return true;
+        });
         list.setOnItemClickListener((parent,row,position,id)->{
             if(position<items.length() && host.showsForum(this)){
                 host.cmd("forumOpen","chat",chat,"generation",generation,"id",id,

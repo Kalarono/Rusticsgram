@@ -1,6 +1,7 @@
 package io.rustics.gram;
 
 import android.app.AlertDialog;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
@@ -27,7 +28,7 @@ import static org.junit.Assert.*;
 @Config(sdk=34,qualifiers="w320dp-h640dp-mdpi")
 public class ForumTopicsTest {
     public static class Host extends ScreenTest.OfflineActivity {
-        JSONObject command;
+        JSONObject command,opened;
         int sent;
         String notice;
         @Override void notice(String text){notice=text;}
@@ -35,7 +36,8 @@ public class ForumTopicsTest {
             if(name.equals("forumManage")){
                 command=obj(fields);
                 sent++;
-            }else super.cmd(name,fields);
+            }else if(name.equals("forumOpen"))opened=obj(fields);
+            else super.cmd(name,fields);
         }
     }
 
@@ -109,6 +111,42 @@ public class ForumTopicsTest {
             }
         }
         fail("Missing "+label);
+    }
+
+    private void key(ListView target,int code,int modifiers){
+        for(int action:new int[]{KeyEvent.ACTION_DOWN,KeyEvent.ACTION_UP})
+            target.dispatchKeyEvent(new KeyEvent(1,1,action,code,0,modifiers));
+        ShadowLooper.idleMainLooper();
+    }
+
+    @Test @Config(sdk={23,34}) public void keyboardManagesOnlyTheSelectedTopicAndEnterStillOpensIt(){
+        show(false,false,new JSONArray().put(obj("id",11,"title","Чтение"))
+                .put(obj("id",12,"title","Правка","canPin",true)));
+        ListView topics=list(host.getWindow().getDecorView());
+        ShadowLooper.idleMainLooper();
+        assertTrue(topics.requestFocusFromTouch());
+        topics.setSelection(0);
+        ShadowLooper.idleMainLooper();
+        key(topics,KeyEvent.KEYCODE_F10,KeyEvent.META_SHIFT_ON);
+        assertNull(dialog());
+        topics.setSelection(1);
+        ShadowLooper.idleMainLooper();
+        assertEquals(12,topics.getSelectedItemId());
+        key(topics,KeyEvent.KEYCODE_F10,0);
+        assertNull(dialog());
+        key(topics,KeyEvent.KEYCODE_F10,KeyEvent.META_SHIFT_ON);
+        assertNotNull(dialog());
+        assertEquals(1,dialog().getListView().getCount());
+        assertNull(host.opened);
+        choose("Закрепить");
+        assertEquals("pin",host.command.optString("action"));
+        assertEquals(12,host.command.optLong("id"));
+        key(topics,KeyEvent.KEYCODE_MENU,0);
+        assertTrue(dialog().isShowing());
+        dialog().dismiss();
+        key(topics,KeyEvent.KEYCODE_ENTER,0);
+        assertEquals(12,host.opened.optLong("id"));
+        assertEquals(1,host.sent);
     }
 
     @Test public void creatingTopicSendsScopedCommand(){
