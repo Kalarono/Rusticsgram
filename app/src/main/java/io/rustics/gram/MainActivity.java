@@ -31,6 +31,7 @@ public class MainActivity extends Activity implements Native.Listener {
     final SettingsTransfer transfer=new SettingsTransfer(this);
     final CrashReport crashReport=new CrashReport(this);
     final Devices devices=new Devices(this);
+    final Wallet wallet=new Wallet(this);
     final Privacy privacy=new Privacy(this);
     final OwnProfile ownProfile=new OwnProfile(this);
     final Saved saved=new Saved(this);
@@ -308,6 +309,7 @@ public class MainActivity extends Activity implements Native.Listener {
         if(!DeviceLock.enabled(this))super.onRestoreInstanceState(state);
     }
     @Override protected void onPause(){
+        wallet.close();
         calls.foreground(this,false);
         loginResumed=false;
         botLogin.close();
@@ -472,6 +474,7 @@ public class MainActivity extends Activity implements Native.Listener {
     }
 
     private void reset(String name,boolean secure){
+        wallet.close();
         botLogin.close();
         closeChatPane();
         microphoneRoom=null;
@@ -817,6 +820,13 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     boolean connectionScope(int slot,int epoch){
         return started && !isFinishing() && client!=null && client.currentConnection(slot,epoch);
+    }
+
+    boolean walletScreen(int slot,int epoch,long owner){
+        return owner>0 && currentUser==owner && connectionScope(slot,epoch) && loginResumed
+                && !isDestroyed() && deviceLock!=null && !deviceLock.locked()
+                && screen.equals("list") && conversation==null && forum==null && profile==null
+                && comments==null && community==null && globalSearch==null;
     }
     void proxy(){diagnostics.editProxy();}
     private void inbox(){
@@ -1355,6 +1365,7 @@ public class MainActivity extends Activity implements Native.Listener {
         if("failure".equals(e.optString("event")) || "initFailed".equals(e.optString("event")) ||
                 ("auth".equals(e.optString("event")) &&
                 !"Ready".equals(e.optString("stage")))){
+            wallet.close();
             if(conversation!=null)conversation.closeInline();
             botLogin.accountChanged();
             cache.close();
@@ -1381,6 +1392,7 @@ public class MainActivity extends Activity implements Native.Listener {
             case "notice":notice(e.optString("text"));break;
             case "me":
                 if(currentUser!=e.optLong("id")){
+                    wallet.close();
                     if(conversation!=null)conversation.closeInline();
                     botLogin.accountChanged();closeAccountSettings();
                 }
@@ -1395,6 +1407,7 @@ public class MainActivity extends Activity implements Native.Listener {
                 incomingShares.account(e.optLong("id"),currentName);
                 break;
             case "devices":devices.event(e);break;
+            case "wallet":wallet.event(e);break;
             case "saved":saved.event(e);break;
             case "messageLink":messageLinks.event(e);break;
             case "chatAlerts":chatAlerts.event(e);break;

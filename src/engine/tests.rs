@@ -545,6 +545,7 @@ mod resource_policy;
 mod secret_media;
 mod sign_in;
 mod transfers;
+mod wallet;
 
 fn active() -> Engine {
     let mut e = Engine::new(&json!({"dir":"account-1","api":42,"hash":"private","key":"key"}));

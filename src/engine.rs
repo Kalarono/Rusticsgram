@@ -58,6 +58,7 @@ mod tests;
 mod transfers;
 mod unread;
 mod updates;
+mod wallet;
 
 const EMOJI_LIMIT: i64 = 128 * 1024;
 const STICKER_LIMIT: i64 = 256 * 1024;
@@ -163,6 +164,7 @@ pub struct Engine {
     polls: polls::Polls,
     quick_reactions: quick_reaction::QuickReactions,
     paid_reactions: paid_reaction::PaidReactions,
+    wallet: wallet::Wallet,
     pin_serial: u64,
     pending_pins: HashMap<(i64, bool), u64>,
     selection: Option<selection::Selection>,
@@ -321,6 +323,7 @@ impl Engine {
         self.pending_pins.clear();
     }
     fn clear_panels(&mut self) {
+        self.clear_wallet();
         self.clear_chat_alerts();
         self.clear_message_links();
         self.clear_saved();
@@ -341,6 +344,7 @@ impl Engine {
     }
     fn authorize(&mut self, a: &V) {
         if ty(a).strip_prefix("authorizationState") != Some(self.auth.as_str()) {
+            self.clear_wallet();
             self.clear_own_profile();
             self.clear_privacy();
             self.clear_devices();
@@ -860,6 +864,10 @@ impl Engine {
         let id = n(&c["id"]);
         let value = s(&c["value"]);
         let cmd = s(&c["cmd"]);
+        if cmd.starts_with("wallet") {
+            self.wallet_command(c);
+            return;
+        }
         if cmd.starts_with("paidReaction") {
             self.paid_command(c);
             return;
