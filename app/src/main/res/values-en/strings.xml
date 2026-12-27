@@ -536,6 +536,7 @@
     <string name="ui_open_custom_emoji">"Open custom emoji"</string>
     <string name="ui_open_emoji">"Open emoji"</string>
     <string name="ui_open_link">"Open link?"</string>
+    <string name="ui_open_message">"Open message"</string>
     <string name="ui_open_map">"Open map"</string>
     <string name="ui_open_on_github">", open on GitHub"</string>
     <string name="ui_open_profile">"Open profile · "</string>

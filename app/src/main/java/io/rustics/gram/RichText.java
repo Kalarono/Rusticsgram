@@ -68,21 +68,62 @@ final class RichText {
             // The same foreground and underline spans style touch and accessibility links.
         }
 
+        boolean visible(Spanned text){
+            int start=text.getSpanStart(this),end=text.getSpanEnd(this);
+            return start>=0 && end>start && text.getSpans(start,end,Hidden.class).length==0;
+        }
+
         @Override public void onClick(View view){
             CharSequence value=((TextView)view).getText();
-            if(!(value instanceof Spanned))return;
-            Spanned text=(Spanned)value;
-            int start=text.getSpanStart(this),end=text.getSpanEnd(this);
-            if(start<0 || end<=start || text.getSpans(start,end,Hidden.class).length!=0)return;
+            if(!(value instanceof Spanned) || !visible((Spanned)value))return;
             new AlertDialog.Builder(view.getContext()).setTitle(Texts.get(R.string.ui_open_link))
                     .setMessage(url).setNegativeButton(android.R.string.cancel,null)
                     .setPositiveButton(Texts.get(R.string.ui_open),(dialog,which)->openWebUrl(view.getContext(),url)).show();
         }
     }
 
-    private static final View.AccessibilityDelegate SPOILERS=new View.AccessibilityDelegate(){
+    // TextViews inside ListView rows do not take keyboard focus. Offer the same
+    // confirmation for row activation and older accessibility services without
+    // ClickableSpan support. Never copy spans or concealed text into the menu.
+    static final class Links {
+        private final ArrayList<String> labels=new ArrayList<>();
+        private final ArrayList<Runnable> actions=new ArrayList<>();
+
+        void add(TextView view){
+            if(view==null || view.getVisibility()!=View.VISIBLE || !(view.getText() instanceof Spanned))return;
+            Spanned text=(Spanned)view.getText();
+            for(Link link:text.getSpans(0,text.length(),Link.class)){
+                if(!link.visible(text))continue;
+                labels.add(text.subSequence(text.getSpanStart(link),text.getSpanEnd(link)).toString());
+                actions.add(()->link.onClick(view));
+            }
+        }
+
+        boolean show(Context context,Runnable openItem){
+            if(actions.isEmpty())return false;
+            if(actions.size()==1 && openItem==null)actions.get(0).run();
+            else {
+                AlertDialog.Builder dialog=new AlertDialog.Builder(context).setTitle(Texts.get(R.string.ui_links))
+                        .setItems(labels.toArray(new String[0]),(d,index)->actions.get(index).run())
+                        .setNegativeButton(android.R.string.cancel,null);
+                if(openItem!=null)dialog.setNeutralButton(Texts.get(R.string.ui_open_message),(d,w)->openItem.run());
+                dialog.show();
+            }
+            return true;
+        }
+    }
+
+    private static final View.AccessibilityDelegate TEXT_ACTIONS=new View.AccessibilityDelegate(){
         @Override public void onInitializeAccessibilityNodeInfo(View host,AccessibilityNodeInfo info){
             super.onInitializeAccessibilityNodeInfo(host,info);
+            CharSequence value=((TextView)host).getText();
+            if(value instanceof Spanned){
+                Spanned text=(Spanned)value;
+                for(Link link:text.getSpans(0,text.length(),Link.class))if(link.visible(text)){
+                    info.addAction(new AccessibilityNodeInfo.AccessibilityAction(R.id.message_links,Texts.get(R.string.ui_links)));
+                    break;
+                }
+            }
             if(host.getContentDescription()==null)return;
             // A content description alone leaves the underlying characters in the node.
             info.setText(null);
@@ -92,6 +133,11 @@ final class RichText {
         }
 
         @Override public boolean performAccessibilityAction(View host,int action,android.os.Bundle args){
+            if(action==R.id.message_links){
+                Links links=new Links();
+                links.add((TextView)host);
+                return links.show(host.getContext(),null);
+            }
             if(action!=R.id.reveal_spoiler)return super.performAccessibilityAction(host,action,args);
             TextView view=(TextView)host;
             CharSequence value=view.getText();
@@ -111,7 +157,7 @@ final class RichText {
         if(view.getText()!=text)view.setText(text,TextView.BufferType.NORMAL);
         if(text.getSpans(0,text.length(),Hidden.class).length==0){
             view.setContentDescription(null);
-            view.setAccessibilityDelegate(null);
+            if(text.getSpans(0,text.length(),Link.class).length==0)view.setAccessibilityDelegate(null);
         }
         view.invalidate();
         view.requestLayout();
@@ -250,10 +296,15 @@ final class RichText {
             }
             result.put(Native.obj("offset",from-start,"length",to-from,"type",type));
         }
-        return Native.obj("text",value.substring(start,end),"entities",result);
+        return Native.obj("text",value.substring(start,end),"entities",result,
+                "timed",item.optBoolean("timed"),"ephemeral",item.optBoolean("ephemeral"));
     }
 
     static void bind(TextView view, JSONObject item, Ui ui) {
+        bind(view,item,ui,true);
+    }
+
+    static void bind(TextView view, JSONObject item, Ui ui,boolean allowLinks) {
         String value = item == null ? "" : item.optString("text", "");
         SpannableString result = new SpannableString(value);
         JSONArray entities = item == null ? null : item.optJSONArray("entities");
@@ -289,7 +340,7 @@ final class RichText {
                 case "textEntityTypeTextUrl":
                     String url = "textEntityTypeUrl".equals(type.optString("@type"))
                             ? value.substring(start, end) : type.optString("url", "");
-                    if (safeUrl(url) && !item.optBoolean("timed") && !item.optBoolean("ephemeral")) {
+                    if (allowLinks && safeUrl(url) && !item.optBoolean("timed") && !item.optBoolean("ephemeral")) {
                         span(result, new Link(url), start, end);
                         if(ui!=null)span(result,new ForegroundColorSpan(ui.accent),start,end);
                         span(result, new UnderlineSpan(), start, end);
@@ -313,7 +364,8 @@ final class RichText {
             }
         }
         revealEmoji(view,result);
-        view.setAccessibilityDelegate(hidden.isEmpty()?null:SPOILERS);
+        boolean interactive=!hidden.isEmpty() || result.getSpans(0,result.length(),Link.class).length!=0;
+        view.setAccessibilityDelegate(interactive?TEXT_ACTIONS:null);
         view.setContentDescription(hidden.isEmpty()?null:Texts.get(R.string.ui_message_with_spoiler));
         // A static layout honors maxLines and ellipsizing for collapsed quotes.
         view.setText(result, TextView.BufferType.NORMAL);

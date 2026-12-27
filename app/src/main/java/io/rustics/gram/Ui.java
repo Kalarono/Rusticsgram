@@ -168,13 +168,27 @@ class Ui {
         OpenComments openReactions;
         InlineButtons.Press openInline;
         float tapX=-1,tapY=-1;
+        void bindInput(ListView list){
+            list.setOnTouchListener((v,e)->{captureTap(e);return false;});
+            // A scroll or a long press can leave touch coordinates behind.
+            list.setOnKeyListener((v,key,e)->{tapX=tapY=-1;return false;});
+        }
         void captureTap(android.view.MotionEvent e){
             if(e.getActionMasked()==android.view.MotionEvent.ACTION_UP){tapX=e.getRawX();tapY=e.getRawY();}
             else if(e.getActionMasked()==android.view.MotionEvent.ACTION_DOWN)tapX=tapY=-1;
         }
-        boolean tap(View row){
-            if(!(row.getTag() instanceof Holder) || tapX<0)return false;
+        boolean tap(View row){return tap(row,null);}
+        boolean tap(View row,Runnable openItem){
+            if(row==null || !(row.getTag() instanceof Holder))return false;
             Holder holder=(Holder)row.getTag();
+            if(tapX<0){
+                RichText.Links links=new RichText.Links();
+                if(holder.quoteBox!=null && holder.quoteBox.getVisibility()==View.VISIBLE)links.add(holder.quoteText);
+                links.add(holder.preview);
+                if(holder.richSegments!=null && holder.richSegments.getVisibility()==View.VISIBLE)
+                    for(TextView view:holder.richViews)links.add(view);
+                return links.show(ctx,openItem);
+            }
             float x=tapX,y=tapY;
             tapX=tapY=-1;
             if(holder.quoteBox!=null && holder.quoteBox.getVisibility()==View.VISIBLE &&
@@ -536,7 +550,7 @@ class Ui {
                     h.quoteText.setVisibility(hasQuote?View.VISIBLE:View.GONE);
                     if(hasQuote){
                         h.showQuote(h.quoteText,h.quoteToggle,-1);
-                        RichText.bind(h.quoteText,quote,Ui.this);
+                        RichText.bind(h.quoteText,quote,Ui.this,!item.optBoolean("timed") && !item.optBoolean("ephemeral"));
                     }else {
                         h.quoteText.setContentDescription(null);
                         h.quoteText.setText("");

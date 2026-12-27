@@ -78,7 +78,7 @@ final class Comments {
                     "row",row,"column",column,"button",button);
         };
         list.setAdapter(rows);
-        list.setOnTouchListener((v,e)->{rows.captureTap(e);return false;});
+        rows.bindInput(list);
         list.setOnItemClickListener((parent,view,pos,key)->rows.tap(view));
         list.setOnItemLongClickListener((parent,view,pos,key)->{
             JSONObject item=rows.getItem(pos-1);
