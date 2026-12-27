@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transfer_settings_title">Transfer settings</string>
+    <string name="transfer_settings_summary">Import and export interface settings and automatic download limits</string>
+    <string name="transfer_settings_export">Export</string>
+    <string name="transfer_settings_import">Import</string>
+    <string name="transfer_settings_apply">Apply</string>
+    <string name="transfer_settings_error">Could not transfer settings.</string>
+    <string name="transfer_settings_exported">Settings saved and verified.</string>
+    <string name="transfer_settings_stale">The profile changed. Retry the transfer.</string>
+    <string name="transfer_settings_profile_required">Sign in to import download limits.</string>
+    <string name="transfer_settings_call">End the call before importing settings.</string>
+    <string name="transfer_settings_apply_failed">Could not apply all settings. Check them before retrying.</string>
+    <string name="transfer_settings_confirm_interface">Apply interface settings from the selected file?</string>
+    <string name="transfer_settings_confirm_limits">Apply interface settings and automatic download limits for the current profile? Wi-Fi — %1$d MiB, mobile data — %2$d MiB. Media types will stay unchanged.</string>
+    <string name="transfer_settings_verify_failed">The file was written, but could not be verified.</string>
+    <string name="transfer_settings_write_failed">Could not write the file. It may be incomplete.</string>
+</resources>

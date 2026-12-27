@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="crash_report_title">Crash report</string>
+    <string name="crash_report_summary">Review, export, or delete the local anonymized report</string>
+    <string name="crash_report_empty">No local crash report is available.</string>
+    <string name="crash_report_export">Export</string>
+    <string name="crash_report_delete">Delete</string>
+    <string name="crash_report_close">Close</string>
+    <string name="crash_report_export_failed">Could not export the report.</string>
+    <string name="crash_report_exported">Report exported.</string>
+    <string name="crash_report_deleted">Report deleted.</string>
+    <string name="crash_report_busy">The previous export is still pending.</string>
+    <string name="crash_report_delete_confirm">Delete the local report you are viewing?</string>
+    <string name="crash_report_delete_failed">Could not delete the report.</string>
+</resources>

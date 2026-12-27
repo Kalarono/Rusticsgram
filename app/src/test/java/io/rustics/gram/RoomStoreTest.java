@@ -1,0 +1,153 @@
+package io.rustics.gram;
+
+import android.content.Context;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import org.json.JSONObject;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import static io.rustics.gram.Native.obj;
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=34)
+public class RoomStoreTest {
+    private Context app;
+    private SecretKey key;
+
+    @Before public void init()throws Exception{
+        app=RuntimeEnvironment.getApplication();
+        key=KeyGenerator.getInstance("AES").generateKey();
+    }
+    private RoomStore session(int slot,long owner){
+        RoomStore store=new RoomStore(app,new Vault(app,AppSettings.preferences(app),key),slot,3);
+        store.event(obj("event","auth","stage","Ready"));
+        store.event(obj("event","me","id",owner));
+        return store;
+    }
+    private JSONObject read(RoomStore store,int slot,long owner,int topic){
+        store.event(obj("event","history","chat",obj("id",-77),"topic",topic));
+        return store.command(obj("action","read","slot",slot,"epoch",3,"owner",owner,
+                "chat",-77,"topic",topic,"request",9+topic));
+    }
+    private JSONObject save(RoomStore store,int topic,String text){
+        return store.command(obj("action","save","slot",1,"epoch",3,"owner",123,"chat",-77,
+                "topic",topic,"request",9+topic,"draft",obj("text",text)));
+    }
+
+    private JSONObject dispatch(RoomStore store,long token){
+        return store.command(obj("action","sending","slot",1,"epoch",3,"owner",123,"chat",-77,
+                "topic",8,"request",17,"token",token,"draft",obj("text","Are you there?","reply",51)));
+    }
+
+    @Test public void processDeathBetweenDispatchAndAcknowledgementNeverRequeuesOrLosesTheText(){
+        RoomStore before=session(1,123);
+        read(before,1,123,8);
+        save(before,8,"Are you there?");
+        assertNull(dispatch(before,71));
+        RoomStore restarted=session(1,123);
+        JSONObject state=read(restarted,1,123,8);
+        assertTrue("An uncertain send is not a new outgoing draft",state.isNull("draft"));
+        assertFalse(state.has("cmd"));
+        JSONObject held=state.optJSONObject("uncertain");
+        assertNotNull(held);
+        assertEquals("Are you there?",held.optString("text"));
+        assertEquals(51,held.optLong("reply"));
+        assertTrue(dispatch(restarted,72).optBoolean("error"));
+        assertEquals(71,read(restarted,1,123,8).optJSONObject("uncertain").optLong("token"));
+    }
+
+    @Test public void deliveryDoesNotClearLaterTypingOrAReplyInADifferentTopic(){
+        RoomStore store=session(1,123);
+        read(store,1,123,8);
+        assertNull(dispatch(store,51));
+        assertTrue(read(store,1,123,8).optBoolean("waiting"));
+        assertNull(save(store,8,"second draft"));
+        read(store,1,123,9);
+        assertNull(save(store,9,"ninth"));
+        store.event(obj("event","sent","chat",-78,"token",51,"ok",true));
+        store.event(obj("event","sent","chat",-77,"token",50,"ok",true));
+        assertNotNull(read(store,1,123,8).optJSONObject("uncertain"));
+        read(store,1,123,9);
+        store.event(obj("event","sent","chat",-77,"token",51,"ok",true));
+        RoomStore reopened=session(1,123);
+        JSONObject state=read(reopened,1,123,8);
+        assertTrue(state.isNull("uncertain"));
+        assertEquals("second draft",state.optJSONObject("draft").optString("text"));
+        assertEquals("ninth",read(reopened,1,123,9).optJSONObject("draft").optString("text"));
+    }
+
+    private JSONObject resolve(RoomStore store,long token,boolean restore){
+        return store.command(obj("action","resolve","slot",1,"epoch",3,"owner",123,"chat",-77,
+                "topic",8,"request",17,"token",token,"restore",restore));
+    }
+
+    @Test public void recoveryRequiresTheMatchingAttemptAndNeverOverwritesNewerInput(){
+        RoomStore original=session(1,123);
+        read(original,1,123,8);
+        assertNull(dispatch(original,81));
+        resolve(original,81,true);
+        assertNotNull(read(original,1,123,8).optJSONObject("uncertain"));
+        RoomStore restarted=session(1,123);
+        read(restarted,1,123,8);
+        resolve(restarted,80,true);
+        assertNotNull(read(restarted,1,123,8).optJSONObject("uncertain"));
+        save(restarted,8,"other");
+        resolve(restarted,81,true);
+        assertEquals("other",read(restarted,1,123,8).optJSONObject("draft").optString("text"));
+        save(restarted,8,"");
+        JSONObject fixed=resolve(restarted,81,true);
+        assertNotNull("Only an explicit restore turns it back into a draft",fixed);
+        assertTrue(fixed.isNull("uncertain"));
+        assertEquals("Are you there?",fixed.optJSONObject("draft").optString("text"));
+        assertNull(dispatch(restarted,82));
+        RoomStore again=session(1,123);
+        read(again,1,123,8);
+        resolve(again,82,false);
+        JSONObject discarded=read(session(1,123),1,123,8);
+        assertTrue(discarded.isNull("uncertain"));
+        assertTrue(discarded.isNull("draft"));
+    }
+
+    @Test public void readingPositionIsLocalToOneTopicAndDoesNotEvictDrafts(){
+        RoomStore store=session(1,123);
+        read(store,1,123,8);
+        save(store,8,"other work");
+        JSONObject mark=obj("action","position","slot",1,"epoch",3,"owner",123,"chat",-77,
+                "topic",8,"request",17,"message",456,"offset",-18);
+        assertNull(store.command(mark));
+        RoomStore reopened=session(1,123);
+        assertEquals(0,read(reopened,1,123,9).optLong("message"));
+        assertEquals(0,read(session(2,123),2,123,8).optLong("message"));
+        JSONObject restored=read(reopened,1,123,8);
+        assertEquals(456,restored.optLong("message"));
+        assertEquals(-18,restored.optInt("offset"));
+        assertEquals("other work",restored.optJSONObject("draft").optString("text"));
+        assertNull(reopened.command(obj("action","position","slot",1,"epoch",3,"owner",123,"chat",-77,
+                "topic",8,"request",17,"message",0)));
+        JSONObject cleared=read(session(1,123),1,123,8);
+        assertEquals(0,cleared.optLong("message"));
+        assertNotNull(cleared.optJSONObject("draft"));
+    }
+
+    @Test public void reopeningTheSessionRecoversEachDraftOnlyForItsProfileAndTopic(){
+        RoomStore first=session(1,123);
+        read(first,1,123,8);
+        assertNull(save(first,8,"first"));
+        read(first,1,123,9);
+        assertNull(save(first,9,"second"));
+        RoomStore reopened=session(1,123);
+        JSONObject result=read(reopened,1,123,8);
+        assertNotNull("Expected a reply to the draft request",result);
+        assertEquals("first",result.optJSONObject("draft").optString("text"));
+        JSONObject second=read(reopened,1,123,9);
+        assertNotNull(second.optJSONObject("draft"));
+        assertEquals("second",second.optJSONObject("draft").optString("text"));
+        assertTrue(read(session(2,123),2,123,8).isNull("draft"));
+        assertTrue(read(session(1,555),1,555,8).isNull("draft"));
+    }
+}

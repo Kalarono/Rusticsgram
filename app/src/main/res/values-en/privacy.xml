@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="privacy_title">Privacy</string>
+    <string name="privacy_summary">Phone, status, calls, invitations and blocking</string>
+    <string name="privacy_phone">Phone number</string>
+    <string name="privacy_status">Last seen</string>
+    <string name="privacy_calls">Who can call</string>
+    <string name="privacy_invites">Who can invite to chats</string>
+    <string name="privacy_blocked">Blocked users and chats</string>
+    <string name="privacy_loading">Loading…</string>
+    <string name="privacy_all">Everybody</string>
+    <string name="privacy_contacts">My contacts</string>
+    <string name="privacy_nobody">Nobody</string>
+    <string name="privacy_custom">Custom rules</string>
+    <string name="privacy_rules">Server rules in order</string>
+    <string name="privacy_rules_hint">The first matching rule determines the result.</string>
+    <string name="privacy_change">Change the base rule</string>
+    <string name="privacy_confirm">Confirm change</string>
+    <string name="privacy_change_question">Change the base rule? Existing exceptions will be preserved.</string>
+    <string name="privacy_unblock">Unblock</string>
+    <string name="privacy_unblock_question">Unblock this user or chat?</string>
+    <string name="privacy_empty">The list is empty</string>
+    <string name="privacy_name_loading">Loading name…</string>
+    <string name="privacy_name_unavailable">Name unavailable</string>
+    <string name="privacy_previous">Previous page</string>
+    <string name="privacy_next">Next page</string>
+    <string name="privacy_back">Back</string>
+    <string name="privacy_retry">Retry</string>
+    <string name="privacy_error">Could not load or change settings. Refresh and try again.</string>
+    <string name="privacy_changed">The server rules changed. Review the updated information.</string>
+    <string name="privacy_saved">Setting saved. Loading current rules.</string>
+    <string name="privacy_offline">Offline. Data will refresh after reconnection.</string>
+    <string name="privacy_busy">Checking with the server…</string>
+    <string name="privacy_block_saved">Unblocked. Refreshing the list.</string>
+    <string name="privacy_allow_all">Allow everybody</string>
+    <string name="privacy_restrict_all">Restrict everybody</string>
+    <string name="privacy_allow_contacts">Allow contacts</string>
+    <string name="privacy_restrict_contacts">Restrict contacts</string>
+    <string name="privacy_allow_users">Allow users</string>
+    <string name="privacy_restrict_users">Restrict users</string>
+    <string name="privacy_allow_chats">Allow chat members</string>
+    <string name="privacy_restrict_chats">Restrict chat members</string>
+    <string name="privacy_allow_bots">Allow bots</string>
+    <string name="privacy_restrict_bots">Restrict bots</string>
+    <string name="privacy_allow_premium">Allow Premium users</string>
+</resources>

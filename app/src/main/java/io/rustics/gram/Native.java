@@ -343,6 +343,7 @@ final class Native {
         boolean active = false, coldStart = true;
         int generation = 0, account = 0;
         Vault vault = null;
+        RoomStore rooms = null;
         for (;;) {
             try {
                 JSONObject input = active ? queue.poll() : queue.take();
@@ -356,6 +357,7 @@ final class Native {
                     account=input.getInt("slot");
                     boolean background=input.optBoolean("background");
                     vault = new Vault(app, prefs);
+                    rooms = new RoomStore(app,vault,account,generation);
                     input = vault.account(account);
                     input.put("background",background);
                     input.put("alerts",alertsEnabled());
@@ -381,6 +383,24 @@ final class Native {
                     }
                 }
                 if (!active) continue;
+                if(input!=null && "roomData".equals(input.optString("cmd"))){
+                    JSONObject reply=rooms.command(input);
+                    final int current=generation;
+                    if(reply!=null)main.post(()->deliver(reply,current));
+                    continue;
+                }
+                if(input!=null && "text".equals(input.optString("cmd")) && input.has("local")){
+                    // The durable copy must precede the JNI call. Never submit the local envelope to TDLib.
+                    JSONObject local=(JSONObject)input.remove("local");
+                    JSONObject failed=rooms.command(local);
+                    if(failed!=null){
+                        final int current=generation;
+                        JSONObject rejected=obj("event","sent","ok",false,"chat",local.optLong("chat"),
+                                "token",local.optLong("token"));
+                        main.post(()->{deliver(rejected,current);deliver(failed,current);});
+                        continue;
+                    }
+                }
                 if(input!=null && "qrLogin".equals(input.optString("cmd"))){
                     try{input.put("other",vault.otherUsers(account));}
                     catch(Exception unavailable){
@@ -396,6 +416,7 @@ final class Native {
                 final int current = generation;
                 for (int i = 0; i < events.length(); i++) {
                     JSONObject e = events.getJSONObject(i);
+                    JSONObject roomUpdate=rooms.event(e);
                     if("me".equals(e.optString("event")) || "auth".equals(e.optString("event"))){
                         try{vault.rememberIdentity(account,e);}
                         catch(Exception unavailable){prefs.edit().remove("qr.user."+account).apply();}
@@ -404,6 +425,7 @@ final class Native {
                     if ("cleanup".equals(e.optString("event"))) UploadFile.cleanup(app,new File(e.optString("path")));
                     else if ("retryUpload".equals(e.optString("event"))) returnUpload(e,current,account);
                     else main.post(() -> deliver(e,current));
+                    if(roomUpdate!=null)main.post(()->deliver(roomUpdate,current));
                 }
             } catch (InterruptedException stopped) {
                 Thread.currentThread().interrupt();

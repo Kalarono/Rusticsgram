@@ -36,6 +36,19 @@ final class Conversation {
     private boolean showBotKeyboard=true;
     private ImageButton callButton;
     private final EditText draft;
+    private static long nextRoomRequest;
+    private long roomRequest,owner;
+    private int roomEpoch,roomSlot;
+    private boolean restoring,modified,loaded,editedWhileSending;
+    private boolean changedBeforeRead;
+    private JSONObject uncertain;
+    private final Button recover;
+    private final Button resumeReading;
+    private long positionId,requestedPosition;
+    private int positionOffset;
+    private boolean scrolled;
+    private Boolean restoredMarkdown;
+    private final Runnable saveLater=this::saveDraft;
     private final LinearLayout compose;
     private final ListView list;
     private final long user;
@@ -179,7 +192,10 @@ final class Conversation {
         list.setOnScrollListener(new AbsListView.OnScrollListener(){
             public void onScrollStateChanged(AbsListView v,int state){
                 if(host.showsConversation(Conversation.this))MotionSettings.scrolling(state!=SCROLL_STATE_IDLE);
-                if(state==SCROLL_STATE_IDLE)scheduleRead();
+                if(state==SCROLL_STATE_IDLE){
+                    scheduleRead();
+                    if(scrolled)savePosition();
+                }else if(host.showsConversation(Conversation.this))scrolled=true;
             }
             public void onScroll(AbsListView v,int first,int count,int total){scheduleRead();}
         });
@@ -200,6 +216,12 @@ final class Conversation {
         navigation.addView(latest,WRAP,WRAP);
         navigation.setGravity(Gravity.CENTER);
         footer.addView(navigation,FILL,WRAP);
+        resumeReading=ui.button(Texts.get(R.string.room_resume),false,this::resumeReading);
+        resumeReading.setVisibility(View.GONE);
+        footer.addView(resumeReading,FILL,WRAP);
+        recover=ui.button(Texts.get(R.string.room_review),false,this::reviewSend);
+        recover.setVisibility(View.GONE);
+        footer.addView(recover,FILL,WRAP);
         reply=ui.text("",14,ui.accent,false);
         reply.setMaxLines(2);
         reply.setEllipsize(TextUtils.TruncateAt.END);
@@ -246,7 +268,10 @@ final class Conversation {
                 action.setImageResource(has?R.drawable.ic_send2:R.drawable.ic_mic);
                 action.setContentDescription(has?Texts.get(R.string.ui_send):Texts.get(R.string.ui_record_voice_message));
                 action.setLongClickable(has && !secret && editId==0);
-                typing(has);
+                if(!restoring){
+                    typing(has);
+                    draftChanged();
+                }
             }
         });
         footer.addView(compose,FILL,WRAP);
@@ -418,6 +443,7 @@ final class Conversation {
                 case FORWARD:host.cmd("forwardList","id",item.optLong("id"),"chat",id);break;
                 case DELETE:host.cmd("deleteChoices","chat",id,"id",item.optLong("id"),"token",++deleteToken);break;
                 case EDIT:
+                    saveDraft();
                     clearReply();
                     editId=item.optLong("id");
                     beforeEdit=new SpannableString(draft.getText());
@@ -457,15 +483,19 @@ final class Conversation {
         return out;
     }
     private void restoreCustomEmoji(JSONObject item){
-        JSONArray entities=item.optJSONArray("entities");
+        restoreEmojiSpans(item.optJSONArray("entities"),false);
+    }
+
+    private void restoreEmojiSpans(JSONArray entities,boolean local){
         if(entities==null)return;
         Editable text=draft.getText();
         for(int i=0;i<entities.length();i++){
             JSONObject entity=entities.optJSONObject(i), type=entity==null?null:entity.optJSONObject("type");
-            if(type==null || !type.optString("@type").equals("textEntityTypeCustomEmoji"))continue;
+            if(entity==null || !local && (type==null || !type.optString("@type").equals("textEntityTypeCustomEmoji")))continue;
             int start=entity.optInt("offset",-1), length=entity.optInt("length",0);
             if(start<0 || length<=0 || start>text.length() || length>text.length()-start)continue;
-            text.setSpan(new CustomEmoji(draft,type.optString("custom_emoji_id"),text.subSequence(start,start+length).toString()),start,start+length,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            String id=local?entity.optString("id"):type.optString("custom_emoji_id");
+            text.setSpan(new CustomEmoji(draft,id,text.subSequence(start,start+length).toString()),start,start+length,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
     }
     private void deleteChoices(JSONObject e){
@@ -535,9 +565,9 @@ final class Conversation {
         String[] names={Texts.get(R.string.ui_bold),Texts.get(R.string.ui_italic),Texts.get(R.string.ui_underlined),Texts.get(R.string.ui_strikethrough),Texts.get(R.string.ui_spoiler),Texts.get(R.string.ui_code),Texts.get(R.string.ui_code_block),Texts.get(R.string.ui_link),Texts.get(R.string.ui_quote)};
         String[] left={"**","__","++","~~","||","`","```\n","[","> "};
         String[] right={"**","__","++","~~","||","`","\n```","](https://)",""};
-        if(!host.markdown()){
+        if(!usesMarkdown()){
             new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_enable_markdown)).setMessage(Texts.get(R.string.ui_formatting_will_apply_to_messages_and_captions))
-                .setPositiveButton(Texts.get(R.string.ui_enable),(d,i)->{host.client.prefs.edit().putBoolean("markdown",true).apply();format();})
+                .setPositiveButton(Texts.get(R.string.ui_enable),(d,i)->{host.client.prefs.edit().putBoolean("markdown",true).apply();restoredMarkdown=null;format();})
                 .setNegativeButton(Texts.get(R.string.ui_cancel),null).show();return;
         }
         new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_text_formatting))
@@ -556,11 +586,17 @@ final class Conversation {
     }
     private void quote(JSONObject item){
         clearReply();
-        replyId=item.optLong("id");
-        replyToken=++nextReplyToken;
-        reply.setText(Texts.get(R.string.ui_reply_3)+(item.optBoolean("spoiler")?Texts.get(R.string.ui_spoiler_2):item.optString("text")));
-        reply.setVisibility(View.VISIBLE);
+        setReply(item.optLong("id"),item);
+        draftChanged();
         draft.requestFocus();
+    }
+    private void setReply(long target,JSONObject item){
+        replyId=target;
+        replyToken=++nextReplyToken;
+        String label=item==null?Texts.get(R.string.ui_message)
+                :item.optBoolean("spoiler")?Texts.get(R.string.ui_spoiler_2):item.optString("text");
+        reply.setText(Texts.get(R.string.ui_reply_3)+label);
+        reply.setVisibility(View.VISIBLE);
     }
     private JSONObject swipeReplyTarget(long id){
         if(pending!=null || !host.canAttach(this))return null;
@@ -650,6 +686,7 @@ final class Conversation {
         clearReply();
     }
     private void clearReply(){
+        if(replyId!=0)draftChanged();
         reply.setVisibility(View.GONE);replyId=0;replyToken=0;
         if(editId!=0){
             editId=0;draft.setText(beforeEdit);draft.setSelection(draft.length());beforeEdit=null;
@@ -708,7 +745,142 @@ final class Conversation {
         if(secretViewer!=null)secretViewer.dismiss();
     }
     void secretClosed(SecretMedia viewer){if(secretViewer==viewer)secretViewer=null;}
+    void bindRoom(){
+        if(secret || roomRequest!=0 || host.currentUser<=0)return;
+        owner=host.currentUser;
+        roomSlot=host.client.slot();
+        roomEpoch=host.client.epoch();
+        roomRequest=++nextRoomRequest;
+        roomCommand("read",null);
+    }
+
+    private void roomCommand(String action,JSONObject content){
+        host.cmd("roomData","action",action,"chat",id,"topic",topic,"request",roomRequest,
+                "owner",owner,"slot",roomSlot,"epoch",roomEpoch,"draft",content);
+    }
+
+    private void draftChanged(){
+        if(secret || editId!=0)return;
+        if(!loaded)changedBeforeRead=true;
+        if(pending!=null)editedWhileSending=true;
+        if(draft.length()==0)restoredMarkdown=null;
+        modified=true;
+        host.main.removeCallbacks(saveLater);
+        host.main.postDelayed(saveLater,350);
+    }
+
+    void saveDraft(){
+        host.main.removeCallbacks(saveLater);
+        if(!modified || editId!=0 || roomRequest==0 || owner!=host.currentUser)return;
+        modified=false;
+        roomCommand("save",snapshot(draft.getText().toString(),customSpans()));
+    }
+
+    private JSONObject snapshot(String text,JSONArray custom){
+        return Native.obj("text",text,"reply",editedWhileSending && pending!=null?0:replyId,
+                "customEmoji",custom,"markdown",usesMarkdown());
+    }
+
+    private void roomData(JSONObject event){
+        if(roomRequest==0 || roomRequest!=event.optLong("request") || owner!=event.optLong("owner")
+                || owner!=host.currentUser || topic!=event.optLong("topic")
+                || !host.connectionScope(roomSlot,roomEpoch))return;
+        if(event.optBoolean("error")){
+            host.notice(Texts.get(R.string.room_save_error));
+            return;
+        }
+        boolean resolving=uncertain!=null && event.isNull("uncertain");
+        uncertain=event.optJSONObject("uncertain");
+        boolean waiting=event.optBoolean("waiting");
+        recover.setVisibility(uncertain!=null && pending==null?View.VISIBLE:View.GONE);
+        recover.setEnabled(!waiting);
+        recover.setText(Texts.get(waiting?R.string.room_waiting:R.string.room_review));
+        if(loaded && !resolving)return;
+        if(!loaded){
+            positionId=event.optLong("message");
+            positionOffset=event.optInt("offset");
+            resumeReading.setVisibility(positionId>0?View.VISIBLE:View.GONE);
+        }
+        loaded=true;
+        JSONObject saved=event.optJSONObject("draft");
+        if(saved==null || modified || changedBeforeRead && !resolving || draft.length()!=0
+                || editId!=0 || replyId!=0 || pending!=null)return;
+        restoring=true;
+        try{
+            restoredMarkdown=saved.optBoolean("markdown",host.markdown());
+            draft.setText(saved.optString("text"));
+            restoreEmojiSpans(saved.optJSONArray("customEmoji"),true);
+            long target=saved.optLong("reply");
+            if(target>0)setReply(target,currentItem(target));
+            draft.setSelection(draft.length());
+        }finally{restoring=false;}
+    }
+
+    private void resumeReading(){
+        if(!host.showsConversation(this) || selection.active() || positionId<=0 ||
+                !host.connectionScope(roomSlot,roomEpoch) || owner!=host.currentUser)return;
+        closeSearchPanels();
+        host.main.removeCallbacks(checkVisible);
+        requestedPosition=positionId;
+        host.cmd("resumeReading","chat",id,"topic",topic,"generation",generation,"id",positionId);
+    }
+
+    private void savePosition(){
+        if(secret || roomRequest==0 || owner!=host.currentUser || list.getChildCount()==0 ||
+                !scrolled && positionId!=0)return;
+        boolean bottom=!detached && list.getLastVisiblePosition()>=rows.getCount();
+        long message=0;
+        int offset=0;
+        if(!bottom){
+            int first=list.getFirstVisiblePosition();
+            for(int p=Math.max(first,1);p<=list.getLastVisiblePosition();p++){
+                JSONObject row=rows.getItem(p-1);
+                View view=list.getChildAt(p-first);
+                if(row==null || view==null || view.getBottom()<=0 || row.optBoolean("ad")
+                        || row.optBoolean("pending") || row.optBoolean("timed") || row.optBoolean("ephemeral")
+                        || row.optLong("id")<=0)continue;
+                message=row.optLong("id");
+                offset=Math.min(0,Math.round((view.getTop()-list.getPaddingTop())/host.getResources().getDisplayMetrics().density));
+                break;
+            }
+            if(message==0)return;
+        }
+        if(positionId==message && positionOffset==offset)return;
+        positionId=message;
+        positionOffset=offset;
+        resumeReading.setVisibility(View.GONE);
+        host.cmd("roomData","action","position","request",roomRequest,"owner",owner,"chat",id,"topic",topic,
+                "slot",roomSlot,"epoch",roomEpoch,"message",message,"offset",offset);
+    }
+
+    private boolean canRestore(){
+        return draft.length()==0 && editId==0 && replyId==0 && pending==null;
+    }
+
+    private void reviewSend(){
+        JSONObject held=uncertain;
+        if(held==null || !recover.isEnabled() || !host.showsConversation(this))return;
+        String message=Texts.get(held.optBoolean("rejected")?R.string.room_rejected:R.string.room_unknown);
+        if(!canRestore())message+="\n\n"+Texts.get(R.string.room_occupied);
+        AlertDialog.Builder confirm=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.room_review))
+                .setMessage(message).setNegativeButton(Texts.get(R.string.ui_cancel),null)
+                .setNeutralButton(Texts.get(R.string.room_discard),(d,i)->resolveSend(held,false));
+        if(canRestore())confirm.setPositiveButton(Texts.get(R.string.room_restore),(d,i)->resolveSend(held,true));
+        confirm.show();
+    }
+
+    private void resolveSend(JSONObject held,boolean restore){
+        if(uncertain!=held || restore && !canRestore() || !host.showsConversation(this)
+                || !host.connectionScope(roomSlot,roomEpoch) || owner!=host.currentUser)return;
+        saveDraft();
+        host.cmd("roomData","action","resolve","request",roomRequest,"owner",owner,"chat",id,"topic",topic,
+                "slot",roomSlot,"epoch",roomEpoch,"token",held.optLong("token"),"restore",restore);
+    }
+
     void pause(){
+        savePosition();
+        saveDraft();
+        if(!loaded || uncertain!=null || pending!=null)roomRequest=0;
         closeSecret();
         if(stickerCatalog!=null){stickerCatalog.close();stickerCatalog=null;}
         selection.reset();
@@ -788,27 +960,49 @@ final class Conversation {
         return !composeHidden() && host.canAttach(this) && pending==null && editId==0 && replyId==reply && text.contentEquals(draft.getText());
     }
 
-    private void send(boolean silent,Long sendAt){
-        if(draft.length()==0){if(editId==0)host.microphone(0);else host.notice(Texts.get(R.string.ui_enter_text));return;}
-        String text=draft.getText().toString();
-        if(text.trim().isEmpty() || pending!=null)return;
-        pending=text;
-        token=++nextSendToken;
-        action.setEnabled(false);
+    private boolean usesMarkdown(){return restoredMarkdown!=null && editId==0?restoredMarkdown:host.markdown();}
+
+    private JSONArray customSpans(){
         JSONArray custom=new JSONArray();
         Editable editable=draft.getText();
         for(CustomEmoji span:editable.getSpans(0,editable.length(),CustomEmoji.class)){
             int start=editable.getSpanStart(span), end=editable.getSpanEnd(span);
             if(start<0 || end<=start || !editable.subSequence(start,end).toString().equals(span.fallback))continue;
-            try {custom.put(new JSONObject().put("offset",start).put("length",end-start).put("id",span.id));}
-            catch(JSONException ex){throw new AssertionError(ex);}
+            custom.put(Native.obj("offset",start,"length",end-start,"id",span.id));
         }
+        return custom;
+    }
+
+    private void send(boolean silent,Long sendAt){
+        if(draft.length()==0){if(editId==0)host.microphone(0);else host.notice(Texts.get(R.string.ui_enter_text));return;}
+        String text=draft.getText().toString();
+        if(text.trim().isEmpty() || pending!=null)return;
+        if(editId==0 && uncertain!=null){
+            if(recover.isEnabled())reviewSend();
+            else host.notice(Texts.get(R.string.room_waiting));
+            return;
+        }
+        pending=text;
+        editedWhileSending=false;
+        token=++nextSendToken;
+        action.setEnabled(false);
+        JSONArray custom=customSpans();
         if(editId!=0){
             draft.setEnabled(false);reply.setEnabled(false);
             host.cmd("edit","chat",id,"id",editId,"text",text,"customEmoji",custom,"token",token,
                 "generation",generation);
-        }else host.cmd("text","chat",id,"text",text,"customEmoji",custom,"reply",replyId,"token",token,
-            "generation",generation,"latest",detached && sendAt==null,"silent",silent,"sendAt",sendAt);
+        }else{
+            JSONObject local=null;
+            if(!secret && roomRequest!=0){
+                host.main.removeCallbacks(saveLater);
+                modified=false;
+                local=Native.obj("action","sending","request",roomRequest,"slot",roomSlot,"owner",owner,
+                        "epoch",roomEpoch,"chat",id,"topic",topic,"token",token,"draft",snapshot(text,custom));
+            }
+            host.cmd("text","chat",id,"text",text,"customEmoji",custom,"reply",replyId,"token",token,
+                "generation",generation,"latest",detached && sendAt==null,"silent",silent,"sendAt",sendAt,
+                "markdown",usesMarkdown(),"local",local);
+        }
         typing(false);
     }
     void sendVoice(File file,int seconds,boolean silent,Long sendAt){
@@ -924,13 +1118,27 @@ final class Conversation {
         older.setVisibility(e.optBoolean("older")&&!e.optBoolean("loading")?View.VISIBLE:View.GONE);
         updateNavigation(e,chat.optInt("unread"));
         rows.set(e.optJSONArray("items"));
+        bindRoom();
         if(secretViewer!=null)secretViewer.validate();
         host.checkMedia(this);
         host.attachments.documentChanged(this);
         selection.render(generation,chat);
         int focus=focusId>0?rows.index(focusId):-1;
         int found=rows.index(anchor);
-        if(focus>=0)list.setSelectionFromTop(focus+1,ui.dp(60));
+        if(focus>=0 && focusId==requestedPosition && !e.optBoolean("unreadFocus")){
+            resumeReading.setVisibility(View.GONE);
+            requestedPosition=0;
+            scrolled=true;
+            int y=ui.dp(positionOffset);
+            long page=historyPage,scope=generation,target=focusId;
+            list.setSelectionFromTop(focus+1,y);
+            // Removing the resume button changes the list height on the next layout.
+            list.post(()->{
+                if(host.showsConversation(this) && generation==scope && historyPage==page && rows.index(target)==focus)
+                    list.setSelectionFromTop(focus+1,y);
+            });
+        }
+        else if(focus>=0)list.setSelectionFromTop(focus+1,ui.dp(60));
         else if(bottom && !detached)list.setSelection(rows.getCount());
         else if(found>=0)list.setSelectionFromTop(found+1,offset);
         scheduleRead();
@@ -938,6 +1146,7 @@ final class Conversation {
 
     void event(JSONObject e){
         switch(e.optString("event")){
+            case "roomData":roomData(e);break;
             case "secretMedia":if(secretViewer!=null)secretViewer.event(e);break;
             case "stickerCatalog":if(stickerCatalog!=null)stickerCatalog.event(e);break;
             case "selectionDeleteChoices":case "selectionResult":selection.event(e);break;
@@ -988,7 +1197,7 @@ final class Conversation {
                 if(pending==null || token!=e.optLong("token"))return;
                 long sendAt=e.optLong("sendAt");
                 if(e.optBoolean("ok")){
-                    if(draft.getText().toString().equals(pending))draft.setText("");
+                    if(!editedWhileSending && draft.getText().toString().equals(pending))draft.setText("");
                     clearReply();
                     if(sendAt!=0)host.notice(Texts.get(R.string.ui_scheduled_for)+SchedulePicker.label(host,sendAt));
                     else if(!detached)list.setSelection(rows.getCount());

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="own_profile_title">My profile</string>
+    <string name="own_profile_summary">Name, bio, username and photo</string>
+    <string name="own_profile_first">First name</string>
+    <string name="own_profile_last">Last name</string>
+    <string name="own_profile_bio">Bio</string>
+    <string name="own_profile_username">Username</string>
+    <string name="own_profile_save_name">Save name</string>
+    <string name="own_profile_save_bio">Save bio</string>
+    <string name="own_profile_save_username">Save username</string>
+    <string name="own_profile_photo">Change photo</string>
+    <string name="own_profile_loading">Loading profile…</string>
+    <string name="own_profile_saving">Saving…</string>
+    <string name="own_profile_saved">Changes saved</string>
+    <string name="own_profile_error">Couldn’t save changes. Check your connection and the entered values.</string>
+    <string name="own_profile_load_error">Couldn’t load your profile. Try again.</string>
+    <string name="own_profile_retry">Retry</string>
+    <string name="own_profile_invalid_name">Enter a name of up to 64 characters.</string>
+    <string name="own_profile_invalid_bio">Bio cannot contain line breaks.</string>
+    <string name="own_profile_invalid_username">Use up to 32 Latin letters, digits and underscores.</string>
+    <string name="own_profile_photo_error">Couldn’t read the photo.</string>
+    <string name="own_profile_close">Close</string>
+</resources>

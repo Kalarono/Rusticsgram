@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="own_profile_title">Мой профиль</string>
+    <string name="own_profile_summary">Имя, описание, имя пользователя и фото</string>
+    <string name="own_profile_first">Имя</string>
+    <string name="own_profile_last">Фамилия</string>
+    <string name="own_profile_bio">Описание</string>
+    <string name="own_profile_username">Имя пользователя</string>
+    <string name="own_profile_save_name">Сохранить имя</string>
+    <string name="own_profile_save_bio">Сохранить описание</string>
+    <string name="own_profile_save_username">Сохранить имя пользователя</string>
+    <string name="own_profile_photo">Изменить фото</string>
+    <string name="own_profile_loading">Загрузка профиля…</string>
+    <string name="own_profile_saving">Сохранение…</string>
+    <string name="own_profile_saved">Изменения сохранены</string>
+    <string name="own_profile_error">Не удалось сохранить изменения. Проверьте соединение и введённые данные.</string>
+    <string name="own_profile_load_error">Не удалось загрузить профиль. Попробуйте ещё раз.</string>
+    <string name="own_profile_retry">Повторить</string>
+    <string name="own_profile_invalid_name">Введите имя длиной до 64 символов.</string>
+    <string name="own_profile_invalid_bio">Описание не должно содержать переносы строк.</string>
+    <string name="own_profile_invalid_username">Используйте до 32 латинских букв, цифр и знаков подчёркивания.</string>
+    <string name="own_profile_photo_error">Не удалось прочитать фото.</string>
+    <string name="own_profile_close">Закрыть</string>
+</resources>

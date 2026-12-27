@@ -4,6 +4,10 @@ use super::*;
 pub(super) struct ChatSearch {
     serial: u64,
     query: String,
+    sender: V,
+    filter: V,
+    date: i64,
+    topic: V,
     token: i64,
     ids: Vec<i64>,
     index: usize,
@@ -14,10 +18,38 @@ pub(super) struct ChatSearch {
     pub(super) pending_jump: bool,
 }
 
+fn search_filter(value: &str) -> Option<V> {
+    let name = match value {
+        "photo" => "searchMessagesFilterPhoto",
+        "video" => "searchMessagesFilterVideo",
+        "photoVideo" => "searchMessagesFilterPhotoAndVideo",
+        "document" => "searchMessagesFilterDocument",
+        "audio" => "searchMessagesFilterAudio",
+        "voice" => "searchMessagesFilterVoiceNote",
+        "videoNote" => "searchMessagesFilterVideoNote",
+        "animation" => "searchMessagesFilterAnimation",
+        "url" => "searchMessagesFilterUrl",
+        _ => return None,
+    };
+    Some(json!({"@type":name}))
+}
+
+fn search_sender(value: &V) -> V {
+    let id = n(&value["id"]);
+    match (s(&value["type"]), id) {
+        ("user", id) if id > 0 => json!({"@type":"messageSenderUser","user_id":id}),
+        ("chat", id) if id != 0 => json!({"@type":"messageSenderChat","chat_id":id}),
+        _ => V::Null,
+    }
+}
+
 impl Engine {
     pub(super) fn clear_chat_search(&mut self) {
         self.chat_search.serial += 1;
         self.chat_search.query.clear();
+        self.chat_search.date = 0;
+        self.chat_search.sender = V::Null;
+        self.chat_search.filter = V::Null;
         self.chat_search.ids.clear();
         self.chat_search.secret_offset.clear();
         self.chat_search.next = 0;
@@ -35,11 +67,51 @@ impl Engine {
             || !self.foreground
             || self.chat == 0
             || self.chat != n(&c["chat"])
+            || !self.chats.contains_key(&self.chat)
             || self.generation != c["generation"].as_u64().unwrap_or_default()
         {
             return;
         }
         match s(&c["cmd"]) {
+            "chatSearch" if c["listSenders"] == true => {
+                let mut senders = Vec::new();
+                if n(&self.chats[&self.chat]["secret"]) == 0 {
+                    let mut seen = std::collections::HashSet::new();
+                    for row in self.history.rows.values().rev() {
+                        let user = n(&row["senderUser"]);
+                        let chat = n(&row["senderChat"]);
+                        let (kind, id, name) = if user > 0 {
+                            (
+                                "user",
+                                user,
+                                self.users.get(&user).map_or("", String::as_str),
+                            )
+                        } else if chat != 0 {
+                            (
+                                "chat",
+                                chat,
+                                self.chats.get(&chat).map_or("", |v| s(&v["title"])),
+                            )
+                        } else {
+                            continue;
+                        };
+                        if !name.is_empty() && seen.insert((kind, id)) {
+                            senders.push(json!({"type":kind,"id":id,"name":clip(name,80)}));
+                        }
+                    }
+                }
+                senders.sort_by(|a, b| {
+                    s(&a["name"])
+                        .to_lowercase()
+                        .cmp(&s(&b["name"]).to_lowercase())
+                        .then_with(|| n(&a["id"]).cmp(&n(&b["id"])))
+                });
+                senders.truncate(100);
+                self.events.push(
+                    json!({"event":"chatSearch","chat":self.chat,"generation":self.generation,
+                    "token":n(&c["token"]),"senderList":true,"senders":senders}),
+                );
+            }
             "chatSearchClose" if n(&c["token"]) == self.chat_search.token => {
                 self.clear_chat_search()
             }
@@ -47,11 +119,43 @@ impl Engine {
                 self.clear_chat_search();
                 self.chat_search.token = n(&c["token"]);
                 self.chat_search.query = clip(s(&c["query"]).trim(), 256);
+                self.chat_search.sender = search_sender(&c["sender"]);
+                self.chat_search.filter = search_filter(s(&c["filter"])).unwrap_or(V::Null);
+                self.chat_search.topic = self.topic_key();
                 self.chat_search.ids.clear();
                 self.chat_search.index = 0;
                 self.chat_search.next = 0;
                 self.chat_search.loading = false;
-                if self.chat_search.query.is_empty() {
+                let date = n(&c["date"]);
+                let secret = n(&self.chats[&self.chat]["secret"]) != 0;
+                if (!c["sender"].is_null() && self.chat_search.sender.is_null())
+                    || (!s(&c["filter"]).is_empty() && self.chat_search.filter.is_null())
+                    || (secret && !self.chat_search.sender.is_null())
+                    || (date != 0
+                        && (date < 0
+                            || date > i32::MAX as i64
+                            || !self.chat_search.query.is_empty()
+                            || !self.chat_search.sender.is_null()
+                            || !self.chat_search.filter.is_null()))
+                {
+                    self.chat_search_event(tr!(
+                        "Эти фильтры недоступны",
+                        "These filters are unavailable"
+                    ));
+                    return;
+                }
+                if date > 0 && date <= i32::MAX as i64 {
+                    self.chat_search.date = date;
+                    self.chat_search.loading = true;
+                    self.send(json!({"@type":"getChatMessageByDate","chat_id":self.chat,"date":date,
+                        "@extra":["chatSearch",self.generation,self.chat_search.serial,0,false,"date",self.chat]}));
+                    self.chat_search_event("");
+                    return;
+                }
+                if self.chat_search.query.is_empty()
+                    && self.chat_search.filter.is_null()
+                    && self.chat_search.sender.is_null()
+                {
                     self.chat_search_event("");
                     return;
                 }
@@ -60,7 +164,10 @@ impl Engine {
             "chatSearchStep"
                 if n(&c["token"]) == self.chat_search.token
                     && !self.chat_search.loading
-                    && !self.chat_search.query.is_empty() =>
+                    && (!self.chat_search.query.is_empty()
+                        || !self.chat_search.filter.is_null()
+                        || !self.chat_search.sender.is_null()
+                        || self.chat_search.date > 0) =>
             {
                 if self.chat_search.ids.is_empty() {
                     if self.chat_search.next != 0 {
@@ -86,17 +193,21 @@ impl Engine {
         }
     }
     fn chat_search_page(&mut self, from: i64) {
+        let Some(chat) = self.chats.get(&self.chat) else {
+            self.clear_chat_search();
+            return;
+        };
         self.chat_search.loading = true;
-        let secret = n(&self.chats[&self.chat]["secret"]) != 0;
-        if secret {
+        let secret = n(&chat["secret"]) != 0;
+        if secret && !self.chat_search.query.is_empty() {
             self.send(json!({"@type":"searchSecretMessages", "chat_id":self.chat,
                 "query":self.chat_search.query, "offset":self.chat_search.secret_offset,
-                "limit":50, "filter":null,
+                "limit":50, "filter":self.chat_search.filter,
                 "@extra":["chatSearch",self.generation,self.chat_search.serial,self.chat_search.secret_offset,true]}));
         } else {
             self.send(json!({"@type":"searchChatMessages", "chat_id":self.chat,
-                "topic_id":self.topic_key(), "query":self.chat_search.query, "sender_id":null,
-                "from_message_id":from, "offset":0, "limit":50, "filter":null,
+                "topic_id":self.topic_key(), "query":self.chat_search.query, "sender_id":self.chat_search.sender,
+                "from_message_id":from, "offset":0, "limit":50, "filter":self.chat_search.filter,
                 "@extra":["chatSearch",self.generation,self.chat_search.serial,from,false]}));
         }
         self.chat_search_event("");
@@ -114,10 +225,35 @@ impl Engine {
             || n(&e[1]) != self.generation as i64
             || n(&e[2]) != self.chat_search.serial as i64
             || !self.chat_search.loading
+            || !self.chats.contains_key(&self.chat)
+            || self.chat_search.topic != self.topic_key()
         {
             return;
         }
         self.chat_search.loading = false;
+        if s(&e[5]) == "date" {
+            if n(&e[6]) != self.chat {
+                return;
+            }
+            if ty(u) != "message"
+                || n(&u["chat_id"]) != self.chat
+                || n(&u["id"]) <= 0
+                || n(&u["date"]) > self.chat_search.date
+            {
+                self.chat_search_event(tr!("Не удалось перейти к дате", "Couldn't jump to date"));
+                return;
+            }
+            let id = n(&u["id"]);
+            if self.matches_topic(&u["topic_id"]) {
+                self.chat_search.ids.push(id);
+                self.jump_to_message(id);
+                self.chat_search_event("");
+            } else {
+                // The date API is chat-wide. Use its ID only as an anchor for a topic-scoped search.
+                self.chat_search_page(id);
+            }
+            return;
+        }
         let secret = e[4] == true;
         if ty(u)
             != if secret {
@@ -135,6 +271,8 @@ impl Engine {
             if id > 0
                 && n(&m["chat_id"]) == self.chat
                 && self.matches_topic(&m["topic_id"])
+                && (self.chat_search.sender.is_null() || m["sender_id"] == self.chat_search.sender)
+                && (self.chat_search.date == 0 || n(&m["date"]) <= self.chat_search.date)
                 && !self.chat_search.ids.contains(&id)
                 && self.chat_search.ids.len() < 500
             {
@@ -200,6 +338,107 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn results_from_other_senders_are_not_shown_or_jumped_to() {
+        let mut e = engine();
+        e.command(
+            &json!({"cmd":"chatSearch","chat":77,"generation":3,"token":1,
+            "query":"hello","sender":{"type":"user","id":42}}),
+        );
+        let req = e.requests.last().unwrap().clone();
+        result(
+            &mut e,
+            &req,
+            json!([
+                {"id":90,"chat_id":77,"sender_id":{"@type":"messageSenderUser","user_id":43}},
+                {"id":80,"chat_id":77,"sender_id":{"@type":"messageSenderUser","user_id":42}}
+            ]),
+            0,
+        );
+        assert_eq!(e.chat_search.ids, vec![80]);
+        assert_eq!(e.requests.last().unwrap()["from_message_id"], 80);
+    }
+
+    #[test]
+    fn unsupported_secret_sender_never_broadens_the_search() {
+        let mut e = engine();
+        e.chats.get_mut(&77).unwrap()["secret"] = json!(9);
+        e.command(
+            &json!({"cmd":"chatSearch","chat":77,"generation":3,"token":1,
+            "query":"hello","sender":{"type":"user","id":42}}),
+        );
+        assert!(e.requests.is_empty());
+        assert!(!s(&e.events.last().unwrap()["error"]).is_empty());
+    }
+
+    #[test]
+    fn sender_picker_uses_actual_senders_even_for_namesakes_and_private_chats() {
+        let mut e = engine();
+        e.users.insert(42, "Alice".into());
+        e.users.insert(43, "Alice".into());
+        e.chats.get_mut(&77).unwrap()["user"] = json!(42);
+        for id in [10, 11] {
+            e.update(
+                &json!({"@type":"updateNewMessage","message":{"id":id,"chat_id":77,
+                "sender_id":{"@type":"messageSenderUser","user_id":42},
+                "content":{"@type":"messageText","text":{"text":"hi"}}}}),
+            );
+        }
+        e.requests.clear();
+        e.command(
+            &json!({"cmd":"chatSearch","chat":77,"generation":3,"token":0,"listSenders":true}),
+        );
+        assert!(e.requests.is_empty());
+        let event = e.events.last().unwrap();
+        assert_eq!(
+            event["senders"],
+            json!([{"type":"user","id":42,"name":"Alice"}])
+        );
+    }
+
+    #[test]
+    fn picker_and_query_fail_closed_when_the_chat_is_gone() {
+        let mut e = engine();
+        e.chats.clear();
+        e.command(
+            &json!({"cmd":"chatSearch","chat":77,"generation":3,"token":1,"listSenders":true}),
+        );
+        command(&mut e, "chatSearch", 2, "query");
+        assert!(e.requests.is_empty());
+    }
+
+    #[test]
+    fn date_search_jumps_to_a_bounded_history_window() {
+        let mut e = engine();
+        e.command(
+            &json!({"cmd":"chatSearch","chat":77,"generation":3,"token":1,"date":1700000000}),
+        );
+        let req = e.requests.last().unwrap().clone();
+        assert_eq!(ty(&req), "getChatMessageByDate");
+        assert_eq!(req["date"], 1700000000);
+        e.update(&json!({"@type":"message","@extra":req["@extra"],"chat_id":77,"id":80,"date":1699999999}));
+        let jump = e.requests.last().unwrap();
+        assert_eq!(ty(jump), "getChatHistory");
+        assert_eq!(jump["from_message_id"], 80);
+        assert_eq!(jump["limit"], 40);
+    }
+
+    #[test]
+    fn search_sends_selected_sender_and_attachment_filter() {
+        let mut e = engine();
+        e.command(
+            &json!({"cmd":"chatSearch","chat":77,"generation":3,"token":1,
+            "query":"holiday","sender":{"type":"user","id":42},"filter":"photo"}),
+        );
+        let req = e.requests.last().unwrap();
+        assert_eq!(
+            req["sender_id"],
+            json!({"@type":"messageSenderUser","user_id":42})
+        );
+        assert_eq!(req["filter"], json!({"@type":"searchMessagesFilterPhoto"}));
+        assert_eq!(req["chat_id"], 77);
+    }
 
     fn engine() -> Engine {
         let mut e = Engine {

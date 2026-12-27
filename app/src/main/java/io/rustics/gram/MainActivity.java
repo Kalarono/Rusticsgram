@@ -21,8 +21,13 @@ public class MainActivity extends Activity implements Native.Listener {
     private boolean imeVisible;
     Ui ui;
     final ConnectionDiagnostics diagnostics = new ConnectionDiagnostics(this);
+    final SettingsTransfer transfer=new SettingsTransfer(this);
+    final CrashReport crashReport=new CrashReport(this);
+    final Devices devices=new Devices(this);
+    final Privacy privacy=new Privacy(this);
+    final OwnProfile ownProfile=new OwnProfile(this);
     Native client;
-    private AutoDownload downloads;
+    AutoDownload downloads;
     private MediaCache cache;
     Calls calls;
     Voice voice;
@@ -35,6 +40,7 @@ public class MainActivity extends Activity implements Native.Listener {
     private LinearLayout page;
     private MusicBar musicBar;
     private String screen = "", status = "", currentName = "";
+    long currentUser;
     private SignIn signIn;
     private TextView error, connection, empty;
     private Button more;
@@ -148,6 +154,7 @@ public class MainActivity extends Activity implements Native.Listener {
         Portrait.scrolling(false);
         MotionSettings.scrolling(false);
         connect();
+        ownProfile.resume();
         downloads.start();
         calls.background(false);
         calls.resumeIncoming();
@@ -159,11 +166,25 @@ public class MainActivity extends Activity implements Native.Listener {
         if(Delivery.direct(this))Delivery.start(this);
     }
     @Override protected void onPause(){
-        if(conversation!=null)conversation.closeSecret();
+        if(conversation!=null){
+            conversation.closeSecret();
+            conversation.saveDraft();
+        }
         super.onPause();
+    }
+    @Override public void onTrimMemory(int level){
+        if(conversation!=null)conversation.saveDraft();
+        super.onTrimMemory(level);
+    }
+    @Override public void onLowMemory(){
+        if(conversation!=null)conversation.saveDraft();
+        super.onLowMemory();
     }
     @Override protected void onStop(){
         if(signIn!=null)signIn.close();
+        ownProfile.pause();
+        devices.close();
+        privacy.close();
         cache.close();
         downloads.stop();
         closeCommunity();
@@ -185,11 +206,18 @@ public class MainActivity extends Activity implements Native.Listener {
         super.onStop();
     }
     @Override protected void onDestroy(){
+        closeAccountSettings();
         cardPicker.reset();
         attachments.reset();
         calls.stop();
         super.onDestroy();
     }
+    private void closeAccountSettings(){
+        devices.close();
+        privacy.close();
+        ownProfile.close();
+    }
+
     private void pauseMedia() {
         voice.cancel();
         media.close();
@@ -217,7 +245,7 @@ public class MainActivity extends Activity implements Native.Listener {
         try {data.put("cmd",command);
             if(command.equals("sendCard") || command.equals("sendPoll"))
                 data.put("token",++attachmentToken);
-            if(command.equals("text") || command.equals("edit") || command.equals("file") || command.equals("photo") || command.equals("album"))
+            if(!data.has("markdown") && (command.equals("text") || command.equals("edit") || command.equals("file") || command.equals("photo") || command.equals("album")))
                 data.put("markdown",markdown());
             if(roomTopic!=0)data.put("topic",roomTopic);
         } catch(JSONException e){throw new AssertionError(e);}
@@ -251,6 +279,7 @@ public class MainActivity extends Activity implements Native.Listener {
 
     private void reset(String name,boolean secure){
         if(signIn!=null){signIn.close();signIn=null;}
+        closeAccountSettings();
         closeCommunity();
         diagnostics.close();
         if(musicBar!=null){musicBar.close();musicBar=null;}
@@ -443,6 +472,7 @@ public class MainActivity extends Activity implements Native.Listener {
         status=currentName=lastQuery="";
         firstChat=firstOffset=filter=0;
         loading();
+        currentUser=0;
         client.change(selected,logout);
     }
     private void accounts(){
@@ -912,6 +942,8 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
+        if(ownProfile.result(requestCode,resultCode,data) || transfer.result(requestCode,resultCode,data)
+                || crashReport.result(requestCode,resultCode,data))return;
         if(cardPicker.result(requestCode,resultCode,data))return;
         if(attachments.albumResult(requestCode,resultCode,data))return;
         attachments.result(requestCode,resultCode==RESULT_OK && data!=null ? data.getData() : null);
@@ -1000,6 +1032,8 @@ public class MainActivity extends Activity implements Native.Listener {
                 !"Ready".equals(e.optString("stage")))){
             cache.close();
             downloads.account(0);
+            closeAccountSettings();
+            currentUser=0;
             if(calls.active())calls.stop();
             voice.cancel();
         }
@@ -1019,10 +1053,16 @@ public class MainActivity extends Activity implements Native.Listener {
             case "error": endDownload();notice(e.optString("text"));break;
             case "notice":notice(e.optString("text"));break;
             case "me":
+                if(currentUser!=e.optLong("id"))closeAccountSettings();
                 currentName=e.optString("name");
-                downloads.account(e.optLong("id"));
+                currentUser=e.optLong("id");
+                downloads.account(currentUser);
+                if(conversation!=null)conversation.bindRoom();
                 cache.refreshProfiles();
                 break;
+            case "devices":devices.event(e);break;
+            case "privacy":privacy.event(e);break;
+            case "ownProfile":ownProfile.event(e);break;
             case "cache":case "cacheError":cache.render(e);break;
             case "proxy":Toast.makeText(this,e.optBoolean("active")?Texts.get(R.string.ui_proxy_enabled):Texts.get(R.string.ui_proxy_disabled),Toast.LENGTH_SHORT).show();break;
             case "proxyError":notice(ConnectionDiagnostics.reason(e.optString("reason")));break;
@@ -1049,7 +1089,7 @@ public class MainActivity extends Activity implements Native.Listener {
                     conversation=new Conversation(this,page,chat);
                 }
                 conversation.render(e);break;
-            case "secretMedia":case "chatSearch":case "sharedMedia":case "selectionResult":case "selectionDeleteChoices":
+            case "roomData":case "secretMedia":case "chatSearch":case "sharedMedia":case "selectionResult":case "selectionDeleteChoices":
             case "sent":case "stickerSent":case "typing":case "stickers":case "copied":case "forwardChoices":case "forwardResult":
             case "reactionChoices":case "reactionPeople":case "deleteChoices":case "stickerSets":case "stickerCatalog":
             case "emojiSets":case "emojiSet":case "scheduledList":case "scheduledCancelResult":case "scheduledMoveResult":

@@ -87,6 +87,12 @@ final class AppSettings {
         toggle(Texts.get(R.string.ui_open_at_first_unread_message),"chat.openUnread",true);
         hint(Texts.get(R.string.ui_shows_the_first_unread_message_when_you));
         toggle(Texts.get(R.string.ui_render_markdown),"markdown");
+        if(signedIn){
+            section(Texts.get(R.string.ui_profile));
+            accountRow(R.string.own_profile_title,R.string.own_profile_summary,host.ownProfile::show);
+            accountRow(R.string.privacy_title,R.string.privacy_summary,host.privacy::show);
+            accountRow(R.string.devices_title,R.string.devices_summary,host.devices::show);
+        }
         section(Texts.get(R.string.ui_connection));
         if(signedIn)row(Texts.get(R.string.ui_data_and_storage),Texts.get(R.string.ui_cache_and_media_auto_download),()->{
             dialog.dismiss();
@@ -104,9 +110,31 @@ final class AppSettings {
             dialog.dismiss();
             host.proxy();
         });
+        section(Texts.get(R.string.ui_other));
+        row(Texts.get(R.string.transfer_settings_title),Texts.get(R.string.transfer_settings_summary),()->{
+            dialog.dismiss();
+            host.transfer.show();
+        });
+        row(Texts.get(R.string.crash_report_title),Texts.get(R.string.crash_report_summary),()->{
+            dialog.dismiss();
+            host.crashReport.show();
+        });
         row(Texts.get(R.string.ui_about),"Rusticsgram "+BuildConfig.VERSION_NAME,this::about);
         dialog=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_settings)).setView(scroll)
                 .setPositiveButton(Texts.get(R.string.ui_done),null).show();
+    }
+
+    private void accountRow(int title,int summary,Runnable action){
+        int slot=host.client.slot(),epoch=host.client.epoch();
+        row(Texts.get(title),Texts.get(summary),()->{
+            if(!host.connectionScope(slot,epoch))return;
+            if(host.currentUser<=0){
+                host.notice(Texts.get(R.string.ui_waiting_for_account_data));
+                return;
+            }
+            dialog.dismiss();
+            action.run();
+        });
     }
 
     private void about(){

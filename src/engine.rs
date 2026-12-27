@@ -12,6 +12,7 @@ mod community;
 #[cfg(test)]
 mod community_tests;
 mod composer;
+mod devices;
 mod diagnostics;
 #[cfg(test)]
 mod diagnostics_tests;
@@ -21,7 +22,9 @@ mod inline;
 mod markdown;
 mod message_pins;
 mod music;
+mod own_profile;
 pub(crate) mod polls;
+mod privacy;
 mod profile;
 mod proxy_list;
 mod recipients;
@@ -155,6 +158,9 @@ pub struct Engine {
     uploads: HashMap<(i64, i64), String>,
     albums: albums::Albums,
     diagnostics: diagnostics::Diagnostics,
+    own_profile: own_profile::OwnProfile,
+    privacy: privacy::Privacy,
+    devices: devices::Devices,
     proxies: proxy_list::ProxyList,
 }
 
@@ -257,6 +263,9 @@ impl Engine {
         self.pending_pins.clear();
     }
     fn clear_panels(&mut self) {
+        self.clear_own_profile();
+        self.clear_privacy();
+        self.clear_devices();
         self.clear_sticker_catalog();
         self.close_cache();
         self.reset_auto_profile();
@@ -270,6 +279,9 @@ impl Engine {
     }
     fn authorize(&mut self, a: &V) {
         if ty(a).strip_prefix("authorizationState") != Some(self.auth.as_str()) {
+            self.clear_own_profile();
+            self.clear_privacy();
+            self.clear_devices();
             self.close_proxies();
             self.diagnostics_invalidate();
         }
@@ -737,6 +749,18 @@ impl Engine {
         let id = n(&c["id"]);
         let value = s(&c["value"]);
         let cmd = s(&c["cmd"]);
+        if cmd.starts_with("ownProfile") {
+            self.own_profile_command(c);
+            return;
+        }
+        if cmd.starts_with("privacy") {
+            self.privacy_command(c);
+            return;
+        }
+        if cmd.starts_with("devices") {
+            self.devices_command(c);
+            return;
+        }
         if cmd.starts_with("cache") {
             self.cache_command(c);
             return;
@@ -943,6 +967,11 @@ impl Engine {
             "latest" if self.chat!=0 && self.forum.is_none() => self.open(self.chat),
             "older" if self.history.older && !self.history.loading => {
                 if let Some((&first,_))=self.history.rows.first_key_value() {self.history_page(first);}
+            }
+            "resumeReading" if self.unread_scope(c) && id > 0
+                && self.chats.get(&self.chat).is_some_and(|chat| n(&chat["secret"]) == 0) => {
+                self.clear_chat_search();
+                self.jump_to_message(id);
             }
             "unread" if self.unread_scope(c) && !self.history.seeking_unread => {
                 self.seek_unread();

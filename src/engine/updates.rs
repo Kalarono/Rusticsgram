@@ -234,6 +234,18 @@ impl Engine {
             _ => "",
         };
         let mut row = message(m, name);
+        // The display label is deliberately blank in private chats and is never an ID.
+        if self
+            .chats
+            .get(&self.chat)
+            .is_some_and(|c| n(&c["secret"]) == 0)
+        {
+            match ty(sender) {
+                "messageSenderUser" => row["senderUser"] = json!(n(&sender["user_id"])),
+                "messageSenderChat" => row["senderChat"] = json!(n(&sender["chat_id"])),
+                _ => {}
+            }
+        }
         self.mark_secret_media(&mut row, m);
         if !row["media"].is_null()
             && m["can_be_saved"] == true
@@ -368,6 +380,15 @@ impl Engine {
         self.error(&clip(msg, 180));
     }
     fn handle_response(&mut self, u: &V) {
+        if self.own_profile_response(u) {
+            return;
+        }
+        if self.privacy_response(u) {
+            return;
+        }
+        if self.devices_response(u) {
+            return;
+        }
         if self.composer_response(u) {
             return;
         }
@@ -692,9 +713,19 @@ impl Engine {
                 self.dirty_history = true;
             }
             "download" => self.download = 0,
-            "text" => self
-                .events
-                .push(json!({"event":"sent","chat":key,"token":extra[2],"ok":ty(u)=="message"})),
+            "text" => {
+                let topic = n(&extra[4]);
+                let accepted = ty(u) == "message"
+                    && n(&u["chat_id"]) == key
+                    && n(&u["id"]) != 0
+                    && (topic == 0
+                        || (ty(&u["topic_id"]) == "messageTopicForum"
+                            && n(&u["topic_id"]["forum_topic_id"]) == topic))
+                    && (u["sending_state"].is_null()
+                        || ty(&u["sending_state"]) == "messageSendingStatePending");
+                self.events
+                    .push(json!({"event":"sent","chat":key,"token":extra[2],"ok":accepted}));
+            }
             _ => {}
         }
         if matches!(tag, "text" | "upload" | "sent") {
@@ -1217,6 +1248,8 @@ impl Engine {
     pub fn update(&mut self, u: &V) {
         let kind = ty(u);
         self.comment_update(u);
+        self.own_profile_update(u);
+        self.privacy_update(u);
         if matches!(
             kind,
             "updateMessageSendSucceeded" | "updateMessageSendFailed"

@@ -3222,6 +3222,34 @@ fn silent_upload_from_search_uses_the_original_permissions_before_jumping() {
 }
 
 #[test]
+fn rejected_text_cannot_clear_a_draft_even_if_tdlib_returns_a_message() {
+    for (chat, id, state, accepted) in [
+        (77, 90, "messageSendingStateFailed", false),
+        (88, 90, "messageSendingStatePending", false),
+        (77, 0, "messageSendingStatePending", false),
+        (77, 90, "messageSendingStatePending", true),
+    ] {
+        let (mut e, generation) = search_result_for_composition();
+        e.command(
+            &json!({"cmd":"text","chat":77,"generation":generation,"text":"keep me","token":9}),
+        );
+        let send = e.requests.last().unwrap();
+        assert_eq!(ty(send), "sendMessage");
+        let mut response = msg(chat, id);
+        response["@extra"] = send["@extra"].clone();
+        response["sending_state"] = json!({"@type":state});
+        e.update(&response);
+        let result = e
+            .flush()
+            .into_iter()
+            .find(|event| event["event"] == "sent")
+            .unwrap();
+        assert_eq!(result["ok"], accepted, "{state} from {chat}/{id}");
+        assert_eq!(result["token"], 9);
+    }
+}
+
+#[test]
 fn sending_from_search_returns_to_latest_after_validating_the_old_generation() {
     let (mut e, generation) = search_result_for_composition();
     e.command(&json!({"cmd":"text","chat":77,"generation":generation,"latest":true,"text":"hello","token":2}));

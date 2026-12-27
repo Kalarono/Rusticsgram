@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="privacy_title">Конфиденциальность</string>
+    <string name="privacy_summary">Телефон, статус, звонки, приглашения и блокировки</string>
+    <string name="privacy_phone">Номер телефона</string>
+    <string name="privacy_status">Время последней активности</string>
+    <string name="privacy_calls">Кто может звонить</string>
+    <string name="privacy_invites">Кто может приглашать в чаты</string>
+    <string name="privacy_blocked">Заблокированные пользователи и чаты</string>
+    <string name="privacy_loading">Загрузка…</string>
+    <string name="privacy_all">Все</string>
+    <string name="privacy_contacts">Мои контакты</string>
+    <string name="privacy_nobody">Никто</string>
+    <string name="privacy_custom">Особые правила</string>
+    <string name="privacy_rules">Правила сервера по порядку</string>
+    <string name="privacy_rules_hint">Первое подходящее правило определяет результат.</string>
+    <string name="privacy_change">Изменить основное правило</string>
+    <string name="privacy_confirm">Подтвердить изменение</string>
+    <string name="privacy_change_question">Изменить основное правило? Особые правила будут сохранены.</string>
+    <string name="privacy_unblock">Разблокировать</string>
+    <string name="privacy_unblock_question">Разблокировать выбранного пользователя или чат?</string>
+    <string name="privacy_empty">Список пуст</string>
+    <string name="privacy_name_loading">Имя загружается…</string>
+    <string name="privacy_name_unavailable">Имя недоступно</string>
+    <string name="privacy_previous">Назад по списку</string>
+    <string name="privacy_next">Далее по списку</string>
+    <string name="privacy_back">Назад</string>
+    <string name="privacy_retry">Повторить</string>
+    <string name="privacy_error">Не удалось получить или изменить настройки. Обновите данные и повторите попытку.</string>
+    <string name="privacy_changed">Правила изменились на сервере. Проверьте обновлённые данные.</string>
+    <string name="privacy_saved">Настройка сохранена. Загружаем актуальные правила.</string>
+    <string name="privacy_offline">Нет соединения. После подключения данные будут обновлены.</string>
+    <string name="privacy_busy">Проверка на сервере…</string>
+    <string name="privacy_block_saved">Разблокировано. Обновляем список.</string>
+    <string name="privacy_allow_all">Разрешить всем</string>
+    <string name="privacy_restrict_all">Запретить всем</string>
+    <string name="privacy_allow_contacts">Разрешить контактам</string>
+    <string name="privacy_restrict_contacts">Запретить контактам</string>
+    <string name="privacy_allow_users">Разрешить пользователям</string>
+    <string name="privacy_restrict_users">Запретить пользователям</string>
+    <string name="privacy_allow_chats">Разрешить участникам чатов</string>
+    <string name="privacy_restrict_chats">Запретить участникам чатов</string>
+    <string name="privacy_allow_bots">Разрешить ботам</string>
+    <string name="privacy_restrict_bots">Запретить ботам</string>
+    <string name="privacy_allow_premium">Разрешить пользователям Premium</string>
+</resources>

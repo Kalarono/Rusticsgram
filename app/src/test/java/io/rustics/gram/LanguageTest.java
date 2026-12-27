@@ -115,6 +115,35 @@ public class LanguageTest {
         assertEquals(110,AppSettings.interfaceScale(controller.get()));
     }
 
+    @Test @Config(sdk={23,34}) public void deviceToolsWorkBeforeLoginAndAccountControlsRequireSignIn(){
+        ScreenTest.OfflineActivity host=launch("ru");
+        new AppSettings(host).show(false);
+        AlertDialog publicSettings=ShadowAlertDialog.getLatestAlertDialog();
+        View publicRows=publicSettings.getWindow().getDecorView();
+        assertNull(text(publicRows,"Устройства"));
+        assertNull(text(publicRows,"Конфиденциальность"));
+        assertNull(text(publicRows,"Мой профиль"));
+        assertNotNull(text(publicRows,"Отчёт о сбое"));
+        TextView transfer=text(publicRows,"Перенос настроек");
+        assertNotNull(transfer);
+        ((View)transfer.getParent()).performClick();
+        AlertDialog tools=ShadowAlertDialog.getLatestAlertDialog();
+        assertNotSame(publicSettings,tools);
+        assertEquals(2,tools.getListView().getCount());
+        tools.dismiss();
+        host.onEvent(obj("event","auth","stage","Ready"));
+        host.onEvent(obj("event","me","id",42,"name","Me"));
+        new AppSettings(host).show(true);
+        View privateRows=ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView();
+        for(String label:new String[]{"Устройства","Мой профиль","Конфиденциальность","Отчёт о сбое"}){
+            TextView found=text(privateRows,label);
+            assertNotNull(label,found);
+            View action=(View)found.getParent();
+            assertTrue(action.isFocusable());
+            assertTrue(action.getContentDescription().toString().startsWith(label+", "));
+        }
+    }
+
     @Test public void deliveryStateFollowsTheLanguageAfterProcessRestart(){
         ScreenTest.OfflineActivity host=launch("ru");
         Push.connect(host,"example.synthetic.distributor");

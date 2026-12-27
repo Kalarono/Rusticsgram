@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cs_type">Type</string>
+    <string name="cs_sender">Sender</string>
+    <string name="cs_date">Date</string>
+    <string name="cs_all">All</string>
+    <string name="cs_photo">Photos</string>
+    <string name="cs_video">Videos</string>
+    <string name="cs_photo_video">Photos and videos</string>
+    <string name="cs_document">Files</string>
+    <string name="cs_audio">Audio</string>
+    <string name="cs_voice">Voice notes</string>
+    <string name="cs_video_note">Video notes</string>
+    <string name="cs_animation">Animations</string>
+    <string name="cs_url">Links</string>
+    <string name="cs_choose_type">Attachment type</string>
+    <string name="cs_choose_sender">Message sender</string>
+    <string name="cs_no_senders">No known senders in the current window</string>
+    <string name="cs_go_date">Go to date</string>
+</resources>

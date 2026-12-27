@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transfer_settings_title">Перенос настроек</string>
+    <string name="transfer_settings_summary">Импорт и экспорт настроек интерфейса и лимитов автозагрузки</string>
+    <string name="transfer_settings_export">Экспорт</string>
+    <string name="transfer_settings_import">Импорт</string>
+    <string name="transfer_settings_apply">Применить</string>
+    <string name="transfer_settings_error">Не удалось перенести настройки.</string>
+    <string name="transfer_settings_exported">Настройки сохранены и проверены.</string>
+    <string name="transfer_settings_stale">Профиль изменился. Повторите перенос.</string>
+    <string name="transfer_settings_profile_required">Для импорта лимитов войдите в профиль.</string>
+    <string name="transfer_settings_call">Завершите звонок перед импортом настроек.</string>
+    <string name="transfer_settings_apply_failed">Не удалось применить все настройки. Проверьте их перед повторной попыткой.</string>
+    <string name="transfer_settings_confirm_interface">Применить настройки интерфейса из выбранного файла?</string>
+    <string name="transfer_settings_confirm_limits">Применить настройки интерфейса и лимиты автозагрузки текущего профиля? Wi-Fi — %1$d МиБ, мобильная сеть — %2$d МиБ. Типы медиа останутся прежними.</string>
+    <string name="transfer_settings_verify_failed">Файл записан, но проверить его не удалось.</string>
+    <string name="transfer_settings_write_failed">Не удалось записать файл. Он может быть неполным.</string>
+</resources>
