@@ -199,6 +199,8 @@ final class CallVideo {
     // NTgCalls opens the Android camera asynchronously. The first captured frame
     // confirms that opening worked. A stalled stream also needs to be released.
     private final class Capture implements Runnable {
+        // NTgCalls stamps local frames with webrtc::TimeMillis() (CLOCK_MONOTONIC
+        // on Android). Exclude even the switch millisecond: it may belong to either lens.
         volatile long last=SystemClock.uptimeMillis();
         boolean seen;
         public void run(){
@@ -210,10 +212,11 @@ final class CallVideo {
         }
     }
 
-    synchronized void captured(byte[] data,int width,int height,int rotation){
+    synchronized void captured(byte[] data,int width,int height,int rotation,long capturedAt){
         Capture current=capture;
-        if(current==null || !thumbnail.offer(data,width,height,rotation))return;
-        current.last=SystemClock.uptimeMillis();
+        if(current==null || capturedAt<=current.last
+                || capturedAt>SystemClock.uptimeMillis() || !thumbnail.offer(data,width,height,rotation))return;
+        current.last=capturedAt;
         if(current.seen)return;
         current.seen=true;
         main.post(()->{

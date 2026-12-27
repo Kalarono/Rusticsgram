@@ -58,7 +58,8 @@ final class WebRtcCall implements CallMedia {
                     case VIDEO_ROTATION_270:rotation=270;break;
                     default:rotation=0;
                 }
-                if(mode==StreamMode.CAPTURE)events.captured(frame.data,info.width,info.height,rotation);
+                if(mode==StreamMode.CAPTURE)events.captured(frame.data,info.width,info.height,rotation,
+                        info.absolute_capture_timestamp_ms);
                 else events.frame(frame.data,info.width,info.height,rotation);
                 return;
             }

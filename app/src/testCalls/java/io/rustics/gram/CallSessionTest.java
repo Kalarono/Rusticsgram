@@ -488,7 +488,12 @@ public class CallSessionTest {
     }
 
     private void captureFrame(){
-        peer.events.captured(new byte[]{80,80,80,80,(byte)128,(byte)128},2,2,0);
+        ShadowLooper.shadowMainLooper().idleFor(java.time.Duration.ofMillis(1));
+        captureAt(android.os.SystemClock.uptimeMillis());
+    }
+
+    private void captureAt(long timestamp){
+        peer.events.captured(new byte[]{80,80,80,80,(byte)128,(byte)128},2,2,0,timestamp);
         ShadowLooper.idleMainLooper();
     }
 
@@ -531,7 +536,8 @@ public class CallSessionTest {
         connectVideo(67);
         videoButton("Включить заднюю камеру").performClick();
         ArrayList<View> previews=new ArrayList<>();
-        peer.events.captured(new byte[1],640,480,0);
+        ShadowLooper.shadowMainLooper().idleFor(java.time.Duration.ofMillis(1));
+        peer.events.captured(new byte[1],640,480,0,android.os.SystemClock.uptimeMillis());
         ShadowLooper.idleMainLooper();
         assertTrue(visibleLabel("Запуск задней камеры…"));
         captureFrame();
@@ -554,6 +560,30 @@ public class CallSessionTest {
         assertFalse(preview.isShown());
     }
 
+    @Test public void delayedCaptureCannotConfirmADifferentLensOrExtendItsDeadline()throws Exception{
+        Shadow.<ShadowApplication>extract(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.CAMERA);
+        connectVideo(97);
+        videoButton("Включить переднюю камеру").performClick();
+        captureFrame();
+        assertTrue(visibleLabel("Передняя камера включена"));
+        long first=android.os.SystemClock.uptimeMillis();
+        ShadowLooper.shadowMainLooper().idleFor(java.time.Duration.ofMillis(20));
+        videoButton("Переключить на заднюю камеру").performClick();
+        long switched=android.os.SystemClock.uptimeMillis();
+        ShadowLooper.shadowMainLooper().idleFor(java.time.Duration.ofSeconds(6));
+        captureAt(first);
+        captureAt(switched);
+        assertTrue(visibleLabel("Запуск задней камеры…"));
+        assertFalse(visibleLabel("Задняя камера включена"));
+        ShadowLooper.shadowMainLooper().idleFor(java.time.Duration.ofSeconds(3));
+        assertEquals("true/OFF",picture());
+        videoButton("Включить заднюю камеру").performClick();
+        captureAt(first);
+        assertFalse(visibleLabel("Задняя камера включена"));
+        captureFrame();
+        assertTrue(visibleLabel("Задняя камера включена"));
+    }
+
     @Test public void cameraTimeoutAndFramesCannotLeakAcrossPauseOrRedial()throws Exception{
         Shadow.<ShadowApplication>extract(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.CAMERA);
         connectVideo(88);
@@ -568,7 +598,7 @@ public class CallSessionTest {
         owner.stop();
         connectVideo(89);
         videoButton("Включить заднюю камеру").performClick();
-        previous.captured(new byte[]{70,70,70,70,(byte)128,(byte)128},2,2,0);
+        previous.captured(new byte[]{70,70,70,70,(byte)128,(byte)128},2,2,0,android.os.SystemClock.uptimeMillis());
         ShadowLooper.idleMainLooper();
         assertFalse(visibleLabel("Задняя камера включена"));
         captureFrame();
