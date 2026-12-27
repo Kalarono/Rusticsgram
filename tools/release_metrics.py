@@ -25,6 +25,8 @@ def published():
         request = Request(f"https://api.github.com/repos/{UPSTREAM}/releases?per_page=100&page={page}",
                           headers={"Accept": "application/vnd.github+json",
                                    "User-Agent": "Rusticsgram-release-comparison"})
+        if token := os.getenv("RUSTICS_RELEASE_TOKEN"):
+            request.add_header("Authorization", "Bearer " + token)
         with urlopen(request, timeout=30) as data:
             releases = json.load(data)
         for release in releases:
@@ -35,9 +37,10 @@ def published():
 
 
 def describe(release):
+    assets = {f"app-{variant}-{abi}-release.apk" for variant in VARIANTS for abi in ABI}
     return {"name": release["tag_name"], "published": release["published_at"],
             "sizes": {a["name"]: a["size"] for a in release["assets"]
-                      if a.get("state") == "uploaded" and a["name"].endswith("-release.apk")}}
+                      if a.get("state") == "uploaded" and a["name"] in assets}}
 
 
 def reference(directory):
@@ -50,7 +53,7 @@ def reference(directory):
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
         if os.environ["GITHUB_REPOSITORY"] != UPSTREAM or event["release"]["tag_name"] != tag:
             raise SystemExit("Release event must identify an upstream tag")
-        current = event["release"]
+        current = current or event["release"]
     if tag and not current:
         raise SystemExit("Published release not found")
     candidates = [r for r in releases if ALPHA.fullmatch(r["tag_name"]) and
@@ -66,8 +69,10 @@ def reference(directory):
 
 
 def adb(*args, timeout=30):
-    return subprocess.run(["adb", *args], check=True, capture_output=True, text=True,
-                          timeout=timeout).stdout.strip()
+    result = subprocess.run(["adb", *args], capture_output=True, text=True, timeout=timeout)
+    if result.returncode:
+        raise RuntimeError(f"adb {args[0]} exited with {result.returncode}: {result.stderr[-500:]}")
+    return result.stdout.strip()
 
 
 def pid():

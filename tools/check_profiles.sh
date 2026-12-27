@@ -38,6 +38,8 @@ if [[ $# == 4 ]]; then
             adb install "$apk"
             python3 tools/release_metrics.py "$results" sample "$abi" "$page" "$side" "$flavor" "$apk"
             # Only the no-INTERNET fixture just installed on this fresh emulator.
+            adb shell am force-stop "$package"
+            [[ -z "$(adb shell pidof "$package" | tr -d '\r' || true)" ]]
             adb uninstall "$package"
         done
     done

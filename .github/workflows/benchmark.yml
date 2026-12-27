@@ -20,8 +20,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  baseline:
     if: github.event_name != 'release' || github.repository == 'artkovalsky/Rusticsgram'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.reference.outputs.tag }}
+      releases: ${{ steps.reference.outputs.releases }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/release_metrics.py
+          sparse-checkout-cone-mode: false
+      - name: Choose one published baseline for all four ABIs
+        id: reference
+        if: github.event_name != 'workflow_dispatch' || inputs.compare
+        env:
+          RUSTICS_RELEASE_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(python3 tools/release_metrics.py "$RUNNER_TEMP/metadata" reference)
+          echo "tag=$previous" >> "$GITHUB_OUTPUT"
+          echo "releases=$(cat "$RUNNER_TEMP/metadata/releases.json")" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: baseline
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -47,6 +70,8 @@ jobs:
       ABI: ${{ matrix.abi }}
       ANDROID_SERIAL: emulator-5554
       COMPARE: ${{ github.event_name != 'workflow_dispatch' || inputs.compare }}
+      PREVIOUS: ${{ needs.baseline.outputs.tag }}
+      RELEASES_JSON: ${{ needs.baseline.outputs.releases }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -107,9 +132,11 @@ jobs:
             -Pabis="$abi" :app:assembleLiteBenchmark :app:assembleCallsBenchmark
           if [[ "$COMPARE" == true ]]; then
             results="$RUNNER_TEMP/measurements"
-            previous=$(python3 tools/release_metrics.py "$results" reference)
-            echo "Comparing with $previous"
-            git fetch --no-tags --depth=1 https://github.com/artkovalsky/Rusticsgram.git "refs/tags/$previous"
+            mkdir -p "$results"
+            test -n "$RELEASES_JSON"
+            printf '%s\n' "$RELEASES_JSON" > "$results/releases.json"
+            echo "Comparing with $PREVIOUS"
+            git fetch --no-tags --depth=1 https://github.com/artkovalsky/Rusticsgram.git "refs/tags/$PREVIOUS"
             git rev-parse 'FETCH_HEAD^{commit}' > "$results/baseline-sha.txt"
             git rev-parse HEAD > "$results/candidate-sha.txt"
             base="$GITHUB_WORKSPACE"
