@@ -17,6 +17,12 @@ import static io.rustics.gram.Native.obj;
 import static io.rustics.gram.Ui.*;
 
 public class MainActivity extends Activity implements Native.Listener {
+    final Dialogs dialogs=new Dialogs(this);
+    DeviceLock deviceLock;
+    private ActionMode selectionMode;
+    private Intent afterUnlock;
+    private int afterUnlockSlot;
+    private final ArrayList<Runnable> protectedResults=new ArrayList<>();
     private static long attachmentToken;
     private boolean imeVisible;
     Ui ui;
@@ -91,8 +97,7 @@ public class MainActivity extends Activity implements Native.Listener {
     }
 
     @Override public void onCreate(Bundle state) {
-        super.onCreate(state);
-        openNotificationSettings=getIntent().hasCategory("android.intent.category.NOTIFICATION_PREFERENCES");
+        super.onCreate(DeviceLock.enabled(this)?null:state);
         ui = new Ui(this);
         client = Native.get(this);
         downloads = new AutoDownload(this);
@@ -128,12 +133,20 @@ public class MainActivity extends Activity implements Native.Listener {
         if(Build.VERSION.SDK_INT>=33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::back);
         incomingShares=new IncomingShares(this,source->source.prepare(getApplicationContext()));
-        if(state==null)incomingShares.receive(getIntent());
+        deviceLock=new DeviceLock(this,ui,root,this::resumeContent,this::hideContent);
         loading();
-        if(state==null)receiveMessageLink(getIntent());
+        if(state==null)acceptIntent(getIntent());
     }
     @Override protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);
+        acceptIntent(intent);
+    }
+    private void acceptIntent(Intent intent){
+        if(deviceLock.locked()){
+            afterUnlock=intent;
+            afterUnlockSlot=client.slot();
+            return;
+        }
         receiveMessageLink(intent);
         openNotificationSettings=intent.hasCategory("android.intent.category.NOTIFICATION_PREFERENCES");
         incomingShares.receive(intent);
@@ -182,6 +195,15 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     @Override protected void onStart(){
         super.onStart();
+        if(!deviceLock.locked())startContent();
+    }
+    private void startContent(){
+        if(started || isFinishing() || isDestroyed())return;
+        if(afterUnlock!=null){
+            Intent incoming=afterUnlock;
+            afterUnlock=null;
+            if(client.slot()==afterUnlockSlot)acceptIntent(incoming);
+        }
         resourcePolicy.start();
         started=true;
         calls.attach(this);
@@ -202,7 +224,49 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     @Override protected void onResume(){
         super.onResume();
+        deviceLock.resume();
+    }
+    private void resumeContent(){
+        startContent();
+        if(!started)return;
         attachments.textResumed(true);
+        if(!protectedResults.isEmpty()){
+            ArrayList<Runnable> results=new ArrayList<>(protectedResults);
+            protectedResults.clear();
+            for(Runnable action:results)if(started && !deviceLock.locked())action.run();
+        }
+    }
+    private void hideContent(){
+        if(selectionMode!=null)selectionMode.finish();
+        if(started){
+            hideKeyboard();
+            stopContent();
+        }
+        dialogs.dismissAll();
+    }
+    @Override public void onActionModeStarted(ActionMode mode){
+        super.onActionModeStarted(mode);
+        selectionMode=mode;
+        if(deviceLock!=null && deviceLock.locked())mode.finish();
+    }
+    @Override public void onActionModeFinished(ActionMode mode){
+        if(selectionMode==mode)selectionMode=null;
+        super.onActionModeFinished(mode);
+    }
+    void lockSettingChanged(boolean enabled){
+        if(enabled){
+            dialogs.protectAll();
+            VideoPicture.stopAll();
+            Calls.clearIncoming(this);
+        }
+        client.enableAlerts(client.alertsEnabled());
+        MusicService.refreshLanguage();
+    }
+    @Override protected void onSaveInstanceState(Bundle state){
+        super.onSaveInstanceState(DeviceLock.enabled(this)?new Bundle():state);
+    }
+    @Override protected void onRestoreInstanceState(Bundle state){
+        if(!DeviceLock.enabled(this))super.onRestoreInstanceState(state);
     }
     @Override protected void onPause(){
         attachments.textResumed(false);
@@ -211,6 +275,7 @@ public class MainActivity extends Activity implements Native.Listener {
             conversation.closeSecret();
             conversation.saveDraft();
         }
+        deviceLock.pause();
         super.onPause();
     }
     @Override public void onTrimMemory(int level){
@@ -224,6 +289,11 @@ public class MainActivity extends Activity implements Native.Listener {
         super.onLowMemory();
     }
     @Override protected void onStop(){
+        stopContent();
+        super.onStop();
+    }
+    private void stopContent(){
+        if(!started)return;
         resourcePolicy.stop();
         incomingMessage=null;
         microphoneRoom=null;
@@ -254,9 +324,11 @@ public class MainActivity extends Activity implements Native.Listener {
         pauseMedia();
         if (conversation!=null) conversation.pause();
         client.detach(this);
-        super.onStop();
     }
     @Override protected void onDestroy(){
+        deviceLock.destroy();
+        afterUnlock=null;
+        protectedResults.clear();
         closeAccountSettings();
         cardPicker.reset();
         attachments.reset();
@@ -281,6 +353,7 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     @Override public void onBackPressed(){back();}
     void back(){
+        if(deviceLock.locked()){moveTaskToBack(true);return;}
         if(conversation!=null){
             if(conversation.clearSelection())return;
             pauseMedia();
@@ -353,8 +426,7 @@ public class MainActivity extends Activity implements Native.Listener {
         conversation=null;
         forum=null;
         roomTopic=0;
-        if (secure) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        deviceLock.protect(secure);
         error=null;
         connection=null;
         search=null;
@@ -555,7 +627,7 @@ public class MainActivity extends Activity implements Native.Listener {
             entries.add(Texts.get(R.string.transfers_title));
             entries.add(Texts.get(R.string.ui_log_out));
         }
-        new AlertDialog.Builder(this).setTitle("Rusticsgram").setItems(entries.toArray(new String[0]),(d,i)->{
+        Dialogs.alert(this).setTitle("Rusticsgram").setItems(entries.toArray(new String[0]),(d,i)->{
             if(i<3) {
                 if(i+1!=client.slot()) switchTo(i+1,false);
             } else if(i==3)new AppSettings(this).show(screen.equals("list"));
@@ -574,7 +646,7 @@ public class MainActivity extends Activity implements Native.Listener {
             else if(i==9 && screen.equals("list") && menuOwner==currentUser && connectionScope(menuSlot,menuEpoch))
                 transfers.show();
             else if(i==10 && screen.equals("list") && menuOwner==currentUser && connectionScope(menuSlot,menuEpoch))
-                new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_log_out_of_account))
+                Dialogs.alert(this).setTitle(Texts.get(R.string.ui_log_out_of_account))
                 .setMessage(Texts.get(R.string.ui_secret_chats_for_this_account_on_this))
                 .setNegativeButton(Texts.get(R.string.ui_cancel),null).setPositiveButton(Texts.get(R.string.ui_log_out_2),(dd,w)->{
                     if(menuOwner==currentUser && connectionScope(menuSlot,menuEpoch))switchTo(menuSlot,true);
@@ -632,19 +704,19 @@ public class MainActivity extends Activity implements Native.Listener {
         long owner=currentUser;
         int slot=client.slot(),epoch=client.epoch();
         if(Push.legacy(this))state+=Texts.get(R.string.ui_legacy_gcompat_up_method);
-        new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_notifications)+state).setItems(options,(dialog,i)->{
+        Dialogs.alert(this).setTitle(Texts.get(R.string.ui_notifications)+state).setItems(options,(dialog,i)->{
             if(i==5){
                 if(owner>0 && owner==currentUser && connectionScope(slot,epoch))AlertCommand.chooseMode(this);
                 return;
             }
             if(i==4){
                 if(!Push.hasGoogleServices(this)){
-                    new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_cloud_delivery_unavailable))
+                    Dialogs.alert(this).setTitle(Texts.get(R.string.ui_cloud_delivery_unavailable))
                         .setMessage(Texts.get(R.string.ui_enable_google_play_services_or_microg_with))
                         .setNegativeButton(Texts.get(R.string.ui_close),null).show();
                     return;
                 }
-                new AlertDialog.Builder(this).setTitle("microG / Google Play")
+                Dialogs.alert(this).setTitle("microG / Google Play")
                     .setMessage(Texts.get(R.string.ui_rusticsgram_will_connect_to_cloud_delivery_through))
                     .setPositiveButton(Texts.get(R.string.ui_check),(d,w)->allowDelivery(Push.EMBEDDED))
                     .setNegativeButton(Texts.get(R.string.ui_cancel),null).show();
@@ -654,15 +726,15 @@ public class MainActivity extends Activity implements Native.Listener {
             if(i==2){startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.parse("package:"+getPackageName())));return;}
             if(i==0){
-                new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_direct_connection))
+                Dialogs.alert(this).setTitle(Texts.get(R.string.ui_direct_connection))
                     .setMessage(Texts.get(R.string.ui_a_background_telegram_service_will_run_for))
                     .setPositiveButton(Texts.get(R.string.ui_enable),(d,w)->allowDelivery("")).setNegativeButton(Texts.get(R.string.ui_cancel),null).show();
             }else if(providers.isEmpty()){
-                new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_no_unifiedpush_provider))
+                Dialogs.alert(this).setTitle(Texts.get(R.string.ui_no_unifiedpush_provider))
                     .setMessage(Texts.get(R.string.ui_install_and_configure_a_provider_supporting_simple))
                     .setPositiveButton(Texts.get(R.string.ui_provider_list),(d,w)->openUrl("https://unifiedpush.org/users/distributors/"))
                     .setNegativeButton(Texts.get(R.string.ui_close),null).show();
-            }else new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_choose_a_unifiedpush_provider))
+            }else Dialogs.alert(this).setTitle(Texts.get(R.string.ui_choose_a_unifiedpush_provider))
                 .setItems(providers.toArray(new String[0]),(d,n)->allowDelivery(providers.get(n))).show();
         }).show();
     }
@@ -829,7 +901,7 @@ public class MainActivity extends Activity implements Native.Listener {
             String archive=restore?Texts.get(R.string.ui_unarchive):Texts.get(R.string.ui_move_to_archive);
             String[] actions=pinState==null?new String[]{archive}:
                     new String[]{pinState?Texts.get(R.string.ui_unpin_chat):Texts.get(R.string.ui_pin_chat),archive};
-            new AlertDialog.Builder(this).setItems(actions,(dialog,which)->{
+            Dialogs.alert(this).setItems(actions,(dialog,which)->{
                 if(epoch!=client.epoch() || !started || !screen.equals("list"))return;
                 JSONObject current=currentListChat(chatId);
                 if(current==null)return;
@@ -921,7 +993,7 @@ public class MainActivity extends Activity implements Native.Listener {
             labels.add(folderName(folder));
             ids.add(folder.optLong("id"));
         }
-        new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_telegram_folders)).setItems(labels.toArray(new String[0]),(dialog,index)->{
+        Dialogs.alert(this).setTitle(Texts.get(R.string.ui_telegram_folders)).setItems(labels.toArray(new String[0]),(dialog,index)->{
             if(index==0)cmd("folderNew");
             else cmd("folderEdit","id",ids.get(index-1));
         }).setNegativeButton(Texts.get(R.string.ui_close),null).show();
@@ -929,7 +1001,7 @@ public class MainActivity extends Activity implements Native.Listener {
 
     void chooseChatFilter(){
         String[] categories={Texts.get(R.string.ui_all),Texts.get(R.string.ui_unread_2),Texts.get(R.string.ui_personal),Texts.get(R.string.ui_groups),Texts.get(R.string.ui_channels)};
-        new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_chat_filter))
+        Dialogs.alert(this).setTitle(Texts.get(R.string.ui_chat_filter))
                 .setSingleChoiceItems(categories,filter,(dialog,index)->{
                     filter=index;
                     firstChat=firstOffset=0;
@@ -1015,6 +1087,13 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     @Override public void onRequestPermissionsResult(int code,String[] perms,int[] results){
         super.onRequestPermissionsResult(code,perms,results);
+        if(deviceLock.locked()){
+            protectedResults.add(()->permissionResult(code,perms,results));
+            return;
+        }
+        permissionResult(code,perms,results);
+    }
+    private void permissionResult(int code,String[] perms,int[] results){
         boolean granted=results.length>0 && results[0]==PackageManager.PERMISSION_GRANTED;
         if(cardPicker.permission(code,granted))return;
         if(code==96){
@@ -1047,6 +1126,14 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
+        if(deviceLock.result(requestCode,resultCode))return;
+        if(deviceLock.locked()){
+            protectedResults.add(()->activityResult(requestCode,resultCode,data));
+            return;
+        }
+        activityResult(requestCode,resultCode,data);
+    }
+    private void activityResult(int requestCode,int resultCode,Intent data){
         if(ownProfile.result(requestCode,resultCode,data) || transfer.result(requestCode,resultCode,data)
                 || crashReport.result(requestCode,resultCode,data))return;
         if(cardPicker.result(requestCode,resultCode,data))return;
@@ -1080,7 +1167,7 @@ public class MainActivity extends Activity implements Native.Listener {
 
     private void storyOptions(){
         if(ResourcePolicy.storiesOff(this))return;
-        new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_stories))
+        Dialogs.alert(this).setTitle(Texts.get(R.string.ui_stories))
                 .setItems(new String[]{Texts.get(R.string.ui_view_stories),Texts.get(R.string.ui_add_story)},(d,i)->{
                     if(!started || !screen.equals("list") || ResourcePolicy.storiesOff(this))return;
                     if(i==0){wantStories=true;cmd("stories");}else attachments.checkStory();
@@ -1098,7 +1185,7 @@ public class MainActivity extends Activity implements Native.Listener {
             labels[i]=(row.optBoolean("unread")?"•  ":"")+row.optString("title")+"  ·  "+
                 storyTime(row.optLong("date"),now);
         }
-        new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_stories)).setItems(labels,(d,i)->{
+        Dialogs.alert(this).setTitle(Texts.get(R.string.ui_stories)).setItems(labels,(d,i)->{
             if(!started || !screen.equals("list") || ResourcePolicy.storiesOff(this))return;
             JSONObject row=items.optJSONObject(i);
             cmd("story","id",row.optLong("id"),"story",row.optLong("story"));
@@ -1271,7 +1358,7 @@ public class MainActivity extends Activity implements Native.Listener {
                 break;
             case "loading":
                 endDownload();
-                AlertDialog.Builder progress=new AlertDialog.Builder(this).setMessage(Texts.get(R.string.ui_loading_media))
+                AlertDialog.Builder progress=Dialogs.alert(this).setMessage(Texts.get(R.string.ui_loading_media))
                     .setNegativeButton(Texts.get(R.string.ui_cancel),(d,i)->cmd("cancel")).setOnCancelListener(d->cmd("cancel"));
                 if(e.optBoolean("transfers"))progress.setNeutralButton(Texts.get(R.string.transfers_title),null);
                 downloading=progress.show();

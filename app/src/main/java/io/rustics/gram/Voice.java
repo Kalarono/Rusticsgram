@@ -74,7 +74,7 @@ final class Voice {
             timer.setTextSize(32);
             int pad = (int) (24 * activity.getResources().getDisplayMetrics().density);
             timer.setPadding(pad, pad, pad, pad);
-            AlertDialog.Builder recording = new AlertDialog.Builder(activity)
+            AlertDialog.Builder recording = Dialogs.alert(activity)
                     .setTitle(Texts.get(R.string.ui_voice_message))
                     .setView(timer)
                     .setNegativeButton(Texts.get(R.string.ui_cancel_2), (d, w) -> cancel())
@@ -130,7 +130,7 @@ final class Voice {
         SchedulePicker.Guard guard=()->draft==file && activity.client.epoch()==epoch && target.canUpload("voice")
             && target.sameAttachmentContext(generation,reply);
         if(!guard.valid()){discard();return;}
-        AlertDialog preview=new AlertDialog.Builder(activity)
+        AlertDialog preview=Dialogs.alert(activity)
             .setTitle(Texts.get(R.string.ui_voice_message))
             .setMessage(target.destination()+" · "+seconds+Texts.get(R.string.ui_seconds_suffix))
             .setNegativeButton(Texts.get(R.string.ui_cancel),null)

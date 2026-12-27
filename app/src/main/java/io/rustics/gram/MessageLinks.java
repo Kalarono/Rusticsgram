@@ -55,7 +55,7 @@ final class MessageLinks {
 
     void offerExternal(String url,Runnable confirmed){
         close();
-        AlertDialog confirm=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ml_external))
+        AlertDialog confirm=Dialogs.alert(host).setTitle(Texts.get(R.string.ml_external))
             .setMessage(url).setNegativeButton(android.R.string.cancel,null)
             .setPositiveButton(Texts.get(R.string.ui_open),(d,i)->{
                 if(dialog==d && !host.isFinishing() && !host.isDestroyed()){
@@ -171,7 +171,7 @@ final class MessageLinks {
             if(title.isEmpty())title=Texts.get(R.string.ml_chat);
             long expected=request;
             token=targetToken;
-            dialog=new AlertDialog.Builder(host)
+            dialog=Dialogs.alert(host)
                     .setTitle(Texts.get(R.string.ml_open))
                     .setMessage(String.format(Texts.locale(),Texts.get(R.string.ml_confirm),title,slot))
                     .setNegativeButton(Texts.get(R.string.ui_cancel),null)

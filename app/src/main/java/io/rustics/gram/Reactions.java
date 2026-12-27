@@ -97,7 +97,7 @@ final class Reactions {
         if(types.isEmpty()){host.notice(Texts.get(R.string.ui_no_reactions_available));return;}
         String[] suffixes=new String[types.size()];
         for(int i=0;i<suffixes.length;i++)suffixes[i]=selected.get(i)?"  ✓":"";
-        showList(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_reaction)).setAdapter(rows(host,types,suffixes),
+        showList(Dialogs.alert(host).setTitle(Texts.get(R.string.ui_reaction)).setAdapter(rows(host,types,suffixes),
                 (d,i)->choice.choose(types.get(i),selected.get(i))).setNegativeButton(Texts.get(R.string.ui_cancel),null));
     }
 }

@@ -123,7 +123,7 @@ final class InlineButtons extends LinearLayout {
         String text=event.optString("text"), url=event.optString("url");
         if(RichText.safeUrl(url)){
             if(!currentLink(rows,event))return;
-            new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_open_link))
+            Dialogs.alert(host).setTitle(Texts.get(R.string.ui_open_link))
                     .setMessage(text.isEmpty()?url:text+"\n\n"+url)
                     .setNegativeButton(Texts.get(R.string.ui_cancel),null)
                     .setPositiveButton(Texts.get(R.string.ui_open),(dialog,which)->{
@@ -131,7 +131,7 @@ final class InlineButtons extends LinearLayout {
                             RichText.openWebUrl(host,url);
                     }).show();
         }else if(!text.isEmpty() && event.optBoolean("alert")){
-            new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_bot_response)).setMessage(text)
+            Dialogs.alert(host).setTitle(Texts.get(R.string.ui_bot_response)).setMessage(text)
                     .setPositiveButton(android.R.string.ok,null).show();
         }else if(!text.isEmpty()){
             Toast.makeText(host,text,Toast.LENGTH_SHORT).show();

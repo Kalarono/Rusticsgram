@@ -107,7 +107,7 @@ final class IncomingShares {
     }
 
     private void prepare(long ticket,SharedSource source,long chat,String title){
-        AlertDialog loading=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.incoming_prepare))
+        AlertDialog loading=Dialogs.alert(host).setTitle(Texts.get(R.string.incoming_prepare))
                 .setNegativeButton(android.R.string.cancel,null).create();
         dialog=loading;
         loading.setOnDismissListener(d->{if(dialog==d && request==ticket)cancel();});
@@ -148,7 +148,7 @@ final class IncomingShares {
         host.ui.pad(details,22,12);
         ScrollView scroll=new ScrollView(host);
         scroll.addView(details,Ui.FILL,Ui.WRAP);
-        AlertDialog prompt=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.incoming_confirm))
+        AlertDialog prompt=Dialogs.alert(host).setTitle(Texts.get(R.string.incoming_confirm))
                 .setView(scroll).setNegativeButton(android.R.string.cancel,null)
                 .setPositiveButton(Texts.get(R.string.incoming_send),(d,which)->{
                     if(d!=dialog || !dialog.isShowing() || !valid(ticket) || copy==null || !copy.file.isFile()){

@@ -136,6 +136,10 @@ final class AppSettings {
             accountRow(R.string.privacy_title,R.string.privacy_summary,host.privacy::show);
             accountRow(R.string.devices_title,R.string.devices_summary,host.devices::show);
         }
+        row(Texts.get(R.string.lock_title),Texts.get(DeviceLock.enabled(host)?R.string.lock_on:R.string.lock_off),()->{
+            dialog.dismiss();
+            host.deviceLock.change();
+        });
         section(Texts.get(R.string.ui_connection));
         int mode=ResourcePolicy.mode(host);
         row(Texts.get(R.string.resources_title),Texts.get(RESOURCE_NAMES[mode]),()->chooseResources(signedIn));
@@ -177,7 +181,7 @@ final class AppSettings {
             host.crashReport.show();
         });
         row(Texts.get(R.string.ui_about),"Rusticsgram "+BuildConfig.VERSION_NAME,this::about);
-        dialog=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_settings)).setView(scroll)
+        dialog=Dialogs.alert(host).setTitle(Texts.get(R.string.ui_settings)).setView(scroll)
                 .setPositiveButton(Texts.get(R.string.ui_done),null).show();
     }
 
@@ -220,7 +224,7 @@ final class AppSettings {
         link(content,"Kalarono",Texts.get(R.string.ui_developer_search_sending_and_media),"https://github.com/Kalarono");
         section(content,Texts.get(R.string.ui_source_code));
         link(content,Texts.get(R.string.ui_rusticsgram_on_github),Texts.get(R.string.ui_code_and_bug_discussions),"https://github.com/artkovalsky/Rusticsgram");
-        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_about)).setView(scroll)
+        Dialogs.alert(host).setTitle(Texts.get(R.string.ui_about)).setView(scroll)
                 .setPositiveButton(Texts.get(R.string.ui_close),null).show();
     }
 
@@ -244,7 +248,7 @@ final class AppSettings {
     }
 
     private void chooseLanguage(){
-        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_language))
+        Dialogs.alert(host).setTitle(Texts.get(R.string.ui_language))
                 .setSingleChoiceItems(languageNames(),languageIndex(),(choice,index)->{
                     choice.dismiss();
                     if(index==languageIndex())return;
@@ -263,7 +267,7 @@ final class AppSettings {
     }
 
     private void chooseTheme(){
-        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_theme))
+        Dialogs.alert(host).setTitle(Texts.get(R.string.ui_theme))
                 .setSingleChoiceItems(themes,themeIndex(),(choice,index)->{
                     choice.dismiss();
                     if(index==themeIndex())return;
@@ -280,7 +284,7 @@ final class AppSettings {
     private void chooseQuickReaction(boolean signedIn){
         String[] labels=new String[REACTIONS.length];
         for(int i=0;i<labels.length;i++)labels[i]=reactionLabel(i);
-        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.qr_title))
+        Dialogs.alert(host).setTitle(Texts.get(R.string.qr_title))
                 .setSingleChoiceItems(labels,reactionIndex(prefs),(choice,index)->{
                     prefs.edit().putString("chat.quickReaction",REACTIONS[index]).apply();
                     choice.dismiss();
@@ -292,7 +296,7 @@ final class AppSettings {
     private void chooseResources(boolean signedIn){
         String[] names=new String[RESOURCE_NAMES.length];
         for(int i=0;i<names.length;i++)names[i]=Texts.get(RESOURCE_NAMES[i]);
-        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.resources_title))
+        Dialogs.alert(host).setTitle(Texts.get(R.string.resources_title))
                 .setSingleChoiceItems(names,ResourcePolicy.mode(host),(choice,index)->{
                     prefs.edit().putString(ResourcePolicy.MODE,ResourcePolicy.MODES[index]).apply();
                     choice.dismiss();
@@ -302,7 +306,7 @@ final class AppSettings {
     }
 
     private void chooseSize(boolean signedIn){
-        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_message_text))
+        Dialogs.alert(host).setTitle(Texts.get(R.string.ui_message_text))
                 .setSingleChoiceItems(sizes,sizeIndex(prefs),(choice,index)->{
                     prefs.edit().putInt("chat.textSize",index).apply();
                     choice.dismiss();
@@ -312,7 +316,7 @@ final class AppSettings {
     }
 
     private void chooseScale(){
-        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_interface_scale))
+        Dialogs.alert(host).setTitle(Texts.get(R.string.ui_interface_scale))
                 .setSingleChoiceItems(SCALE_LABELS,scaleIndex(prefs),(choice,index)->{
                     choice.dismiss();
                     if(index==scaleIndex(prefs))return;

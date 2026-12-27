@@ -42,7 +42,7 @@ final class Privacy {
         body.setPadding(dp(16),dp(8),dp(16),dp(12));
         scroll.addView(body);
         render();
-        dialog=new AlertDialog.Builder(host).setTitle(text(R.string.privacy_title))
+        dialog=Dialogs.alert(host).setTitle(text(R.string.privacy_title))
             .setView(scroll).setPositiveButton(text(R.string.ui_close),(d,w)->close()).create();
         dialog.setOnDismissListener(d->{if(dialog==d) close();});
         dialog.setOnKeyListener((d,key,event)->{
@@ -204,7 +204,7 @@ final class Privacy {
     }
     private void confirmChange(String key,long revision,String choice) {
         dismissConfirmation();
-        confirmation=new AlertDialog.Builder(host).setTitle(text(R.string.privacy_confirm))
+        confirmation=Dialogs.alert(host).setTitle(text(R.string.privacy_confirm))
             .setMessage(text(label(key))+" · "+base(choice)+"\n"+text(R.string.privacy_change_question))
             .setNegativeButton(android.R.string.cancel,null)
             .setPositiveButton(android.R.string.ok,(d,w)->{
@@ -245,7 +245,7 @@ final class Privacy {
         if(blocked==null)return;
         long revision=blocked.optLong("revision");
         dismissConfirmation();
-        confirmation=new AlertDialog.Builder(host).setTitle(text(R.string.privacy_unblock))
+        confirmation=Dialogs.alert(host).setTitle(text(R.string.privacy_unblock))
             .setMessage(name+"\n"+text(R.string.privacy_unblock_question))
             .setNegativeButton(android.R.string.cancel,null)
             .setPositiveButton(android.R.string.ok,(d,w)->{

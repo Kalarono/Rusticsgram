@@ -62,7 +62,7 @@ final class ChatAlerts {
     private void loading(String stage) {
         token=TOKENS.incrementAndGet();
         expected=stage;
-        present(new AlertDialog.Builder(host).setTitle(title())
+        present(Dialogs.alert(host).setTitle(title())
             .setMessage(Texts.get(R.string.chat_alerts_loading))
             .setNegativeButton(Texts.get(R.string.ui_cancel),(d,i)->close()));
     }
@@ -85,7 +85,7 @@ final class ChatAlerts {
                 || !expected.equals(e.optString("stage")))return;
         expected="";
         if(!e.optBoolean("ok")) {
-            present(new AlertDialog.Builder(host).setTitle(title())
+            present(Dialogs.alert(host).setTitle(title())
                 .setMessage(Texts.get(R.string.chat_alerts_error))
                 .setPositiveButton(Texts.get(R.string.chat_alerts_retry),(d,i)->load())
                 .setNegativeButton(Texts.get(R.string.ui_close),(d,i)->close()));
@@ -100,7 +100,7 @@ final class ChatAlerts {
         String muteName=muteName(mute,e.optLong("muteFor"));
         String previewName=previewName(preview);
         if(muteName==null || previewName==null) { close(); return; }
-        present(new AlertDialog.Builder(host).setTitle(title())
+        present(Dialogs.alert(host).setTitle(title())
             .setItems(new String[]{Texts.get(R.string.chat_alerts_mute)+"\n"+muteName,
                 Texts.get(R.string.chat_alerts_preview)+"\n"+previewName},(d,i)->{
                 if(!current())return;
@@ -145,9 +145,9 @@ final class ChatAlerts {
     private void choose(String title,String field,String selected,String[] values,String[] labels) {
         int checked=-1;
         for(int i=0;i<values.length;i++)if(values[i].equals(selected))checked=i;
-        present(new AlertDialog.Builder(host).setTitle(title).setSingleChoiceItems(labels,checked,(d,i)->{
+        present(Dialogs.alert(host).setTitle(title).setSingleChoiceItems(labels,checked,(d,i)->{
             String value=values[i], label=labels[i];
-            present(new AlertDialog.Builder(host).setTitle(title).setMessage(label)
+            present(Dialogs.alert(host).setTitle(title).setMessage(label)
                 .setPositiveButton(Texts.get(R.string.ui_confirm),(confirm,which)->{
                     if(!current())return;
                     loading("saved");

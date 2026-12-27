@@ -192,7 +192,7 @@ final class ForumTopics {
             labels.add(Texts.get(R.string.ui_hide_general_topic));actions.add("hide");
         }
         if(item.optBoolean("canDelete")){labels.add(Texts.get(R.string.ui_delete_topic));actions.add("delete");}
-        AlertDialog menu=new AlertDialog.Builder(host).setTitle(item.optString("title"))
+        AlertDialog menu=Dialogs.alert(host).setTitle(item.optString("title"))
                 .setItems(labels.toArray(new String[0]),(d,index)->{
                     String action=actions.get(index);
                     if(!allowed(action,id,scope))return;
@@ -215,7 +215,7 @@ final class ForumTopics {
     private void confirmAction(String action,long id,long scope,boolean value){
         String label=action.equals("delete")?Texts.get(R.string.ui_delete_the_topic_and_all_its_messages)
                 :action.equals("hide")?Texts.get(R.string.ui_hide_and_close_general_topic):Texts.get(R.string.ui_close_topic_2);
-        AlertDialog prompt=new AlertDialog.Builder(host).setMessage(label)
+        AlertDialog prompt=Dialogs.alert(host).setMessage(label)
                 .setNegativeButton(Texts.get(R.string.ui_cancel),null)
                 .setPositiveButton(Texts.get(R.string.ui_confirm),(d,w)->sendAction(action,id,scope,value)).create();
         showDialog(prompt,action,id,scope);
@@ -318,7 +318,7 @@ final class ForumTopics {
         ui.pad(form,20,8);
         form.addView(name);
         if(picker!=null)form.addView(picker.view);
-        AlertDialog prompt=new AlertDialog.Builder(host)
+        AlertDialog prompt=Dialogs.alert(host)
                 .setTitle(action.equals("create")?Texts.get(R.string.ui_new_topic):Texts.get(R.string.ui_edit_topic))
                 .setView(form).setNegativeButton(Texts.get(R.string.ui_cancel),null)
                 .setPositiveButton(action.equals("create")?Texts.get(R.string.ui_create):Texts.get(R.string.ui_save),null).create();

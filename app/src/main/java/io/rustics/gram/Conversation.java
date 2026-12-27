@@ -124,7 +124,7 @@ final class Conversation {
         if(secret)bar.addView(ui.icon(R.drawable.ic_more,Texts.get(R.string.ui_secret_chat_settings),this::secretMenu));
         if(user>0 && Calls.available()){
             callButton=ui.icon(R.drawable.ic_call,Texts.get(R.string.ui_voice_call),()->
-                new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_call_2))
+                Dialogs.alert(host).setTitle(Texts.get(R.string.ui_call_2))
                     .setMessage(title.getText()).setNegativeButton(Texts.get(R.string.ui_cancel),null)
                     .setPositiveButton(Texts.get(R.string.ui_call_3),(dialog,i)->{
                         if(host.showsConversation(this) && canCall(user))host.microphone(user);
@@ -187,7 +187,7 @@ final class Conversation {
                 long message=row.optLong("id");
                 if(canShowSecret(message)){
                     closeSecret();
-                    secretViewer=new SecretMedia(host,this,message);
+                    secretViewer=Dialogs.track(new SecretMedia(host,this,message));
                     secretViewer.open();
                 }
                 return;
@@ -366,7 +366,7 @@ final class Conversation {
     private void chatMenu(){
         Action[] actions=user>0?new Action[]{Action.SCHEDULED,Action.START_SECRET,Action.SEARCH,Action.SHARED_MEDIA,Action.PINNED_MESSAGES,Action.ALERTS,Action.TRANSFERS}
             :new Action[]{Action.SCHEDULED,Action.SEARCH,Action.SHARED_MEDIA,Action.PINNED_MESSAGES,Action.ALERTS,Action.TRANSFERS};
-        new AlertDialog.Builder(host).setItems(titles(actions),(dialog,index)->{
+        Dialogs.alert(host).setItems(titles(actions),(dialog,index)->{
             if(!host.showsConversation(this))return;
             switch(actions[index]){
                 case SCHEDULED:scheduled.open(generation);break;
@@ -376,7 +376,7 @@ final class Conversation {
                 case SHARED_MEDIA:openSharedMedia(false);break;
                 case PINNED_MESSAGES:openSharedMedia(true);break;
                 case START_SECRET:
-                    new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_start_secret_chat_2))
+                    Dialogs.alert(host).setTitle(Texts.get(R.string.ui_start_secret_chat_2))
                         .setMessage(Texts.get(R.string.ui_this_chat_will_only_be_available_on))
                         .setNegativeButton(Texts.get(R.string.ui_cancel),null).setPositiveButton(Texts.get(R.string.ui_start),(d,i)->host.cmd("secret","id",user)).show();
                     break;
@@ -389,15 +389,15 @@ final class Conversation {
         String[] times={Texts.get(R.string.ui_off),Texts.get(R.string.ui_10_seconds),Texts.get(R.string.ui_30_seconds),Texts.get(R.string.ui_1_minute),Texts.get(R.string.ui_1_hour),Texts.get(R.string.ui_1_day),Texts.get(R.string.ui_1_week)};
         String now=timer+Texts.get(R.string.ui_seconds_suffix);
         for(int i=0;i<seconds.length;i++)if(seconds[i]==timer)now=times[i];
-        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_secret_chat))
+        Dialogs.alert(host).setTitle(Texts.get(R.string.ui_secret_chat))
             .setItems(new String[]{Texts.get(R.string.ui_verify_key_fingerprint),Texts.get(R.string.ui_self_destruct)+now,Texts.get(R.string.ui_search_chat),Texts.get(R.string.ui_shared_media)},(d,i)->{
                 if(i==0){fingerprint();return;}
                 if(i==2){openChatSearch();return;}
                 if(i==3){openSharedMedia(false);return;}
-                new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_self_destruct_timer))
+                Dialogs.alert(host).setTitle(Texts.get(R.string.ui_self_destruct_timer))
                     .setItems(times,(d2,j)->{
                         if(seconds[j]==timer)return;
-                        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_change_timer))
+                        Dialogs.alert(host).setTitle(Texts.get(R.string.ui_change_timer))
                             .setMessage(Texts.get(R.string.ui_for_new_messages_from_either_participant_after)+times[j]+".")
                             .setNegativeButton(Texts.get(R.string.ui_cancel),null)
                             .setPositiveButton(Texts.get(R.string.ui_edit),(dd,w)->host.cmd("timer","chat",id,"seconds",seconds[j])).show();
@@ -427,7 +427,7 @@ final class Conversation {
             if((i+1)%8==0)text.append('\n');
             else if((i+1)%2==0)text.append(' ');
         }
-        AlertDialog dialog=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_secret_chat_key))
+        AlertDialog dialog=Dialogs.alert(host).setTitle(Texts.get(R.string.ui_secret_chat_key))
                 .setMessage(text.toString()).setPositiveButton(Texts.get(R.string.ui_close),null).create();
         if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dialog.show();
@@ -459,7 +459,7 @@ final class Conversation {
             labels.add(item.optBoolean("pinned")?Action.UNPIN:Action.PIN);
         if(MessageSelection.selectable(item))labels.add(Action.SELECT);
         labels.add(Action.DELETE);
-        showDialog(new AlertDialog.Builder(host).setItems(titles(labels.toArray(new Action[0])),(d,i)->{
+        showDialog(Dialogs.alert(host).setItems(titles(labels.toArray(new Action[0])),(d,i)->{
             if(!host.showsConversation(this) || request!=actionToken || gen!=generation || epoch!=host.client.epoch())return;
             switch(labels.get(i)){
                 case SELECT:
@@ -480,7 +480,7 @@ final class Conversation {
                     JSONArray ids=customEmojiIds(item);
                     String[] entries=new String[ids.length()];
                     for(int j=0;j<ids.length();j++)entries[j]=Texts.get(R.string.ui_emoji)+(j+1);
-                    new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_open_emoji)).setItems(entries,(dialog,j)->
+                    Dialogs.alert(host).setTitle(Texts.get(R.string.ui_open_emoji)).setItems(entries,(dialog,j)->
                         host.cmd("openCustomEmoji","chat",id,"id",item.optLong("id"),"emoji",ids.optString(j))).show();
                     break;
                 case FORWARD:host.cmd("forwardList","id",item.optLong("id"),"chat",id);break;
@@ -500,7 +500,7 @@ final class Conversation {
         boolean pin=!item.optBoolean("pinned");
         long message=item.optLong("id");
         String action=pin?Texts.get(R.string.ui_pin):Texts.get(R.string.ui_unpin);
-        AlertDialog.Builder prompt=new AlertDialog.Builder(host).setTitle(action+Texts.get(R.string.ui_message_2))
+        AlertDialog.Builder prompt=Dialogs.alert(host).setTitle(action+Texts.get(R.string.ui_message_2))
             .setNegativeButton(Texts.get(R.string.ui_cancel),null);
         CheckBox both=new CheckBox(host);
         if(pin && user>0){
@@ -548,10 +548,10 @@ final class Conversation {
         if(e.optBoolean("local"))labels.add(Texts.get(R.string.ui_for_me));
         if(e.optBoolean("all"))labels.add(Texts.get(R.string.ui_for_everyone));
         if(labels.isEmpty()){host.notice(Texts.get(R.string.ui_deletion_unavailable));return;}
-        showDialog(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_delete_message)).setItems(labels.toArray(new String[0]),(d,i)->{
+        showDialog(Dialogs.alert(host).setTitle(Texts.get(R.string.ui_delete_message)).setItems(labels.toArray(new String[0]),(d,i)->{
             if(request!=deleteToken || gen!=generation || rows.index(message)<0)return;
             boolean revoke=e.optBoolean("all") && (!e.optBoolean("local") || i==1);
-            showDialog(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_delete_message_2)+(revoke?Texts.get(R.string.ui_for_everyone_2):Texts.get(R.string.ui_for_me_2))+"?")
+            showDialog(Dialogs.alert(host).setTitle(Texts.get(R.string.ui_delete_message_2)+(revoke?Texts.get(R.string.ui_for_everyone_2):Texts.get(R.string.ui_for_me_2))+"?")
                 .setNegativeButton(Texts.get(R.string.ui_cancel),null).setPositiveButton(Texts.get(R.string.ui_delete),(dialog,which)->{
                     if(request!=deleteToken || gen!=generation || rows.index(message)<0)return;
                     deleteToken++;
@@ -583,7 +583,7 @@ final class Conversation {
             names[i]="  "+item.optString("name");
         }
         String next=event.optString("next");
-        AlertDialog.Builder list=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_who_reacted))
+        AlertDialog.Builder list=Dialogs.alert(host).setTitle(Texts.get(R.string.ui_who_reacted))
                 .setAdapter(Reactions.rows(host,types,names),null).setNegativeButton(Texts.get(R.string.ui_close),null);
         if(!next.isEmpty())list.setPositiveButton(Texts.get(R.string.ui_more),(dialog,choice)->reactionPeople(message,next));
         Reactions.showList(list);
@@ -593,7 +593,7 @@ final class Conversation {
         int epoch=host.client.epoch();
         Recipients.show(host,Texts.get(R.string.ui_forward_to_chat),true,new java.util.LinkedHashSet<>(),new java.util.LinkedHashSet<>(),null,target->{
             if(epoch!=host.client.epoch())return;
-            new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_forward_message))
+            Dialogs.alert(host).setTitle(Texts.get(R.string.ui_forward_message))
                 .setMessage(Texts.get(R.string.ui_recipient)+target.optString("title"))
                 .setNegativeButton(Texts.get(R.string.ui_cancel),null)
                 .setPositiveButton(Texts.get(R.string.ui_forward),(d,w)->{
@@ -609,11 +609,11 @@ final class Conversation {
         String[] left={"**","__","++","~~","||","`","```\n","[","> "};
         String[] right={"**","__","++","~~","||","`","\n```","](https://)",""};
         if(!usesMarkdown()){
-            new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_enable_markdown)).setMessage(Texts.get(R.string.ui_formatting_will_apply_to_messages_and_captions))
+            Dialogs.alert(host).setTitle(Texts.get(R.string.ui_enable_markdown)).setMessage(Texts.get(R.string.ui_formatting_will_apply_to_messages_and_captions))
                 .setPositiveButton(Texts.get(R.string.ui_enable),(d,i)->{host.client.prefs.edit().putBoolean("markdown",true).apply();restoredMarkdown=null;format();})
                 .setNegativeButton(Texts.get(R.string.ui_cancel),null).show();return;
         }
-        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_text_formatting))
+        Dialogs.alert(host).setTitle(Texts.get(R.string.ui_text_formatting))
             .setItems(secret?java.util.Arrays.copyOf(names,8):names,(dialog,i)->{
                 Editable text=draft.getText();
                 if(text.length()<b)return;
@@ -971,7 +971,7 @@ final class Conversation {
         String text=held.optString("text");
         if(!text.isEmpty())message+="\n\n"+(text.length()>240?text.substring(0,240)+"…":text);
         if(!canRestore())message+="\n\n"+Texts.get(R.string.room_occupied);
-        AlertDialog.Builder confirm=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.room_review))
+        AlertDialog.Builder confirm=Dialogs.alert(host).setTitle(Texts.get(R.string.room_review))
                 .setMessage(message).setNegativeButton(Texts.get(R.string.ui_cancel),null)
                 .setNeutralButton(Texts.get(R.string.room_discard),(d,i)->resolveSend(held,false));
         if(canRestore())confirm.setPositiveButton(Texts.get(R.string.room_restore),(d,i)->resolveSend(held,true));
@@ -1025,7 +1025,7 @@ final class Conversation {
     }
     private void emojiPicker(){
         String[] choices={"😀","😂","🥰","😍","😊","😉","😭","😎","🤔","😮","😢","😡","👍","👎","👏","🙏","❤️","🔥","🎉","✨",Texts.get(R.string.ui_custom_emoji_sets)};
-        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_select_emoji)).setItems(choices,(d,i)->{
+        Dialogs.alert(host).setTitle(Texts.get(R.string.ui_select_emoji)).setItems(choices,(d,i)->{
             if(i==choices.length-1)openStickerCatalog(true);else insertEmoji(choices[i],null);
         }).show();
     }
@@ -1052,7 +1052,7 @@ final class Conversation {
             }
         };
         long openedGeneration=generation;
-        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_select_emoji)).setAdapter(adapter,(dialog,index)->{
+        Dialogs.alert(host).setTitle(Texts.get(R.string.ui_select_emoji)).setAdapter(adapter,(dialog,index)->{
             if(generation!=openedGeneration || !host.canAttach(this))return;
             JSONObject item=items.optJSONObject(index);
             String customId=item.optString("customId","");
@@ -1341,7 +1341,7 @@ final class Conversation {
                 String[] emojiSetLabels=new String[emojiSets.length()];
                 for(int i=0;i<emojiSets.length();i++)emojiSetLabels[i]=emojiSets.optJSONObject(i).optString("title");
                 long emojiGeneration=generation;
-                new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_emoji_sets)).setItems(emojiSetLabels,(d,i)->{
+                Dialogs.alert(host).setTitle(Texts.get(R.string.ui_emoji_sets)).setItems(emojiSetLabels,(d,i)->{
                     if(generation!=emojiGeneration || !host.canAttach(this))return;
                     host.cmd("emojiSet","chat",id,"set",emojiSets.optJSONObject(i).optString("id"));
                 }).show();
@@ -1359,7 +1359,7 @@ final class Conversation {
                 String[] setLabels=new String[sets.length()];
                 for(int i=0;i<sets.length();i++)setLabels[i]=sets.optJSONObject(i).optString("title");
                 long setGeneration=generation;
-                new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_sticker_packs)).setItems(setLabels,(d,i)->{
+                Dialogs.alert(host).setTitle(Texts.get(R.string.ui_sticker_packs)).setItems(setLabels,(d,i)->{
                     if(generation!=setGeneration || !host.canAttach(this))return;
                     host.cmd("stickerSet","chat",id,"set",sets.optJSONObject(i).optString("id"));
                 }).show();
@@ -1374,7 +1374,7 @@ final class Conversation {
                     labels[i]=s.optString("emoji")+"   "+(s.optBoolean("animated")?Texts.get(R.string.ui_animated_sticker):Texts.get(R.string.ui_sticker))+"  "+(i+1);
                 }
                 long stickerGeneration=generation;
-                new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_send_sticker)).setItems(labels,(d,i)->{
+                Dialogs.alert(host).setTitle(Texts.get(R.string.ui_send_sticker)).setItems(labels,(d,i)->{
                     if(generation==stickerGeneration)sendSticker(items.optJSONObject(i));
                 }).show();
         }

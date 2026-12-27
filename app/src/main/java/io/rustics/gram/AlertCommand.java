@@ -23,15 +23,22 @@ public final class AlertCommand extends BroadcastReceiver {
     static final int GENERIC=0, HIDDEN=1, ACTIONS=2;
 
     static int mode(Context context,int slot){
+        if(DeviceLock.enabled(context))return HIDDEN;
         return Push.prefs(context).getInt("notificationMode."+slot,GENERIC);
     }
 
     static void chooseMode(MainActivity host){
+        if(DeviceLock.enabled(host)){
+            Dialogs.alert(host).setTitle(Texts.get(R.string.alert_action_mode))
+                    .setMessage(Texts.get(R.string.lock_alerts))
+                    .setPositiveButton(Texts.get(R.string.ui_ok),null).show();
+            return;
+        }
         int slot=host.client.slot(), epoch=host.client.epoch();
         long owner=host.currentUser;
         String[] choices={Texts.get(R.string.alert_action_generic),Texts.get(R.string.alert_action_hide),
                 Texts.get(R.string.alert_action_actions)};
-        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.alert_action_mode))
+        Dialogs.alert(host).setTitle(Texts.get(R.string.alert_action_mode))
                 .setSingleChoiceItems(choices,mode(host,slot),(dialog,index)->{
                     dialog.dismiss();
                     Runnable save=()->{
@@ -40,7 +47,7 @@ public final class AlertCommand extends BroadcastReceiver {
                         host.client.enableAlerts(host.client.alertsEnabled());
                     };
                     if(index==ACTIONS){
-                        new AlertDialog.Builder(host).setTitle(choices[index])
+                        Dialogs.alert(host).setTitle(choices[index])
                             .setMessage(Texts.get(R.string.alert_action_details))
                             .setNegativeButton(Texts.get(R.string.ui_cancel),null)
                             .setPositiveButton(Texts.get(R.string.ui_enable),(d,w)->save.run()).show();

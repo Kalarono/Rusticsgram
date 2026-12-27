@@ -36,6 +36,21 @@ public class IncomingCallTest {
                 .put("state", new JSONObject().put("@type", state)));
     }
     @After public void cleanup() { Calls.clearIncoming(app); }
+    @Test public void deviceLockHidesCallerFromIncomingNotification() throws Exception {
+        AppSettings.preferences(app).edit().putBoolean("security.deviceLock",true).apply();
+        try {
+            JSONObject incoming=update(1,"callStatePending").put("caller","Private caller");
+            Calls.backgroundUpdate(app,incoming);
+            Notification n=Shadow.<ShadowNotificationManager>extract(manager).getNotification(942);
+            assertNotNull(n);
+            assertNotEquals("Private caller",n.extras.getCharSequence(Notification.EXTRA_TITLE));
+            assertNotEquals("ID 42",n.extras.getCharSequence(Notification.EXTRA_TITLE));
+            assertNull(n.actions);
+        } finally {
+            AppSettings.preferences(app).edit().remove("security.deviceLock").apply();
+        }
+    }
+
     @Test public void incomingIsVisibleAndTerminalUpdateCancelsIt() throws Exception {
         Calls.backgroundUpdate(app, update(1, "callStatePending"));
         Notification n = Shadow.<ShadowNotificationManager>extract(manager).getNotification(942);

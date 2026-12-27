@@ -123,7 +123,7 @@ final class OwnProfile {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         layout.addView(status);
         retry=button(layout,R.string.own_profile_retry,this::retryLoad);
-        AlertDialog shown=new AlertDialog.Builder(host).setTitle(label(R.string.own_profile_title))
+        AlertDialog shown=Dialogs.alert(host).setTitle(label(R.string.own_profile_title))
                 .setView(scroll).setNegativeButton(label(R.string.own_profile_close),null).create();
         dialog=shown;
         shown.setOnDismissListener(d->{ if(dialog==shown)close(); });

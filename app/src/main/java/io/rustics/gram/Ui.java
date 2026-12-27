@@ -231,7 +231,7 @@ class Ui {
                 else if(control==holder.reactionText)labels[i]=Texts.get(R.string.ui_reaction);
                 else labels[i]=(control instanceof Button?Texts.get(R.string.ui_bot)+" · ":"")+control.getText();
             }
-            new AlertDialog.Builder(ctx).setTitle(Texts.get(R.string.ui_message))
+            Dialogs.alert(ctx).setTitle(Texts.get(R.string.ui_message))
                     .setItems(labels,(d,index)->{
                         TextView control=controls.get(index);
                         if(!selected.isEmpty() || !control.isAttachedToWindow() || !control.isShown()

@@ -196,7 +196,7 @@ public final class CrashReport {
         active = new WeakReference<>(this);
         long current = ++generation;
         viewed = read(host);
-        AlertDialog.Builder dialog = new AlertDialog.Builder(host).setTitle(R.string.crash_report_title);
+        AlertDialog.Builder dialog = Dialogs.alert(host).setTitle(R.string.crash_report_title);
         if (viewed == null) {
             dialog.setMessage(R.string.crash_report_empty).setPositiveButton(R.string.crash_report_close, null);
         } else {
@@ -210,7 +210,7 @@ public final class CrashReport {
 
     private void confirmDelete(long current) {
         if (current != generation || viewed == null) return;
-        new AlertDialog.Builder(host).setTitle(R.string.crash_report_delete)
+        Dialogs.alert(host).setTitle(R.string.crash_report_delete)
                 .setMessage(R.string.crash_report_delete_confirm)
                 .setNegativeButton(R.string.crash_report_close, null)
                 .setPositiveButton(R.string.crash_report_delete, (dialog, which) -> {

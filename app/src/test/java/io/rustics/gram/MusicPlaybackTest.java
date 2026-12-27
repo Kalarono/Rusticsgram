@@ -194,6 +194,34 @@ public class MusicPlaybackTest {
         }
     }
 
+    @Test public void deviceLockRedactsPlaybackWithoutDisablingControls(){
+        start();
+        ArrayList<JSONObject> tracks=new ArrayList<>();
+        for(int i=0;i<player.size();i++)tracks.add(player.track(i));
+        assertEquals(3,MusicSession.queueItems(tracks,false).size());
+        assertEquals("Вторая",MusicSession.metadata(player.track(player.index()),false,0)
+                .getString(android.media.MediaMetadata.METADATA_KEY_TITLE));
+        AppSettings.preferences(host).edit().putBoolean("security.deviceLock",true).apply();
+        try {
+            MusicService.refreshLanguage();
+            Notification hidden=notification();
+            assertNotEquals("Вторая",hidden.extras.getCharSequence(Notification.EXTRA_TITLE));
+            assertNotEquals("Исполнитель",hidden.extras.getCharSequence(Notification.EXTRA_TEXT));
+            android.media.MediaMetadata metadata=MusicSession.metadata(player.track(player.index()),true,0);
+            assertNull(metadata.getString(android.media.MediaMetadata.METADATA_KEY_TITLE));
+            assertNull(metadata.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST));
+            assertNull(MusicSession.queueItems(tracks,true));
+            assertEquals(4,hidden.actions.length);
+            player.onStartCommand(action(2),0,2);
+            assertNotEquals("Третья",notification().extras.getCharSequence(Notification.EXTRA_TITLE));
+            assertEquals(9,player.commands.get(1).optLong("id"));
+        } finally {
+            AppSettings.preferences(host).edit().remove("security.deviceLock").apply();
+        }
+        MusicService.refreshLanguage();
+        assertEquals("Третья",notification().extras.getCharSequence(Notification.EXTRA_TITLE));
+    }
+
     @Test public void notificationSelectsOneTrackAtATimeAndIgnoresOldControls(){
         start();
         assertNotNull(notification());

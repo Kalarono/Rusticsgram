@@ -209,7 +209,7 @@ public final class Media {
             });
         }
         if (photo || "video".equals(kind)) addTools(body, controls, token);
-        dialog = new AlertDialog.Builder(activity)
+        dialog = Dialogs.alert(activity)
                 .setTitle(audio ? (title.isEmpty() ? Texts.get(R.string.ui_audio) : title)
                         : gif || gifVideo ? "GIF" : photo ? Texts.get(R.string.ui_photo) : movie ? Texts.get(R.string.ui_video) : voice ? Texts.get(R.string.ui_voice_message) : Texts.get(R.string.ui_sticker))
                 .setView(body)
