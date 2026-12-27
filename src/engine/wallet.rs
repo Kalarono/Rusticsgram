@@ -356,8 +356,12 @@ impl Engine {
         let Some(ticket) = u["@extra"][1].as_u64() else {
             return true;
         };
+        // A server-side refusal is definitive. A transport failure may
+        // instead hide a successful change, so keep that subscription locked.
+        let rejected =
+            ty(u) == "error" && matches!(u["code"].as_i64(), Some(400 | 403 | 404 | 429));
         if let Some(key) = self.wallet.editing.remove(&ticket) {
-            if ty(u) != "ok" {
+            if ty(u) != "ok" && !rejected {
                 self.wallet.uncertain.insert(key);
             }
         }
@@ -368,7 +372,14 @@ impl Engine {
             Step::Load | Step::Features | Step::Balance => sheet.read(self, u),
             Step::Check | Step::Confirm => sheet.validate(self, u),
             Step::Edit => {
-                sheet.finish(self, if ty(u) == "ok" { "changed" } else { "unknown" });
+                let stage = if ty(u) == "ok" {
+                    "changed"
+                } else if rejected {
+                    "error"
+                } else {
+                    "unknown"
+                };
+                sheet.finish(self, stage);
                 Some(())
             }
             _ => Some(()),

@@ -710,3 +710,26 @@ fn the_ledger_uses_tdlib_gift_owners_and_giveaway_post_ids_without_exposing_gift
     assert_eq!(rows[1]["name"], "News");
     assert_eq!(rows[2]["message"], 441);
 }
+
+#[test]
+fn explicit_server_rejection_does_not_lock_a_subscription_after_a_manual_refresh() {
+    for code in [400, 403, 404, 429] {
+        let mut e = account();
+        let cmd = subscribe(&mut e, true);
+        e.command(&cmd);
+        answer(&mut e, "getStarSubscriptions", subscriptions(true));
+        answer(
+            &mut e,
+            "editStarSubscription",
+            json!({"@type":"error","code":code,"message":CONFIDENTIAL}),
+        );
+        assert!(!s(&event(&mut e, "error")["text"]).is_empty());
+        e.command(&cmd);
+        assert!(e.requests.is_empty());
+        open(&mut e, 2, "subscriptions");
+        answer(&mut e, "getStarSubscriptions", subscriptions(true));
+        assert_eq!(event(&mut e, "data")["items"][0]["editable"], true);
+        e.command(&cmd);
+        assert!(e.requests.is_empty());
+    }
+}
