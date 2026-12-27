@@ -129,8 +129,8 @@ final class GroupSession implements GroupCallService.Owner, CallAudio.Listener, 
         canVideo=!stream && e.optBoolean("canVideo");
         all=e.optBoolean("all");
         if(all)paging=false;
-        if(!canVideo)capture.videoRevoked();
-        else if(e.has("cameraActive"))capture.cameraState(e.optBoolean("cameraActive"));
+        // A new broadcast can fill the last slot. Capacity is not a stop signal.
+        if(e.has("cameraActive") || !canVideo)capture.videoState(e.optBoolean("cameraActive"));
     }
 
     void event(JSONObject e){

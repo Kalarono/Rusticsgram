@@ -384,6 +384,101 @@ public class GroupSessionTest {
         assertFalse(last("mic").optBoolean("enable"));
     }
 
+    @Test public void cameraCanOccupyTheLastSlotUntilItIsActuallyRevoked()throws Exception{
+        join(false);
+        click(R.string.group_enable_video);
+        deliver("info","count",7,"canVideo",false,"cameraActive",true);
+        ack("camera",true);
+        assertEquals(CallMedia.Lens.FRONT,peer.camera);
+        deliver("info","count",8,"canVideo",false,"cameraActive",true);
+        click(R.string.group_switch_video);
+        assertEquals(CallMedia.Lens.BACK,peer.camera);
+        assertNull(button(R.string.group_display));
+        deliver("info","count",8,"canVideo",false,"cameraActive",false);
+        assertEquals(CallMedia.Lens.OFF,peer.camera);
+        assertFalse(last("camera").optBoolean("enable"));
+        assertNull(button(R.string.group_enable_video));
+        assertEquals(0,ended);
+    }
+
+    private void screen(boolean active)throws Exception{
+        deliver("participant","id",7,"name","Alex","source",7,"self",true,
+                "removed",false,"muted",true,"raised",false,"canSpeak",true,"screenActive",active);
+    }
+
+    @Test public void acceptedPresentationOccupiesLastSlotEvenDuringServiceStartup()throws Exception{
+        join(false);
+        click(R.string.group_display);
+        click(R.string.group_display_prompt);
+        session.result(host,platform.projectionCode,Activity.RESULT_OK,new Intent("accepted"));
+        screen(false);
+        deliver("info","count",4,"canVideo",false,"cameraActive",false);
+        platform.defer=true;
+        ack("share",true);
+        Runnable ready=platform.delayed;
+        assertNotNull(ready);
+        screen(true);
+        deliver("info","count",4,"canVideo",false,"cameraActive",false);
+        platform.defer=false;
+        ready.run();
+        assertTrue(peer.screen);
+        assertEquals(0,count("endShare"));
+        assertNull(button(R.string.group_enable_video));
+        screen(false);
+        assertFalse(peer.screen);
+        assertEquals(1,platform.released);
+        assertEquals(1,count("endShare"));
+        assertEquals(0,ended);
+    }
+
+    @Test public void capacityChangeBeforeAcceptanceDiscardsSystemScreenConsent()throws Exception{
+        join(false);
+        click(R.string.group_display);
+        click(R.string.group_display_prompt);
+        int request=platform.projectionCode;
+        deliver("info","count",7,"canVideo",false,"cameraActive",false);
+        deliver("info","count",7,"canVideo",true,"cameraActive",false);
+        session.result(host,request,Activity.RESULT_OK,new Intent("expired"));
+        assertEquals(0,count("share"));
+        assertEquals(0,peer.presentations);
+        assertEquals(0,platform.projections);
+        assertNotNull(button(R.string.group_display));
+    }
+
+    @Test public void lostPresentationWithdrawsPendingServiceStart()throws Exception{
+        join(false);
+        click(R.string.group_display);
+        click(R.string.group_display_prompt);
+        session.result(host,platform.projectionCode,Activity.RESULT_OK,new Intent("approved"));
+        screen(true);
+        platform.defer=true;
+        ack("share",true);
+        Runnable ready=platform.delayed;
+        assertNotNull(ready);
+        platform.defer=false;
+        screen(false);
+        ready.run();
+        assertEquals(0,platform.projections);
+        assertEquals(0,peer.inputs);
+        assertEquals(1,count("endShare"));
+        assertEquals(0,ended);
+    }
+
+    @Test public void moderatorMuteKeepsVideoAndSharingOffEvenWithCapacity()throws Exception{
+        join(false);
+        self(true,false);
+        deliver("info","count",4,"canVideo",true,"cameraActive",false);
+        assertNull(button(R.string.group_enable_video));
+        assertNull(button(R.string.group_display));
+        assertNotNull(button(R.string.group_up));
+        self(true,true);
+        click(R.string.group_enable_video);
+        ack("camera",true);
+        self(true,false);
+        assertEquals(CallMedia.Lens.OFF,peer.camera);
+        assertFalse(last("camera").optBoolean("enable"));
+    }
+
     @Test public void remoteControlRevocationEndsOnlySharingAndDiscardsOldProjectionCallbacks()throws Exception{
         join(false);
         click(R.string.group_display);
@@ -394,7 +489,10 @@ public class GroupSessionTest {
         session.foreground(host,false);
         assertTrue(peer.screen);
         session.foreground(host,true);
+        screen(true);
         deliver("info","all",true,"canVideo",false);
+        assertTrue(peer.screen);
+        screen(false);
         assertFalse(peer.screen);
         assertEquals(1,platform.released);
         assertEquals(1,count("endShare"));

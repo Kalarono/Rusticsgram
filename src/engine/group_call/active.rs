@@ -14,6 +14,7 @@ pub(super) struct Controls {
     self_seen: bool,
     can_speak: bool,
     sharing: bool,
+    presentation_source: Option<i32>,
     cancel_share: Option<i64>,
 }
 
@@ -77,7 +78,15 @@ impl Session {
         v["muted"] = json!(muted);
         v["canSpeak"] = json!(allowed);
         v["raised"] = json!(p["is_hand_raised"] == true);
-        if !mine && !removed {
+        if mine {
+            let screen = &p["screen_sharing_video_info"];
+            let ours = self.controls.presentation_source.is_some_and(|source| {
+                p["screen_sharing_audio_source_id"] == source
+                    && ty(screen) == "groupCallParticipantVideoInfo"
+                    && screen["is_paused"] == false
+            });
+            v["screenActive"] = json!(!removed && ours);
+        } else if !removed {
             for (key, field) in [
                 ("screen", "screen_sharing_video_info"),
                 ("video", "video_info"),
@@ -126,6 +135,7 @@ impl Session {
     }
 
     fn stop_share(&mut self, e: &mut Engine, seq: i64) {
+        self.controls.presentation_source = None;
         if self.controls.pending.values().any(|r| r.op == "share") {
             self.controls.cancel_share = Some(seq);
         } else if self.controls.sharing {
@@ -203,6 +213,7 @@ impl Session {
                 let Some(audio) = source(s(&c["payload"])) else {
                     return self.answer(e, op, seq, false, None);
                 };
+                self.controls.presentation_source = Some(audio);
                 json!({"@type":"startGroupCallScreenSharing","audio_source_id":audio,"payload":c["payload"]})
             }
             _ => return self.answer(e, op, seq, false, None),
@@ -223,7 +234,12 @@ impl Session {
                     self.stop_share(e, cancel);
                     return;
                 }
-                let payload = response(u).filter(|_| self.may_broadcast() && e.foreground);
+                // The admitted presentation may itself have filled the last video slot.
+                // A moderator mute or leaving the foreground still cancels it.
+                let payload = response(u).filter(|_| self.controls.can_speak && e.foreground);
+                if payload.is_none() {
+                    self.controls.presentation_source = None;
+                }
                 if self.controls.sharing && payload.is_none() {
                     self.stop_share(e, req.seq);
                 }

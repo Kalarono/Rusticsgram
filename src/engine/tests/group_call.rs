@@ -650,6 +650,53 @@ fn early_participants_are_not_lost_before_join_and_membership_loss_leaves_only_o
 }
 
 #[test]
+fn presentation_response_is_valid_after_consuming_the_last_video_slot() {
+    let mut e = room();
+    joined(&mut e, false);
+    e.update(&person(OWNER));
+    event(&mut e, "participant");
+    e.command(&presentation(1));
+    let req = take(&mut e, "startGroupCallScreenSharing");
+    let mut group = info(false);
+    group["is_joined"] = json!(true);
+    group["can_enable_video"] = json!(false);
+    e.update(&json!({"@type":"updateGroupCall","group_call":group}));
+    assert_eq!(event(&mut e, "info")["canVideo"], false);
+    reply(&mut e, &req, response());
+    assert_eq!(event(&mut e, "action")["ok"], true);
+    e.command(&toggle("camera", 2, true));
+    assert_eq!(event(&mut e, "action")["ok"], false);
+    assert!(e.requests.is_empty());
+    e.command(&toggle("endShare", 3, false));
+    answer(&mut e, "endGroupCallScreenSharing", ok());
+}
+
+#[test]
+fn self_presentation_status_tracks_our_source_without_exporting_its_payload() {
+    let mut e = room();
+    joined(&mut e, false);
+    e.update(&person(OWNER));
+    event(&mut e, "participant");
+    e.command(&presentation(1));
+    let req = take(&mut e, "startGroupCallScreenSharing");
+    let mut mine = person(OWNER);
+    for (audio, paused, active) in [(55, false, false), (129, false, true), (129, true, false)] {
+        mine["participant"]["screen_sharing_audio_source_id"] = json!(audio);
+        mine["participant"]["screen_sharing_video_info"] = json!({
+            "@type":"groupCallParticipantVideoInfo","endpoint_id":PRIVATE,"is_paused":paused
+        });
+        e.update(&mine);
+        let row = event(&mut e, "participant");
+        assert_eq!(row["screenActive"], active);
+        assert!(row.get("screen").is_none());
+        assert!(!row.to_string().contains(PRIVATE));
+    }
+    reply(&mut e, &req, response());
+    e.update(&person(OWNER));
+    assert_eq!(event(&mut e, "participant")["screenActive"], false);
+}
+
+#[test]
 fn pending_or_revoked_publishing_rights_cannot_send_camera_or_screen() {
     let mut e = room();
     joined(&mut e, false);

@@ -19,7 +19,7 @@ final class GroupCapture {
     private final Runnable expireGrant=this::cancelApproval;
     private Runnable projection;
     private volatile long activeDisplay;
-    private boolean presentation,starting,advertised;
+    private boolean presentation,screenPublished,starting,advertised;
     private int width,height;
     private long sequence,receipt;
     private String pending="";
@@ -99,10 +99,22 @@ final class GroupCapture {
         if(!canSpeak){
             off("mic");
             videoRevoked();
-        }else trackState("mic",!person.optBoolean("muted",true),mic);
+        }else{
+            trackState("mic",!person.optBoolean("muted",true),mic);
+            if(presentation && person.has("screenActive")){
+                if(person.optBoolean("screenActive"))screenPublished=true;
+                else if(screenPublished)stopShare();
+            }
+        }
     }
 
-    void cameraState(boolean enabled){trackState("camera",enabled,camera());}
+    void videoState(boolean enabled){
+        if(!call.canVideo){
+            if(!presentation && (projectionCode>=0 || grant!=null))clearRequest();
+            if(!enabled && pending("camera"))off("camera");
+        }
+        trackState("camera",enabled,camera());
+    }
     private void trackState(String op,boolean enabled,boolean sending){
         // A previous snapshot can arrive before TDLib has processed our enable.
         // Once it advertises that change, a rollback must also win against a delayed receipt.
@@ -142,7 +154,7 @@ final class GroupCapture {
         ask(op,true,null);
     }
     void flip(){
-        if(!call.canPublish() || !camera() || !call.canVideo || waiting())return;
+        if(!call.canPublish() || !camera() || waiting())return;
         if(!granted(Manifest.permission.CAMERA)){off("camera");return;}
         lens=lens==CallMedia.Lens.FRONT?CallMedia.Lens.BACK:CallMedia.Lens.FRONT;
         sync();
@@ -260,8 +272,9 @@ final class GroupCapture {
         if(!call.canPublish())return false;
         switch(op){
             case "mic":return canSpeak && granted(Manifest.permission.RECORD_AUDIO);
-            case "camera":return call.canVideo && granted(Manifest.permission.CAMERA);
-            case "share":return call.canVideo && presentation && requester.get()==call.host && fresh();
+            case "camera":return (call.canVideo || advertised) && granted(Manifest.permission.CAMERA);
+            // A successful server receipt can follow the update that exhausted capacity.
+            case "share":return presentation && requester.get()==call.host && fresh();
             default:return false;
         }
     }
@@ -304,7 +317,7 @@ final class GroupCapture {
         if(projectionCode>=0 || grant!=null)clearRequest();
         if(pending("share"))reset();
         if(presentation){
-            presentation=false;
+            presentation=screenPublished=false;
             boolean transmitting=width>0;
             releaseDisplay();
             call.command("endShare","enable",false,"seq",++sequence);
