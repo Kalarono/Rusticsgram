@@ -182,6 +182,7 @@ final class RichText {
         final java.lang.ref.WeakReference<TextView> view;
         EmojiImage(TextView view,String id){this.view=new java.lang.ref.WeakReference<>(view);this.id=id;}
         @Override public int getSize(Paint paint,CharSequence text,int start,int end,Paint.FontMetricsInt fm){
+            if(fm!=null)paint.getFontMetricsInt(fm);
             return Math.max(1,(int)Math.ceil(paint.getTextSize()));
         }
         @Override public void draw(Canvas canvas,CharSequence text,int start,int end,float x,int top,int y,int bottom,Paint paint){
@@ -229,6 +230,8 @@ final class RichText {
         final int group;
         Hidden(int group) { this.group = group; }
         @Override public int getSize(Paint paint, CharSequence text, int start, int end, Paint.FontMetricsInt fm) {
+            // A fully masked line has no adjacent text to establish its height.
+            if(fm!=null)paint.getFontMetricsInt(fm);
             return (int)Math.ceil(paint.measureText(text, start, end));
         }
         @Override public void draw(Canvas canvas, CharSequence text, int start, int end,

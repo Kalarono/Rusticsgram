@@ -15,8 +15,11 @@ import android.text.TextUtils;
 import android.util.LongSparseArray;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.*;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -172,12 +175,17 @@ class Ui {
         OpenComments openComments;
         OpenComments openReactions;
         InlineButtons.Press openInline;
-        float tapX=-1,tapY=-1;
+        private final int touchSlop=ViewConfiguration.get(ctx).getScaledTouchSlop();
+        private float tapX=-1,tapY=-1,downX,downY;
+        private boolean trackingTap;
+        private void clearTap(){
+            trackingTap=false;
+            tapX=tapY=-1;
+        }
         void bindInput(ListView list){
             list.setOnTouchListener((v,e)->{captureTap(e);return false;});
-            // A scroll or a long press can leave touch coordinates behind.
             list.setOnKeyListener((v,key,e)->{
-                tapX=tapY=-1;
+                clearTap();
                 if(!menuShortcut(key,e) || !selected.isEmpty())return false;
                 if(e.getAction()!=KeyEvent.ACTION_DOWN || e.getRepeatCount()!=0)return true;
                 return showControls(list);
@@ -228,9 +236,22 @@ class Ui {
             }else if(view instanceof TextView && ((view.isClickable() && view.hasOnClickListeners())
                     || RichText.hasHiddenText((TextView)view)))controls.add((TextView)view);
         }
-        void captureTap(android.view.MotionEvent e){
-            if(e.getActionMasked()==android.view.MotionEvent.ACTION_UP){tapX=e.getRawX();tapY=e.getRawY();}
-            else if(e.getActionMasked()==android.view.MotionEvent.ACTION_DOWN)tapX=tapY=-1;
+        void captureTap(MotionEvent e){
+            int action=e.getActionMasked();
+            if(action==MotionEvent.ACTION_DOWN){
+                clearTap();
+                trackingTap=true;
+                downX=e.getRawX();
+                downY=e.getRawY();
+            }else if(!trackingTap || (action!=MotionEvent.ACTION_MOVE && action!=MotionEvent.ACTION_UP)
+                    || Math.abs(e.getRawX()-downX)>touchSlop || Math.abs(e.getRawY()-downY)>touchSlop
+                    || e.getEventTime()-e.getDownTime()>=ViewConfiguration.getLongPressTimeout()){
+                clearTap();
+            }else if(action==MotionEvent.ACTION_UP){
+                trackingTap=false;
+                tapX=e.getRawX();
+                tapY=e.getRawY();
+            }
         }
         boolean tap(View row){return tap(row,null);}
         boolean tap(View row,Runnable openItem){
@@ -245,7 +266,7 @@ class Ui {
                 return links.show(ctx,openItem);
             }
             float x=tapX,y=tapY;
-            tapX=tapY=-1;
+            clearTap();
             if(holder.quoteBox!=null && holder.quoteBox.getVisibility()==View.VISIBLE &&
                     tapText(holder.quoteText,x,y))return true;
             if(tapText(holder.preview,x,y))return true;
@@ -264,6 +285,7 @@ class Ui {
         @Override public int getViewTypeCount(){return messages?2:1;}
         @Override public int getItemViewType(int pos){return getItem(pos).optBoolean("ad")?1:0;}
         void set(JSONArray rows) {
+            clearTap();
             data=rows;
             for(int i=expanded.size()-1;i>=0;i--)
                 if(index(expanded.keyAt(i))<0)expanded.removeAt(i);
@@ -282,6 +304,11 @@ class Ui {
         }
         private final class Holder {
             final LinearLayout outer=messages?new LinearLayout(ctx){
+                @Override public boolean performAccessibilityAction(int action,android.os.Bundle args){
+                    // ListView forwards row activation through its item delegate without a touch.
+                    if(action==AccessibilityNodeInfo.ACTION_CLICK)clearTap();
+                    return super.performAccessibilityAction(action,args);
+                }
                 @Override protected void onMeasure(int widthSpec,int heightSpec){
                     int available=MeasureSpec.getSize(widthSpec);
                     if(MeasureSpec.getMode(widthSpec)!=MeasureSpec.UNSPECIFIED && available>0)

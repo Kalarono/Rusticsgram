@@ -15,6 +15,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 import static org.junit.Assert.*;
@@ -68,6 +69,13 @@ public class NarrowMessagesTest {
         view.layout(0,0,width,view.getMeasuredHeight());
     }
 
+    private static void tapAt(Ui.Rows rows,float x,float y){
+        for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}){
+            MotionEvent event=MotionEvent.obtain(0,0,action,x,y,0);
+            try{rows.captureTap(event);}finally{event.recycle();}
+        }
+    }
+
     @Test public void longMessageUsesAvailableWidthWithLargeText() throws Exception {
         Activity activity=Robolectric.buildActivity(LargeTextActivity.class).setup().get();
         assertEquals(2f,activity.getResources().getConfiguration().fontScale,.01f);
@@ -82,6 +90,29 @@ public class NarrowMessagesTest {
         assertTrue("Long text should use the available width",body.getWidth()>=260);
         assertTrue(body.getLayout().getLineCount()>1);
         assertEquals(body.length(),body.getLayout().getLineEnd(body.getLayout().getLineCount()-1));
+    }
+
+    @Test public void aSpoilerOrCustomEmojiAloneHasReadableHeight() throws Exception {
+        try(ActivityController<LargeTextActivity> controller=
+                    Robolectric.buildActivity(LargeTextActivity.class).setup()){
+            Activity activity=controller.get();
+            Ui.Rows rows=new Ui(activity).new Rows(true);
+            ListView parent=new ListView(activity);
+            for(boolean spoiler:new boolean[]{false,true}){
+                String label=spoiler?"Тайна":"🌲";
+                JSONObject type=new JSONObject().put("@type",spoiler?"textEntityTypeSpoiler":"textEntityTypeCustomEmoji");
+                if(!spoiler)type.put("custom_emoji_id","42");
+                JSONObject entity=new JSONObject().put("offset",0).put("length",label.length()).put("type",type);
+                rows.set(new JSONArray().put(new JSONObject().put("id",1).put("text",label)
+                        .put("spoiler",spoiler).put("entities",new JSONArray().put(entity))));
+                View row=rows.getView(0,null,parent);
+                measure(row,320);
+                TextView text=findText(row,label);
+                assertNotNull(text);
+                assertTrue(spoiler?RichText.hasHiddenText(text):RichText.hasEmoji(text,"42"));
+                assertTrue(label+" height "+text.getHeight(),text.getHeight()>=text.getTextSize());
+            }
+        }
     }
 
     @Test public void replyQuotePreservesAndRevealsItsOwnSpoiler() throws Exception {
@@ -103,9 +134,7 @@ public class NarrowMessagesTest {
         quoted.getLocationOnScreen(location);
         float x=location[0]+quoted.getTotalPaddingLeft()+quoted.getLayout().getPrimaryHorizontal(5);
         float y=location[1]+quoted.getTotalPaddingTop()+quoted.getLayout().getLineBottom(0)/2f;
-        MotionEvent tap=MotionEvent.obtain(0,0,MotionEvent.ACTION_UP,x,y,0);
-        rows.captureTap(tap);
-        tap.recycle();
+        tapAt(rows,x,y);
         assertTrue(rows.tap(row));
         assertNull(quoted.getContentDescription());
     }
@@ -224,9 +253,7 @@ public class NarrowMessagesTest {
         float y=location[1]+oldQuote.getLayout().getLineBottom(0)/2f;
         assertSame(row,rows.getView(1,row,parent));
         measure(row,320);
-        MotionEvent tap=MotionEvent.obtain(0,0,MotionEvent.ACTION_UP,x,y,0);
-        rows.captureTap(tap);
-        tap.recycle();
+        tapAt(rows,x,y);
         assertFalse(rows.tap(row));
         assertNull(oldQuote.getContentDescription());
     }
