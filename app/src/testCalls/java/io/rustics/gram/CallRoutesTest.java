@@ -37,7 +37,7 @@ public class CallRoutesTest {
         @Implementation public boolean isSink() { return true; }
     }
 
-    private static AudioDeviceInfo device(int id, int type) throws Exception {
+    static AudioDeviceInfo device(int id, int type) throws Exception {
         AudioDeviceInfo device = Shadow.newInstance(AudioDeviceInfo.class,
                 new Class<?>[] { Class.forName("android.media.AudioDevicePort") },
                 new Object[] { null });

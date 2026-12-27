@@ -3,6 +3,7 @@ package io.rustics.gram;
 import android.Manifest;
 import android.app.Application;
 import android.app.AlertDialog;
+import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.content.Context;
 import java.util.ArrayList;
@@ -357,6 +358,38 @@ public class CallSessionTest {
         assertTrue(call.isShowing());
         owner.stop();
         assertFalse(manager.isSpeakerphoneOn());
+        assertTrue(errors.isEmpty());
+    }
+
+    @Test @Config(shadows=CallRoutesTest.DeviceShadow.class)
+    public void routePickerFollowsConnectionAndRemovalWhileOpen() throws Exception {
+        AudioDeviceInfo speaker=CallRoutesTest.device(7,AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
+        AudioDeviceInfo headset=CallRoutesTest.device(9,AudioDeviceInfo.TYPE_USB_HEADSET);
+        audio.setAvailableCommunicationDevices(Arrays.asList(speaker));
+        outgoing(99);
+        AlertDialog call=ShadowAlertDialog.getLatestAlertDialog();
+        call.getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
+        ShadowLooper.idleMainLooper();
+        AlertDialog picker=ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals(2,picker.getListView().getCount());
+        audio.setAvailableCommunicationDevices(Arrays.asList(headset,speaker));
+        audio.addOutputDevice(headset,true);
+        ShadowLooper.idleMainLooper();
+        assertTrue(picker.isShowing());
+        CallAudio session=ReflectionHelpers.getField(owner,"audio");
+        assertEquals("route model after insert",3,session.routes.options().size());
+        assertEquals("adapter after insert",3,picker.getListView().getAdapter().getCount());
+        assertEquals(3,picker.getListView().getCount());
+        assertEquals("USB-гарнитура",picker.getListView().getItemAtPosition(1));
+        audio.setAvailableCommunicationDevices(Arrays.asList(speaker));
+        audio.removeOutputDevice(headset,true);
+        ShadowLooper.idleMainLooper();
+        assertEquals(2,picker.getListView().getCount());
+        assertEquals("Громкая связь",picker.getListView().getItemAtPosition(1));
+        picker.getListView().performItemClick(null,1,1);
+        ShadowLooper.idleMainLooper();
+        assertSame(speaker,manager.getCommunicationDevice());
+        assertFalse(picker.isShowing());
         assertTrue(errors.isEmpty());
     }
 

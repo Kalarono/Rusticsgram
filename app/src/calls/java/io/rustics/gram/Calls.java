@@ -19,6 +19,8 @@ import static io.rustics.gram.Native.obj;
 import android.media.RingtoneManager;
 import android.content.pm.PackageManager;
 import android.util.Base64;
+import android.widget.ArrayAdapter;
+import android.widget.ListView;
 import org.json.*;
 import java.util.ArrayList;
 import java.util.List;
@@ -314,11 +316,37 @@ public final class Calls implements CallAudio.Listener {
     private void chooseRoute(){
         if(routesDialog!=null)routesDialog.dismiss();
         CallAudio current=audio;
+        RouteLabels adapter=new RouteLabels(activity);
+        routesDialog=new AlertDialog.Builder(activity).setTitle(Texts.get(R.string.call_audio_output))
+                .setSingleChoiceItems(adapter,-1,(d,index)->{
+                    if(d!=routesDialog || !visible() || audio!=current || !current.available())return;
+                    if(index<0 || index>=adapter.ids.size())return;
+                    int id=adapter.ids.get(index);
+                    routesDialog=null;
+                    d.dismiss();
+                    if(!current.routes.select(id))sink.error(Texts.get(R.string.call_route_failed));
+                    refresh();
+                }).setNegativeButton(Texts.get(R.string.ui_cancel),null).show();
+        refreshRoutes();
+    }
+
+    private static final class RouteLabels extends ArrayAdapter<String> {
+        final ArrayList<Integer> ids=new ArrayList<>();
+        RouteLabels(Activity host){super(host,android.R.layout.simple_list_item_single_choice);}
+    }
+
+    private void refreshRoutes(){
+        if(routesDialog==null || !routesDialog.isShowing() || audio==null)return;
+        ListView list=routesDialog.getListView();
+        RouteLabels adapter=(RouteLabels)list.getAdapter();
+        CallAudio current=audio;
         List<CallRoutes.Route> routes=current.routes.options();
         int selected=current.routes.selectedId(),checked=0;
         String[] labels=new String[routes.size()];
+        adapter.ids.clear();
         for(int i=0;i<routes.size();i++){
             CallRoutes.Route route=routes.get(i);
+            adapter.ids.add(route.id);
             labels[i]=routeName(route);
             if(route.id==selected)checked=i;
         }
@@ -328,17 +356,15 @@ public final class Calls implements CallAudio.Listener {
                 break;
             }
         }
-        routesDialog=new AlertDialog.Builder(activity).setTitle(Texts.get(R.string.call_audio_output))
-                .setSingleChoiceItems(labels,checked,(d,index)->{
-                    if(d!=routesDialog || !visible() || audio!=current || !current.available())return;
-                    routesDialog=null;
-                    d.dismiss();
-                    if(!current.routes.select(routes.get(index).id))sink.error(Texts.get(R.string.call_route_failed));
-                    refresh();
-                }).setNegativeButton(Texts.get(R.string.ui_cancel),null).show();
+        adapter.setNotifyOnChange(false);
+        adapter.clear();
+        adapter.addAll(labels);
+        adapter.notifyDataSetChanged();
+        list.clearChoices();
+        list.setItemChecked(checked,true);
     }
 
-    @Override public void routesChanged(){refresh();}
+    @Override public void routesChanged(){refresh();refreshRoutes();}
 
     @Override public void focus(boolean available){
         if(!live)return;
