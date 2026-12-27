@@ -168,6 +168,7 @@ final class AppSettings {
                     String code=LANGUAGES[index];
                     prefs.edit().putString("ui.language",code).apply();
                     Texts.configure(host);
+                    MusicService.refreshLanguage();
                     host.cmd("language","value",code);
                     dialog.dismiss();
                     host.recreate();

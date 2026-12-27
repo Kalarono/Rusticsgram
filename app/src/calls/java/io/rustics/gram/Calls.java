@@ -32,7 +32,6 @@ public final class Calls {
         void send(JSONObject request);
         void error(String text);
     }
-    private static final String INCOMING_CHANNEL = "incoming_voice_calls";
     private static final int INCOMING_NOTIFICATION = 942;
     private static final long INCOMING_TIMEOUT = 60000;
     private static JSONObject incomingUpdate;
@@ -61,7 +60,7 @@ public final class Calls {
         Context context = app.getApplicationContext();
         NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel channel = new NotificationChannel(INCOMING_CHANNEL, Texts.get(R.string.ui_incoming_calls), NotificationManager.IMPORTANCE_HIGH);
+            NotificationChannel channel = AlertChannel.INCOMING.create(NotificationManager.IMPORTANCE_HIGH);
             channel.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
                     new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build());
             manager.createNotificationChannel(channel);
@@ -72,14 +71,14 @@ public final class Calls {
         PendingIntent action = PendingIntent.getActivity(context, 942, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26
-                ? new Notification.Builder(context, INCOMING_CHANNEL) : new Notification.Builder(context);
+                ? new Notification.Builder(context, AlertChannel.INCOMING.id) : new Notification.Builder(context);
         builder.setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .setContentTitle(update.optString("caller", "ID " + call.optLong("user_id")))
                 .setContentText(Texts.get(R.string.ui_incoming_voice_call))
                 .setCategory(Notification.CATEGORY_CALL).setPriority(Notification.PRIORITY_MAX)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setPublicVersion((Build.VERSION.SDK_INT >= 26
-                        ? new Notification.Builder(context, INCOMING_CHANNEL) : new Notification.Builder(context))
+                        ? new Notification.Builder(context, AlertChannel.INCOMING.id) : new Notification.Builder(context))
                         .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                         .setContentTitle("Rusticsgram").setContentText(Texts.get(R.string.ui_incoming_voice_call))
                         .setCategory(Notification.CATEGORY_CALL).setContentIntent(action).build())

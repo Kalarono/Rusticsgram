@@ -19,7 +19,6 @@ import static android.media.session.PlaybackState.*;
 
 /** MediaSession supplies lock-screen controls on Android 13+ and headset buttons on older devices. */
 final class MusicSession extends MediaSession.Callback {
-    private static final String CHANNEL="playback";
     private static final int ID=944;
     private final MusicService player;
     private final MediaSession session;
@@ -30,7 +29,7 @@ final class MusicSession extends MediaSession.Callback {
         this.player=player;
         manager=player.getSystemService(NotificationManager.class);
         if(Build.VERSION.SDK_INT>=26){
-            NotificationChannel channel=new NotificationChannel(CHANNEL,Texts.get(R.string.ui_music),NotificationManager.IMPORTANCE_LOW);
+            NotificationChannel channel=AlertChannel.PLAYBACK.create(NotificationManager.IMPORTANCE_LOW);
             channel.setSound(null,null);
             channel.setShowBadge(false);
             manager.createNotificationChannel(channel);
@@ -92,7 +91,7 @@ final class MusicSession extends MediaSession.Callback {
 
         Intent open=new Intent(player,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent stop=action("stop");
-        Notification.Builder builder=Build.VERSION.SDK_INT>=26 ? new Notification.Builder(player,CHANNEL)
+        Notification.Builder builder=Build.VERSION.SDK_INT>=26 ? new Notification.Builder(player,AlertChannel.PLAYBACK.id)
                 : new Notification.Builder(player);
         builder.setContentTitle(title).setContentText(state==STATE_BUFFERING ? Texts.get(R.string.ui_loading) : artist)
                 .setSmallIcon(R.drawable.ic_notify).setCategory(Notification.CATEGORY_TRANSPORT)
