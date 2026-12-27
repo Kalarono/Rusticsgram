@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="attachment_quality_title">Photo or video · quality</string>
+    <string name="attachment_quality_photo">Photo · quality</string>
+    <string name="attachment_quality_video">Video · quality</string>
+    <string name="attachment_quality_economy">Economy</string>
+    <string name="attachment_quality_balanced">Balanced</string>
+    <string name="attachment_quality_original">Original as document</string>
+    <string name="attachment_quality_estimate">Estimated size</string>
+    <string name="attachment_quality_unknown">Size unknown</string>
+    <string name="attachment_quality_metadata">A compressed copy may lose metadata. The original is sent unchanged, including metadata.</string>
+    <string name="attachment_quality_prepare">Prepare</string>
+    <string name="attachment_quality_preparing">Preparing attachment…</string>
+    <string name="attachment_quality_review">Review attachment</string>
+    <string name="attachment_quality_size">Size</string>
+    <string name="attachment_quality_to">Recipient</string>
+    <string name="attachment_quality_send">Send</string>
+    <string name="attachment_quality_cancel">Cancel</string>
+    <string name="attachment_quality_back">Choose quality</string>
+    <string name="attachment_quality_caption">Caption</string>
+    <string name="attachment_quality_error">Could not prepare the file. Check its format, access and the 32 MiB limit. Video requires a supported codec.</string>
+    <string name="attachment_quality_denied">The chat context or sending permissions changed.</string>
+    <string name="attachment_quality_picker_error">Could not open the file picker.</string>
+    <string name="attachment_quality_limit">Exceeds the 32 MiB limit</string>
+    <string name="attachment_quality_bytes">bytes</string>
+</resources>

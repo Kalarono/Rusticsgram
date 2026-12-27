@@ -289,7 +289,7 @@ public class MainActivity extends Activity implements Native.Listener {
         try {data.put("cmd",command);
             if(command.equals("sendCard") || command.equals("sendPoll"))
                 data.put("token",++attachmentToken);
-            if(!data.has("markdown") && (command.equals("text") || command.equals("edit") || command.equals("file") || command.equals("photo") || command.equals("album")))
+            if(!data.has("markdown") && (command.equals("text") || command.equals("edit") || command.equals("file") || command.equals("photo") || command.equals("video") || command.equals("album")))
                 data.put("markdown",markdown());
             if(roomTopic!=0)data.put("topic",roomTopic);
         } catch(JSONException e){throw new AssertionError(e);}
@@ -1007,7 +1007,7 @@ public class MainActivity extends Activity implements Native.Listener {
         if(ownProfile.result(requestCode,resultCode,data) || transfer.result(requestCode,resultCode,data)
                 || crashReport.result(requestCode,resultCode,data))return;
         if(cardPicker.result(requestCode,resultCode,data))return;
-        if(attachments.albumResult(requestCode,resultCode,data))return;
+        if(attachments.pickerResult(requestCode,resultCode,data))return;
         attachments.result(requestCode,resultCode==RESULT_OK && data!=null ? data.getData() : null);
     }
     boolean openUrl(String link){

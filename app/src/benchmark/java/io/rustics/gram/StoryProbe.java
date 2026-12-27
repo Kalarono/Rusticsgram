@@ -13,6 +13,11 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.ImageView;
 import androidx.core.content.FileProvider;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.transformer.Composition;
+import androidx.media3.transformer.ExportException;
+import androidx.media3.transformer.ExportResult;
+import androidx.media3.transformer.Transformer;
 import java.io.File;
 import java.io.InputStream;
 import java.io.FileOutputStream;
@@ -123,7 +128,9 @@ final class StoryProbe {
             Uri uri=FileProvider.getUriForFile(host,host.getPackageName()+".fixtures",input);
             boolean supported=hasEncoder();
             Uri matching=FileProvider.getUriForFile(host,host.getPackageName()+".fixtures",clip("with-audio.mp4"));
-            host.main.post(()->remux(matching,()->export(uri,supported)));
+            AttachmentQualityMedia.Info source=AttachmentQualityMedia.inspect(host,uri);
+            if(!source.video || !source.audio || source.width!=1280 || source.height!=720)throw new IOException("video");
+            host.main.post(()->remux(matching,()->quality(uri,source,()->export(uri,supported))));
         }catch(Exception e){Log.e(TAG,"FAIL reference or input",e);}
     }
 
@@ -162,6 +169,37 @@ final class StoryProbe {
                 });
             }
         });
+    }
+
+    @UnstableApi
+    private void quality(Uri uri,AttachmentQualityMedia.Info source,Runnable next){
+        File output;
+        try{output=new File(UploadFile.newDirectory(host),"quality.mp4");}
+        catch(IOException e){Log.e(TAG,"FAIL quality output",e);return;}
+        try{
+            AttachmentQualityVideo.start(host,uri,output,source,AttachmentQualitySpec.Profile.ECONOMY,
+                    new Transformer.Listener(){
+                        @Override public void onCompleted(Composition c,ExportResult r){
+                            Media.DECODER.execute(()->{
+                                try{
+                                    UploadFile result=AttachmentQualityMedia.videoResult(output,source);
+                                    if(result.width!=960 || result.height!=540 || result.duration!=3)
+                                        throw new IOException("quality dimensions or duration");
+                                    Log.i(TAG,"quality=true audio=true size=960x540 bytes="+output.length());
+                                    host.main.post(next);
+                                }catch(Exception e){Log.e(TAG,"FAIL quality validation",e);}
+                                finally{UploadFile.discardDraft(host,output);}
+                            });
+                        }
+                        @Override public void onError(Composition c,ExportResult r,ExportException e){
+                            UploadFile.discardDraft(host,output);
+                            Log.e(TAG,"FAIL quality export",e);
+                        }
+                    });
+        }catch(RuntimeException e){
+            UploadFile.discardDraft(host,output);
+            Log.e(TAG,"FAIL quality start",e);
+        }
     }
 
     private void export(Uri uri,boolean supported){

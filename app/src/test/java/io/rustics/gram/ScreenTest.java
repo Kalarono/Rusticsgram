@@ -938,9 +938,10 @@ public class ScreenTest {
         assertEquals(View.VISIBLE,media.getVisibility());
         media.performClick();
         android.app.AlertDialog options=ShadowAlertDialog.getLatestAlertDialog();
-        assertEquals(2,options.getListView().getCount());
+        assertEquals(3,options.getListView().getCount());
         assertEquals("Фото со сжатием",options.getListView().getItemAtPosition(0));
         assertEquals("Альбом",options.getListView().getItemAtPosition(1));
+        assertEquals(Texts.get(R.string.attachment_quality_photo),options.getListView().getItemAtPosition(2));
         options.dismiss();
         android.app.AlertDialog prompt=attachmentPrompt(host,room,100,0);
         prompt.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).performClick();

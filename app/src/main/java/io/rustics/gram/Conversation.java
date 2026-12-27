@@ -686,6 +686,16 @@ final class Conversation {
     boolean sameAttachmentContext(long openedGeneration,long openedReply){
         return generation==openedGeneration && replyId==openedReply && host.canAttach(this);
     }
+    void sendQuality(UploadFile upload,String caption){
+        if(upload.duration<=0){
+            sendFile(upload,caption,false,null);
+            return;
+        }
+        host.cmd("video","chat",id,"file",upload.file.getAbsolutePath(),
+            "width",upload.width,"height",upload.height,"duration",upload.duration,
+            "caption",caption,"reply",replyId,"generation",generation,"latest",detached);
+        afterUpload(null);
+    }
     void sendFile(UploadFile upload,String caption,boolean silent,Long sendAt){
         host.cmd(upload.width>0?"photo":"file","chat",id,"file",upload.file.getAbsolutePath(),
             "width",upload.width,"height",upload.height,"caption",caption,"reply",replyId,

@@ -69,8 +69,7 @@ pub(crate) fn annotate(row: &mut V, message: &V) {
     }
 }
 
-fn input(item: &V, chat: &V, markdown: bool) -> Option<V> {
-    let kind = s(&item["kind"]);
+pub(super) fn input(kind: &str, item: &V, chat: &V, markdown: bool) -> Option<V> {
     let permission = match kind {
         "photo" => "can_send_photos",
         "video" => "can_send_videos",
@@ -158,7 +157,7 @@ impl Engine {
         }
         array(&c["items"])
             .iter()
-            .map(|item| input(item, &chat, c["markdown"] != false))
+            .map(|item| input(s(&item["kind"]), item, &chat, c["markdown"] != false))
             .collect()
     }
 
@@ -271,6 +270,38 @@ mod tests {
         };
         e.chats.insert(77, json!({"id":77,"write":true}));
         e
+    }
+
+    #[test]
+    fn single_prepared_video_uses_the_video_permission_and_keeps_reply_and_caption() {
+        let mut e = engine();
+        let c = json!({"cmd":"video","generation":3,"chat":77,"reply":42,"file":"video.mp4",
+            "duration":65,"width":960,"height":540,"caption":"Привет"});
+        e.command(&c);
+        let req = e.requests.last().expect("single video upload");
+        assert_eq!(ty(req), "sendMessage");
+        assert_eq!(req["reply_to"]["message_id"], 42);
+        let content = &req["input_message_content"];
+        assert_eq!(ty(content), "inputMessageVideo");
+        assert_eq!(content["video"]["video"]["path"], "video.mp4");
+        assert_eq!(content["video"]["duration"], 65);
+        assert_eq!(content["caption"]["text"], "Привет");
+        assert_eq!(req["@extra"][0], "upload");
+
+        for invalid in ["generation", "duration", "width", "permission", "secret"] {
+            let mut denied = engine();
+            let mut rejected = c.clone();
+            match invalid {
+                "permission" => {
+                    denied.chats.get_mut(&77).unwrap()["deniedMedia"] = json!(["can_send_videos"])
+                }
+                "secret" => denied.chats.get_mut(&77).unwrap()["secret"] = json!(5),
+                _ => rejected[invalid] = json!(0),
+            }
+            denied.command(&rejected);
+            assert!(denied.requests.is_empty(), "{invalid}");
+            assert_eq!(cleanup(&denied), ["video.mp4"], "{invalid}");
+        }
     }
 
     fn command() -> V {

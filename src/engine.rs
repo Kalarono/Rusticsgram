@@ -545,7 +545,7 @@ impl Engine {
                 .push(json!({"event":"sent","chat":c["chat"],"token":c["token"],"ok":false}));
         } else if matches!(
             s(&c["cmd"]),
-            "voice" | "videoNote" | "photo" | "file" | "postStory"
+            "voice" | "video" | "videoNote" | "photo" | "file" | "postStory"
         ) {
             self.events
                 .push(json!({"event":"cleanup","path":c["file"]}));
@@ -633,6 +633,17 @@ impl Engine {
         }
         let quotes = !chat.is_some_and(|row| n(&row["secret"]) != 0);
         let input = match kind {
+            "video" => {
+                let prepared = chat
+                    .filter(|row| n(&row["secret"]) == 0 && c.get("sendAt").is_none())
+                    .and_then(|row| albums::input(kind, c, row, c["markdown"] != false));
+                let Some(video) = prepared else {
+                    self.reject_send(c);
+                    self.error(tr!("Не удалось отправить видео", "Could not send video"));
+                    return;
+                };
+                video
+            }
             "videoNote" => {
                 if !(1..=60).contains(&n(&c["duration"])) || !(1..=640).contains(&n(&c["length"])) {
                     self.reject_send(c);
@@ -1025,7 +1036,7 @@ impl Engine {
             }
             "sendCard" => self.card_command(c),
             "votePoll"|"sendPoll" => self.poll_command(c),
-            "text"|"edit"|"voice"|"videoNote"|"sticker"|"photo"|"file" => self.compose(c),
+            "text"|"edit"|"voice"|"video"|"videoNote"|"sticker"|"photo"|"file" => self.compose(c),
             "checkStory" if self.foreground && self.chat==0 => {
                 if self.me<=0 { self.error(tr!("Профиль ещё загружается. Попробуйте через несколько секунд", "Profile is still loading. Try again in a few seconds")); return; }
                 self.send(json!({"@type":"createPrivateChat","user_id":self.me,"force":false,
