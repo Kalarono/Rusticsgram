@@ -2343,6 +2343,19 @@ fn story_tracking_starts_from_viewer_callback_only() {
     assert_eq!(ty(e.requests.last().unwrap()), "openStory");
 }
 #[test]
+fn rejected_call_creation_releases_the_exact_pending_android_session() {
+    let mut e = active();
+    let tag = "rustics-call-3-7";
+    e.command(&json!({"cmd":"call","request":{"@type":"createCall","user_id":42,"@extra":tag}}));
+    assert!(e.requests.is_empty());
+    let events = e.flush();
+    assert!(events.iter().any(|e| e["event"] == "call"
+        && e["value"]["@type"] == "error"
+        && e["value"]["@extra"] == tag));
+}
+
+#[test]
+
 fn call_signaling_preserves_original_tag_and_blocks_unrelated_methods() {
     let mut e = active();
     e.command(&json!({"cmd":"call","request":{"@type":"logOut"}}));

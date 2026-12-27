@@ -8,7 +8,6 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import java.io.File;
-import java.lang.ref.WeakReference;
 import java.util.concurrent.LinkedBlockingQueue;
 
 /** One ordered TDLib receive loop per process. Shared by the activity and delivery service. */
@@ -51,7 +50,8 @@ final class Native {
     private final LinkedBlockingQueue<JSONObject> queue = new LinkedBlockingQueue<>();
     private volatile boolean loaded;
     private Listener listener;
-    private WeakReference<Calls> backgroundCall = new WeakReference<>(null);
+    // TDLib and the microphone service outlive individual Activity windows.
+    private Calls callSession;
     private JSONObject auth, screen, connection, profile;
     // Keep the result while the Activity is stopped. Never retain the message text here.
     private JSONObject deferredSent, deferredSticker, deferredSelection;
@@ -74,9 +74,17 @@ final class Native {
         return started && !switching && slot==requestedSlot && epoch==requestedEpoch;
     }
     void playerChanged(){if(listener!=null)listener.onEvent(obj("event","player"));}
+    Calls calls(){
+        if(callSession==null)callSession=new Calls(app,new Calls.Sink(){
+            public void send(JSONObject request){submit(obj("cmd","call","request",request));}
+            public void error(String text){notice(text);}
+        });
+        return callSession;
+    }
+
     boolean audioBusy(){
-        Calls calls=backgroundCall.get();
-        return VideoPicture.active() || Calls.ringing() || (listener!=null && listener.audioBusy()) || (calls!=null && calls.active());
+        return VideoPicture.active() || Calls.ringing() || (listener!=null && listener.audioBusy())
+                || (callSession!=null && callSession.active());
     }
     boolean alertsEnabled(){return prefs.getBoolean("alerts",false);}
     boolean readyForPush(int account){
@@ -89,8 +97,7 @@ final class Native {
     private final Runnable idle=this::suspendNetwork;
     private void suspendNetwork(){
         if(listener!=null || switching || !started || !Push.active(app) || Delivery.direct(app))return;
-        Calls calls=backgroundCall.get();
-        if(VideoPicture.active() || (calls!=null && calls.active()) || Calls.ringing()){
+        if(VideoPicture.active() || (callSession!=null && callSession.active()) || Calls.ringing()){
             main.postDelayed(idle,15000);
             return;
         }
@@ -140,7 +147,6 @@ final class Native {
     }
     void attach(Listener target) {
         main.removeCallbacks(idle);
-        backgroundCall.clear();
         alerts.clear();
         listener = target;
         if (!started) {
@@ -169,11 +175,7 @@ final class Native {
     }
 
     void detach(Listener target) {
-        detach(target,null);
-    }
-    void detach(Listener target, Calls calls) {
         if (listener != target) return;
-        backgroundCall = new WeakReference<>(calls);
         listener = null;
         if (started) submit(obj("cmd","foreground","active",false));
         idleLater(7000);
@@ -189,6 +191,7 @@ final class Native {
 
     void change(int selected, boolean logout) {
         if (switching) return;
+        if(callSession!=null)callSession.resetAccount();
         VideoPicture.stopAll();
         MusicService.stopAll();
         if(logout){
@@ -270,7 +273,7 @@ final class Native {
             if(started && !switching && listener==null && alertsEnabled())alerts.update(e);
             return;
         }
-        Calls calls = backgroundCall.get();
+        Calls calls = callSession;
         if (type.equals("failure") || (type.equals("auth") && !"Ready".equals(e.optString("stage")))) {
             VideoPicture.stopAll();
             MusicService.stopAll();
@@ -278,9 +281,8 @@ final class Native {
             Portrait.reset();
             EmojiThumb.reset();
             StickerThumb.reset();
-            if (calls != null) calls.stop();
+            if (calls != null) calls.resetAccount();
             alerts.clear();
-            backgroundCall.clear();
         }
         if (type.equals("auth") && e.optString("stage").equals("Closed")) {
             switching = started = false;

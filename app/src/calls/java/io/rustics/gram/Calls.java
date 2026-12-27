@@ -14,20 +14,17 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
+import static io.rustics.gram.Native.obj;
 import android.media.RingtoneManager;
 import android.content.pm.PackageManager;
 import android.util.Base64;
-import io.github.pytgcalls.NTgCalls;
-import io.github.pytgcalls.ConnectionState;
-import io.github.pytgcalls.media.*;
-import io.github.pytgcalls.p2p.Protocol;
-import io.github.pytgcalls.p2p.RTCServer;
 import org.json.*;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 
-public final class Calls {
+public final class Calls implements CallAudio.Listener {
     public interface Sink {
         void send(JSONObject request);
         void error(String text);
@@ -109,281 +106,400 @@ public final class Calls {
         synchronized (Calls.class) {
             update = incomingUpdate != null && SystemClock.elapsedRealtime() < incomingDeadline
                     ? incomingUpdate : null;
-            clearIncoming(activity);
+            clearIncoming(app);
         }
-        if (update != null && !paused && engine == null) update(update);
+        if (update != null && activity != null && !live) update(update);
     }
 
-    private final Activity activity;
+    private final Context app;
+    private final Handler main = new Handler(Looper.getMainLooper());
     private final Sink sink;
-    private static boolean initialized;
-    private NTgCalls engine;
-    private int callId;
-    private long userId;
-    private long sequence;
-    private String pending;
-    private final HashSet<String> cancelledCreates = new HashSet<>();
-    private boolean started;
-    private boolean incoming;
-    private boolean accepted;
-    private boolean consentToAnswer;
-    private boolean paused;
-    private long connectedAt;
-    private AlertDialog dialog;
+    private final CallMedia media;
+    private final LinkedHashSet<String> cancelledCreates = new LinkedHashSet<>();
+    private final ArrayList<JSONObject> beforeId = new ArrayList<>();
     private final ArrayList<byte[]> signals = new ArrayList<>();
+    private JSONObject waitingForAudio;
+    private Activity activity;
+    private AlertDialog dialog, routesDialog;
+    private CallAudio audio;
+    private boolean live, started, incoming, accepted;
+    private int permissionCode=-1;
+    private String pending, caller;
+    private long userId, session, sequence, connectedAt;
+    private int callId;
 
-    public Calls(Activity activity, Sink sink) {
-        this.activity = activity;
-        this.sink = sink;
+    public Calls(Context context, Sink sink) {
+        this(context,sink,new WebRtcCall());
+    }
+
+    Calls(Context context, Sink sink, CallMedia media) {
+        app=context.getApplicationContext();
+        this.sink=sink;
+        this.media=media;
     }
 
     public boolean prepare() {
-        if (initialized) return true;
-        // The native device enumerator looks this up even for audio-only calls.
-        // Its bundled WebRTC jar uses newer class files than javac 17. R8 keeps
-        // this public API by name via the AAR's consumer rules.
         try {
-            Class.forName("org.webrtc.ContextUtils").getMethod("initialize",android.content.Context.class)
-                    .invoke(null, activity.getApplicationContext());
-            initialized = true;
-        } catch (ReflectiveOperationException | LinkageError unavailable) {
+            media.prepare(app);
+            return true;
+        } catch (Exception | LinkageError unavailable) {
             sink.error(Texts.get(R.string.ui_couldnt_start_webrtc));
+            return false;
         }
-        return initialized;
     }
+
     static boolean ringing(){return incomingId!=0 && SystemClock.elapsedRealtime()<incomingDeadline;}
-    public static boolean available() { return true; }
-    public boolean active() { return engine != null; }
-    Class<? extends Activity> activityClass() { return activity.getClass(); }
-    void serviceFailed() { fail(); }
-    public void background(boolean paused) {
-        this.paused = paused;
-        if (paused) {
-            if (dialog != null) { dialog.dismiss(); dialog = null; }
-            // Hiding the app must not reject an incoming call on the user's other devices.
-            if (incoming && !accepted && engine != null) {
-                try {
-                    backgroundUpdate(activity, object("@type", "updateCall", "call", object(
-                            "id", callId, "user_id", userId, "is_outgoing", false,
-                            "state", object("@type", "callStatePending"))));
-                } catch (JSONException ignored) { }
-                release();
+    public static boolean available(){return true;}
+    public boolean active(){return live;}
+    Class<? extends Activity> activityClass(){return MainActivity.class;}
+    void serviceFailed(){fail();}
+
+    public void attach(Activity next) {
+        if(activity==next)return;
+        dismissWindows();
+        activity=next;
+        if(!live)return;
+        if(incoming && !accepted){
+            permissionCode=-1;
+            offer();
+        }else show();
+    }
+
+    public void detach(Activity old) {
+        if(activity!=old)return;
+        dismissWindows();
+        activity=null;
+        if(!live || !incoming || accepted || old.isChangingConfigurations())return;
+        // Switching away must not decline the offer on the user's other devices.
+        backgroundUpdate(app,obj("@type","updateCall","caller",caller,"call",obj(
+                "id",callId,"user_id",userId,"is_outgoing",false,"state",obj("@type","callStatePending"))));
+        release();
+    }
+
+    public void resetAccount() {
+        stop();
+        cancelledCreates.clear();
+        clearIncoming(app);
+    }
+
+    private String prefix(){return "rustics-call-"+session+"-";}
+    private void send(JSONObject request) throws JSONException {
+        request.put("@extra",prefix()+(++sequence));
+        sink.send(request);
+    }
+
+    private void init(long id) throws Exception {
+        long ticket=++session;
+        userId=id;
+        live=true;
+        media.open(id,new CallMedia.Events(){
+            public void signaling(byte[] data){
+                main.post(()->{
+                    if(!live || session!=ticket || callId==0)return;
+                    try{
+                        send(obj("@type","sendCallSignalingData","call_id",callId,
+                                "data",Base64.encodeToString(data,Base64.NO_WRAP)));
+                    }catch(Exception e){fail();}
+                });
             }
-        } else if (engine != null && dialog == null) {
-            show(Texts.get(R.string.ui_voice_call), connectedAt != 0 ? Texts.get(R.string.ui_call_in_progress) : Texts.get(R.string.ui_connecting));
-        }
+            public void connected(){
+                main.post(()->{
+                    if(!live || session!=ticket)return;
+                    if(connectedAt==0)connectedAt=SystemClock.elapsedRealtime();
+                    refresh();
+                });
+            }
+            public void failed(){main.post(()->{if(live && session==ticket)fail();});}
+        });
     }
-    private static JSONObject object(Object... fields) throws JSONException {
-        JSONObject o = new JSONObject();
-        for (int i = 0; i < fields.length; i += 2) o.put((String) fields[i], fields[i + 1]);
-        return o;
+
+    private void startAudio(){
+        if(app.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
+            throw new SecurityException();
+        audio=new CallAudio(app,this);
+        if(!audio.start())throw new IllegalStateException("Audio focus unavailable");
+        CallService.start(this,app);
     }
-    private void send(JSONObject o) throws JSONException {
-        o.put("@extra", "rustics-call-" + (++sequence));
-        sink.send(o);
-    }
-    private JSONObject protocol() throws JSONException {
-        Protocol p = NTgCalls.getProtocol();
-        return object("@type", "callProtocol", "udp_p2p", p.udp_p2p,
-                "udp_reflector", p.udp_reflector, "min_layer", p.min_layer,
-                "max_layer", p.max_layer, "library_versions", new JSONArray(p.library_versions));
-    }
-    private void init(long id) {
-        engine = new NTgCalls();
-        final NTgCalls current = engine;
-        engine.onSignalingData((ignored, data) -> activity.runOnUiThread(() -> {
-            if (engine != current || callId == 0) return;
-            try {
-                send(object("@type", "sendCallSignalingData", "call_id", callId,
-                        "data", Base64.encodeToString(data, Base64.NO_WRAP)));
-            } catch (Exception e) { fail(); }
-        }));
-        engine.onConnectionChange((ignored, state) -> activity.runOnUiThread(() -> {
-            if (engine != current) return;
-            if (state.state == ConnectionState.CONNECTED) {
-                if (connectedAt == 0) connectedAt = android.os.SystemClock.elapsedRealtime();
-                if (dialog != null) dialog.setMessage(Texts.get(R.string.ui_call_in_progress));
-            } else if (state.state != ConnectionState.CONNECTING) fail();
-        }));
-        userId = id;
-    }
+
     public void dial(long id) {
-        if (paused || engine != null || id <= 0 || !prepare()) return;
-        try {
-            if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
-                throw new SecurityException();
-            CallService.start(this, activity.getApplicationContext());
+        if(activity==null || live || id<=0 || !prepare())return;
+        try{
             init(id);
-            incoming = false;
-            JSONObject o = object("@type", "createCall", "user_id", id,
-                    "protocol", protocol(), "is_video", false);
-            pending = "rustics-call-" + (++sequence);
-            o.put("@extra", pending);
-            sink.send(o);
-            show(Texts.get(R.string.ui_call), Texts.get(R.string.ui_waiting_for_response));
-        } catch (Exception | LinkageError e) { fail(); }
+            startAudio();
+            pending=prefix()+(++sequence);
+            sink.send(obj("@type","createCall","user_id",id,"protocol",media.protocol(),
+                    "is_video",false,"@extra",pending));
+            show();
+        }catch(Exception | LinkageError failure){fail();}
     }
-    private void show(String title, String message) {
-        if (paused || activity.isFinishing() || activity.isDestroyed()) return;
-        if (dialog != null) dialog.dismiss();
-        dialog = new AlertDialog.Builder(activity).setTitle(title).setMessage(message)
-                .setNegativeButton(Texts.get(R.string.ui_end), (d, w) -> stop())
-                .setOnCancelListener(d -> stop()).show();
+
+    private boolean visible(){
+        return activity!=null && !activity.isFinishing() && !activity.isDestroyed();
     }
-    public void update(JSONObject update) {
-        if (update == null) return;
-        try {
-            String type = update.optString("@type");
-            String extra = update.optString("@extra");
-            if (cancelledCreates.remove(extra)) {
-                if ("callId".equals(type)) discard(update.optInt("id"));
+
+    private void dismissWindows(){
+        if(routesDialog!=null){routesDialog.dismiss();routesDialog=null;}
+        if(dialog!=null){dialog.dismiss();dialog=null;}
+    }
+
+    private void offer(){
+        if(!visible())return;
+        dismissWindows();
+        dialog=new AlertDialog.Builder(activity).setTitle(caller)
+                .setMessage(Texts.get(R.string.ui_accept_voice_call))
+                .setPositiveButton(Texts.get(R.string.ui_accept),(d,w)->{
+                    if(d!=dialog || !visible() || !live || !incoming || accepted)return;
+                    if(app.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)
+                        answer(true);
+                    else{
+                        permissionCode=MainActivity.microphoneCode();
+                        activity.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},permissionCode);
+                    }
+                }).setNegativeButton(Texts.get(R.string.ui_decline),(d,w)->{if(d==dialog)stop();})
+                .setOnCancelListener(d->{if(d==dialog)stop();}).show();
+    }
+
+    private void show(){
+        if(!visible())return;
+        dismissWindows();
+        dialog=new AlertDialog.Builder(activity).setTitle(Texts.get(R.string.ui_voice_call))
+                .setMessage(status())
+                .setNeutralButton(Texts.get(R.string.call_audio_output),null)
+                .setNegativeButton(Texts.get(R.string.ui_end),(d,w)->{if(d==dialog)stop();})
+                .setOnCancelListener(d->{if(d==dialog)stop();}).show();
+        AlertDialog owner=dialog;
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
+            if(owner==dialog && visible() && live && audio!=null)chooseRoute();
+        });
+        refresh();
+    }
+
+    private String status(){
+        if(audio!=null && !audio.available())return Texts.get(R.string.call_audio_interrupted);
+        if(connectedAt!=0)return Texts.get(R.string.ui_call_in_progress);
+        return Texts.get(incoming || started?R.string.ui_connecting:R.string.ui_waiting_for_response);
+    }
+
+    private void refresh(){
+        if(dialog==null || audio==null || !dialog.isShowing())return;
+        String label=status();
+        int selected=audio.routes.selectedId();
+        if(selected!=0)for(CallRoutes.Route route:audio.routes.options()){
+            if(route.id==selected)label+="\n"+routeName(route);
+        }
+        dialog.setMessage(label);
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(audio.available());
+    }
+
+    private String routeName(CallRoutes.Route route){
+        if(route.id==0)return Texts.get(R.string.call_audio_auto);
+        int label;
+        switch(route.type){
+            case AudioDeviceInfo.TYPE_BUILTIN_EARPIECE: label=R.string.call_earpiece;break;
+            case AudioDeviceInfo.TYPE_BUILTIN_SPEAKER: label=R.string.call_speaker;break;
+            case AudioDeviceInfo.TYPE_WIRED_HEADSET:
+            case AudioDeviceInfo.TYPE_WIRED_HEADPHONES: label=R.string.call_wired;break;
+            case AudioDeviceInfo.TYPE_USB_DEVICE:
+            case AudioDeviceInfo.TYPE_USB_HEADSET: label=R.string.call_usb;break;
+            case AudioDeviceInfo.TYPE_BLE_HEADSET:
+            case AudioDeviceInfo.TYPE_BLE_SPEAKER:
+            case AudioDeviceInfo.TYPE_BLUETOOTH_SCO:
+            case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP: label=R.string.call_bluetooth;break;
+            case AudioDeviceInfo.TYPE_HEARING_AID: label=R.string.call_hearing_aid;break;
+            default:label=R.string.call_external;
+        }
+        return Texts.get(label);
+    }
+
+    private void chooseRoute(){
+        if(routesDialog!=null)routesDialog.dismiss();
+        CallAudio current=audio;
+        List<CallRoutes.Route> routes=current.routes.options();
+        int selected=current.routes.selectedId(),checked=0;
+        String[] labels=new String[routes.size()];
+        for(int i=0;i<routes.size();i++){
+            CallRoutes.Route route=routes.get(i);
+            labels[i]=routeName(route);
+            if(route.id==selected)checked=i;
+        }
+        for(int i=0;i<routes.size();i++){
+            for(int j=0;j<routes.size();j++)if(i!=j && labels[i].equals(routeName(routes.get(j)))){
+                labels[i]+=" · "+routes.get(i).id;
+                break;
+            }
+        }
+        routesDialog=new AlertDialog.Builder(activity).setTitle(Texts.get(R.string.call_audio_output))
+                .setSingleChoiceItems(labels,checked,(d,index)->{
+                    if(d!=routesDialog || !visible() || audio!=current || !current.available())return;
+                    routesDialog=null;
+                    d.dismiss();
+                    if(!current.routes.select(routes.get(index).id))sink.error(Texts.get(R.string.call_route_failed));
+                    refresh();
+                }).setNegativeButton(Texts.get(R.string.ui_cancel),null).show();
+    }
+
+    @Override public void routesChanged(){refresh();}
+
+    @Override public void focus(boolean available){
+        if(!live)return;
+        try{
+            if(available && app.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
+                throw new SecurityException();
+            if(started)media.audio(available);
+            else if(available && waitingForAudio!=null)connect(waitingForAudio);
+            if(!available && routesDialog!=null){routesDialog.dismiss();routesDialog=null;}
+            refresh();
+        }catch(Exception | LinkageError failure){fail();}
+    }
+
+    @Override public void lost(){
+        if(!live)return;
+        stop();
+        sink.error(Texts.get(R.string.call_audio_lost));
+    }
+
+    private void connect(JSONObject state) throws Exception {
+        if(!audio.available()){waitingForAudio=state;return;}
+        waitingForAudio=null;
+        if(app.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
+            throw new SecurityException();
+        media.start(state,!incoming);
+        started=true;
+        for(byte[] signal:signals)media.signal(signal);
+        signals.clear();
+        refresh();
+    }
+
+    public void update(JSONObject update){
+        if(update==null)return;
+        try{
+            String type=update.optString("@type");
+            String extra=update.optString("@extra");
+            if(cancelledCreates.remove(extra)){
+                if("callId".equals(type))discard(update.optInt("id"),0);
                 return;
             }
-            if (paused && engine == null) { backgroundUpdate(activity, update); return; }
-            if ("updateCall".equals(type)) {
-                JSONObject current = update.optJSONObject("call");
-                JSONObject state = current == null ? null : current.optJSONObject("state");
-                if (current != null && state != null && current.optInt("id") == incomingId
-                        && !"callStatePending".equals(state.optString("@type"))) clearIncoming(activity);
-            }
-            if (!prepare()) return;
-            if (extra.startsWith("rustics-call-") && "error".equals(type)
-                    && engine != null && !extra.equals(pending)) {
-                fail();
+            if(extra.startsWith("rustics-call-")){
+                if(!live || !extra.startsWith(prefix()))return;
+                if(extra.equals(pending)){
+                    pending=null;
+                    if(!"callId".equals(type) || update.optInt("id")==0){fail();return;}
+                    callId=update.optInt("id");
+                    // A previous call to the same person can end during redial.
+                    // Only the tagged createCall response identifies this call.
+                    ArrayList<JSONObject> early=new ArrayList<>(beforeId);
+                    beforeId.clear();
+                    for(JSONObject item:early){
+                        if(!live)break;
+                        update(item);
+                    }
+                }else if("error".equals(type))fail();
                 return;
             }
-            if (pending != null && pending.equals(extra)) {
-                pending = null;
-                if ("error".equals(type)) { fail(); return; }
-                if ("callId".equals(type)) callId = update.optInt("id");
+            if(activity==null && !live){backgroundUpdate(app,update);return;}
+            if(pending!=null){
+                JSONObject call=update.optJSONObject("call");
+                if("updateNewCallSignalingData".equals(type) || ("updateCall".equals(type)
+                        && call!=null && call.optBoolean("is_outgoing") && call.optLong("user_id")==userId)){
+                    if(beforeId.size()<128)beforeId.add(update);
+                    else fail();
+                }
                 return;
             }
-            if ("updateNewCallSignalingData".equals(type)) {
-                if (engine == null || update.optInt("call_id") != callId) return;
-                byte[] data = Base64.decode(update.getString("data"), Base64.DEFAULT);
-                if (started) engine.sendSignalingData(userId, data);
-                else if (signals.size() < 128) signals.add(data);
+            if("updateNewCallSignalingData".equals(type)){
+                if(!live || callId==0 || update.optInt("call_id")!=callId)return;
+                byte[] data=Base64.decode(update.getString("data"),Base64.DEFAULT);
+                if(started)media.signal(data);
+                else if(signals.size()<128)signals.add(data);
                 else fail();
                 return;
             }
-            if (!"updateCall".equals(type)) return;
-            JSONObject call = update.getJSONObject("call");
-            int id = call.getInt("id");
-            long uid = call.getLong("user_id");
-            boolean out = call.optBoolean("is_outgoing");
-            JSONObject state = call.getJSONObject("state");
-            String st = state.optString("@type");
-            if (!paused && engine == null && !out && "callStatePending".equals(st)) {
+            if(!"updateCall".equals(type))return;
+            JSONObject call=update.getJSONObject("call");
+            int id=call.getInt("id");
+            long uid=call.getLong("user_id");
+            boolean out=call.optBoolean("is_outgoing");
+            JSONObject state=call.getJSONObject("state");
+            String st=state.optString("@type");
+            if(id==incomingId && !"callStatePending".equals(st))clearIncoming(app);
+            if(!live && visible() && !out && !call.optBoolean("is_video") && id!=0 && uid>0
+                    && "callStatePending".equals(st)){
+                if(!prepare())return;
                 init(uid);
-                callId = id;
-                incoming = true;
-                String caller = update.optString("caller", "ID " + uid);
-                dialog = new AlertDialog.Builder(activity).setTitle(caller)
-                        .setMessage(Texts.get(R.string.ui_accept_voice_call))
-                        .setPositiveButton(Texts.get(R.string.ui_accept), (d, w) -> {
-                            consentToAnswer = true;
-                            if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-                                    == PackageManager.PERMISSION_GRANTED) permission(true);
-                            else activity.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 94);
-                        }).setNegativeButton(Texts.get(R.string.ui_decline), (d, w) -> stop())
-                        .setOnCancelListener(d -> stop()).show();
+                callId=id;
+                incoming=true;
+                caller=update.optString("caller","ID "+uid);
+                offer();
                 return;
             }
-            if (engine == null || uid != userId || (callId != 0 && id != callId)) return;
-            callId = id;
-            if ("callStateDiscarded".equals(st) || "callStateHangingUp".equals(st)) {
-                release(); return;
+            if(!live || uid!=userId || incoming==out || id!=callId)return;
+            if("callStateDiscarded".equals(st) || "callStateHangingUp".equals(st)){release();return;}
+            if("callStateError".equals(st)){fail();return;}
+            if("callStateReady".equals(st) && !started){
+                if(incoming && !accepted){release();return;}
+                connect(state);
             }
-            if ("callStateError".equals(st)) { fail(); return; }
-            if ("callStateReady".equals(st) && !started && (!incoming || accepted)) startMedia(state);
-        } catch (Exception | LinkageError e) { fail(); }
+        }catch(Exception | LinkageError failure){fail();}
     }
-    public void permission(boolean granted) {
-        if (!incoming || !consentToAnswer || engine == null || callId == 0) return;
-        consentToAnswer = false;
-        if (paused) { stop(); return; }
-        if (!granted) { stop(); sink.error(Texts.get(R.string.ui_microphone_permission_not_granted)); return; }
-        try {
-            if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
-                throw new SecurityException();
-            CallService.start(this, activity.getApplicationContext());
-            accepted = true;
-            send(object("@type", "acceptCall", "call_id", callId, "protocol", protocol()));
-            show(Texts.get(R.string.ui_call), Texts.get(R.string.ui_connecting_2));
-        } catch (Exception | LinkageError e) { fail(); }
+
+    public void permission(Activity host,int code,boolean granted,boolean interrupted){
+        if(host!=activity || permissionCode<0 || permissionCode!=code)return;
+        permissionCode=-1;
+        // Android can interrupt a request, for example when another prompt
+        // is still on screen. Do not equate that with declining the call.
+        if(interrupted)offer();
+        else answer(granted);
     }
-    private void startMedia(JSONObject state) throws Exception {
-        if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
-            throw new SecurityException();
-        engine.createP2pCall(userId);
-        engine.skipExchange(userId, Base64.decode(state.getString("encryption_key"), Base64.DEFAULT), !incoming);
-        JSONArray array = state.getJSONArray("servers");
-        List<RTCServer> servers = new ArrayList<>();
-        for (int i = 0; i < array.length(); i++) {
-            JSONObject s = array.getJSONObject(i), t = s.getJSONObject("type");
-            String kind = t.optString("@type");
-            boolean web = "callServerTypeWebrtc".equals(kind);
-            if (!web && !"callServerTypeTelegramReflector".equals(kind)) continue;
-            String tag = t.optString("peer_tag");
-            servers.add(new RTCServer(s.getLong("id"), s.optString("ip_address"),
-                    s.optString("ipv6_address"), s.getInt("port"),
-                    web ? t.optString("username") : null, web ? t.optString("password") : null,
-                    web ? t.optBoolean("supports_turn") : true, web && t.optBoolean("supports_stun"),
-                    !web && t.optBoolean("is_tcp"), tag.isEmpty() ? null : Base64.decode(tag, Base64.DEFAULT)));
-        }
-        JSONArray versions = state.getJSONObject("protocol").getJSONArray("library_versions");
-        List<String> libs = new ArrayList<>();
-        for (int i = 0; i < versions.length(); i++) libs.add(versions.getString(i));
-        MediaDevices devices = NTgCalls.getMediaDevices();
-        AudioDescription mic = new AudioDescription(MediaSource.DEVICE, 48000, 2, devices.microphone.get(0).metadata, true);
-        AudioDescription speaker = new AudioDescription(MediaSource.DEVICE, 48000, 2, devices.speaker.get(0).metadata, true);
-        engine.setStreamSources(userId, StreamMode.CAPTURE, new MediaDescription(mic, null, null, null));
-        engine.setStreamSources(userId, StreamMode.PLAYBACK, new MediaDescription(speaker, null, null, null));
-        engine.connectP2p(userId, servers, libs, state.optBoolean("allow_p2p"), state.optString("custom_parameters", null));
-        started = true;
-        for (byte[] signal : signals) engine.sendSignalingData(userId, signal);
-        signals.clear();
-        show(Texts.get(R.string.ui_voice_call), Texts.get(R.string.ui_connecting));
+
+    private void answer(boolean granted){
+        if(!incoming || !live || accepted || callId==0)return;
+        if(!visible()){stop();return;}
+        if(!granted){stop();sink.error(Texts.get(R.string.ui_microphone_permission_not_granted));return;}
+        try{
+            startAudio();
+            accepted=true;
+            send(obj("@type","acceptCall","call_id",callId,"protocol",media.protocol()));
+            show();
+        }catch(Exception | LinkageError failure){fail();}
     }
-    private void fail() {
+
+    private void fail(){
         stop();
         sink.error(Texts.get(R.string.ui_couldnt_establish_voice_call));
     }
-    private void release() {
-        CallService.finish(this, activity.getApplicationContext());
-        NTgCalls old = engine;
-        long id = userId;
-        engine = null;
-        callId = 0;
-        userId = 0;
-        pending = null;
-        started = false;
-        accepted = false;
-        consentToAnswer = false;
-        incoming = false;
-        connectedAt = 0;
+
+    private void release(){
+        boolean wasLive=live;
+        live=false;
+        if(wasLive)media.stop();
+        if(audio!=null){audio.close();audio=null;}
+        CallService.finish(this,app);
+        dismissWindows();
+        callId=0;
+        userId=connectedAt=0;
+        pending=caller=null;
+        incoming=accepted=started=false;
+        permissionCode=-1;
+        waitingForAudio=null;
+        beforeId.clear();
         signals.clear();
-        if (dialog != null) { dialog.dismiss(); dialog = null; }
-        if (old != null && id != 0) {
-            try { old.stop(id); } catch (Exception | LinkageError ignored) {}
-        }
     }
-    public void stop() {
-        int id = callId;
-        int seconds = connectedAt == 0 ? 0 : (int)((android.os.SystemClock.elapsedRealtime()-connectedAt)/1000);
-        if (pending != null && id == 0) cancelledCreates.add(pending);
+
+    public void stop(){
+        int id=callId;
+        int seconds=connectedAt==0?0:(int)((SystemClock.elapsedRealtime()-connectedAt)/1000);
+        if(pending!=null && id==0){
+            if(cancelledCreates.size()>=64)cancelledCreates.remove(cancelledCreates.iterator().next());
+            cancelledCreates.add(pending);
+        }
         release();
         discard(id,seconds);
     }
-    private void discard(int id) {
-        discard(id,0);
-    }
-    private void discard(int id,int seconds) {
-        if (id != 0) {
-            try {
-                sink.send(object("@type", "discardCall", "call_id", id, "is_disconnected", false,
-                        "invite_link", "", "duration", seconds, "is_video", false, "connection_id", "0"));
-            } catch (Exception ignored) {}
-        }
+
+    private void discard(int id,int seconds){
+        if(id==0)return;
+        sink.send(obj("@type","discardCall","call_id",id,"is_disconnected",false,
+                "invite_link","","duration",seconds,"is_video",false,"connection_id","0",
+                "@extra","rustics-call-end-"+(++sequence)));
     }
 }

@@ -949,7 +949,12 @@ impl Engine {
             "call" => {
                 let r=&c["request"];
                 if ty(r)=="createCall" && self.user_bot(n(&r["user_id"])) != Some(false) {
-                    self.error(tr!("Звонок пока недоступен", "Call unavailable for now"));
+                    // Release the exact pending microphone service even on a local rejection.
+                    if s(&r["@extra"]).starts_with("rustics-call-") {
+                        self.events.push(json!({"event":"call","value":{"@type":"error","code":400,"@extra":r["@extra"]}}));
+                    } else {
+                        self.error(tr!("Звонок пока недоступен", "Call unavailable for now"));
+                    }
                 } else if matches!(ty(r),"createCall"|"acceptCall"|"discardCall"|"sendCallSignalingData") {
                     self.send(r.clone());
                 }

@@ -20,6 +20,16 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=34)
 public class CallServiceTest {
+    @Test public void aNewScreenKeepsTheSameCallOwner(){
+        org.robolectric.android.controller.ActivityController<ScreenTest.OfflineActivity> screen=
+                Robolectric.buildActivity(ScreenTest.OfflineActivity.class).setup();
+        try{
+            Calls owner=screen.get().calls;
+            screen.recreate();
+            assertSame(owner,screen.get().calls);
+        }finally{screen.pause().stop().destroy();}
+    }
+
     @Test public void delayedHangupCannotStopTheNextCall(){
         Activity activity=Robolectric.buildActivity(Activity.class).setup().get();
         Calls owner=new Calls(activity,new Calls.Sink(){

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="call_audio_output">Вывод звука</string>
+    <string name="call_audio_interrupted">Микрофон и звук временно отключены. Они включатся, когда другое приложение освободит звук.</string>
+    <string name="call_audio_lost">Звонок завершён. Другое приложение заняло звук.</string>
+    <string name="call_audio_auto">Как в системе</string>
+    <string name="call_earpiece">Разговорный динамик</string>
+    <string name="call_speaker">Громкая связь</string>
+    <string name="call_wired">Проводная гарнитура</string>
+    <string name="call_usb">USB-гарнитура</string>
+    <string name="call_bluetooth">Bluetooth</string>
+    <string name="call_hearing_aid">Слуховой аппарат</string>
+    <string name="call_external">Внешнее устройство</string>
+    <string name="call_route_failed">Не удалось переключить звук. Проверьте подключение устройства.</string>
+</resources>
