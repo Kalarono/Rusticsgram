@@ -47,7 +47,7 @@ public class AlphaUpgradeReplayTest {
                     .put("message",101).put("offset",-18)));
         }
         Vault upgraded=new Vault(app,store,key);
-        assertEquals(3,Native.get(app).slot());
+        assertEquals(3,AppSettings.selectedSlot(app));
         assertEquals(110,AppSettings.interfaceScale(app));
         assertEquals(19,AppSettings.messageSize(app));
         for(int slot:new int[]{1,3,1}){

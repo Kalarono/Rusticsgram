@@ -60,7 +60,7 @@ public class AlphaUpgradeTest {
                 .putBoolean("accessibility.highContrast",true).putBoolean("accessibility.reduceMotion",true).commit());
         java.util.Map<String,?> original=prefs.getAll();
         Texts.configure(app);
-        assertEquals(3,Native.get(app).slot());
+        assertEquals(3,AppSettings.selectedSlot(app));
         assertEquals("en",Texts.code());
         assertEquals(110,AppSettings.interfaceScale(app));
         assertEquals(19,AppSettings.messageSize(app));
