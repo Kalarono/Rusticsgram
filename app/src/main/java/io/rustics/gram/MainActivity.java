@@ -895,15 +895,27 @@ public class MainActivity extends Activity implements Native.Listener {
         try {startActivity(new Intent(Intent.ACTION_VIEW,uri).addCategory(Intent.CATEGORY_BROWSABLE));return true;}
         catch(android.content.ActivityNotFoundException | SecurityException e){notice(Texts.get(R.string.ui_no_app_found_to_open_the_link));return false;}
     }
+    private static String storyTime(long date,long now){
+        // DateUtils formats relative times in the system locale, which can differ from the app.
+        long age=now-date;
+        if(age<=-60 || age>=7*86400)
+            return java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM,
+                    java.text.DateFormat.SHORT,Texts.locale()).format(new java.util.Date(date*1000));
+        if(age<60)return Texts.get(R.string.story_just_now);
+        if(age<3600)return Texts.quantity(R.plurals.story_minutes_ago,age/60);
+        if(age<86400)return Texts.quantity(R.plurals.story_hours_ago,age/3600);
+        return Texts.quantity(R.plurals.story_days_ago,age/86400);
+    }
     private void stories(JSONArray items){
         if(!wantStories)return;
         wantStories=false;
         if(items.length()==0){notice(Texts.get(R.string.ui_no_stories_loaded_yet_try_again_later));return;}
         String[] labels=new String[items.length()];
+        long now=System.currentTimeMillis()/1000;
         for(int i=0;i<items.length();i++){
             JSONObject row=items.optJSONObject(i);
             labels[i]=(row.optBoolean("unread")?"•  ":"")+row.optString("title")+"  ·  "+
-                android.text.format.DateUtils.getRelativeTimeSpanString(row.optLong("date")*1000,System.currentTimeMillis(),60000);
+                storyTime(row.optLong("date"),now);
         }
         new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_stories)).setItems(labels,(d,i)->{
             JSONObject row=items.optJSONObject(i);

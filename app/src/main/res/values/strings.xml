@@ -10,6 +10,26 @@
         <item quantity="other">%1$d файла</item>
     </plurals>
 
+    <string name="story_just_now">только что</string>
+    <plurals name="story_minutes_ago">
+        <item quantity="one">%1$d минуту назад</item>
+        <item quantity="few">%1$d минуты назад</item>
+        <item quantity="many">%1$d минут назад</item>
+        <item quantity="other">%1$d минуты назад</item>
+    </plurals>
+    <plurals name="story_hours_ago">
+        <item quantity="one">%1$d час назад</item>
+        <item quantity="few">%1$d часа назад</item>
+        <item quantity="many">%1$d часов назад</item>
+        <item quantity="other">%1$d часа назад</item>
+    </plurals>
+    <plurals name="story_days_ago">
+        <item quantity="one">%1$d день назад</item>
+        <item quantity="few">%1$d дня назад</item>
+        <item quantity="many">%1$d дней назад</item>
+        <item quantity="other">%1$d дня назад</item>
+    </plurals>
+
     <string name="ui_10_seconds">"10 секунд"</string>
     <string name="ui_1_day">"1 день"</string>
     <string name="ui_1_gib">"1 ГиБ"</string>
