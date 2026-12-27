@@ -50,10 +50,18 @@ final class MessageLinks {
     }
 
     void offerExternal(String url){
+        offerExternal(url,()->openExternal(url));
+    }
+
+    void offerExternal(String url,Runnable confirmed){
+        close();
         AlertDialog confirm=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ml_external))
             .setMessage(url).setNegativeButton(android.R.string.cancel,null)
             .setPositiveButton(Texts.get(R.string.ui_open),(d,i)->{
-                if(dialog==d && !host.isFinishing() && !host.isDestroyed())openExternal(url);
+                if(dialog==d && !host.isFinishing() && !host.isDestroyed()){
+                    dialog=null;
+                    confirmed.run();
+                }
             }).create();
         dialog=confirm;
         confirm.setOnDismissListener(d->{if(dialog==d)dialog=null;});

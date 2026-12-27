@@ -116,6 +116,66 @@ public class ChatEntryPointsTest {
         return new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE);
     }
 
+    private void confirmExternalFromMessage(String url,boolean accessible){
+        android.widget.TextView label=new android.widget.TextView(host);
+        host.addContentView(label,new ViewGroup.LayoutParams(200,100));
+        JSONObject item=obj("text","See post","entities",new JSONArray().put(obj("offset",0,"length",8,
+                "type",obj("@type","textEntityTypeTextUrl","url",url))));
+        RichText.bind(label,item,host.ui);
+        if(accessible){
+            RichText.Links actions=new RichText.Links();
+            actions.add(label);
+            assertTrue("Missing accessibility link",actions.show(host,null));
+        }else{
+            android.text.Spanned text=(android.text.Spanned)label.getText();
+            android.text.style.ClickableSpan[] links=text.getSpans(0,8,android.text.style.ClickableSpan.class);
+            assertEquals(1,links.length);
+            links[0].onClick(label);
+        }
+        org.robolectric.shadows.ShadowActivity activity=Shadow.extract(host);
+        assertNull(host.linkCommand);
+        assertNull(activity.getNextStartedActivity());
+        AlertDialog confirm=ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(url,confirm);
+        confirm.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        Intent chooser=activity.getNextStartedActivity();
+        assertNotNull(url,chooser);
+        assertEquals(Intent.ACTION_CHOOSER,chooser.getAction());
+        Intent target=chooser.getParcelableExtra(Intent.EXTRA_INTENT);
+        assertEquals(url,target.getDataString());
+        assertEquals(new android.content.ComponentName(host,MainActivity.class),
+                chooser.getParcelableArrayExtra(Intent.EXTRA_EXCLUDE_COMPONENTS)[0]);
+        assertNull(activity.getNextStartedActivity());
+    }
+
+    @Test public void stickerPackInAMessageSkipsTheClientAfterOneConfirmation(){
+        confirmExternalFromMessage("https://t.me/addstickers/SomePack",false);
+    }
+
+    @Test public void postParametersCanBeOpenedFromTheAccessibleMessageMenu(){
+        confirmExternalFromMessage("tg://resolve?domain=ExampleGroup&post=33&single",true);
+    }
+
+    @Test public void receivingANewIntentDismissesTheInMessageConfirmation(){
+        android.widget.TextView label=new android.widget.TextView(host);
+        host.addContentView(label,new ViewGroup.LayoutParams(200,100));
+        String url="https://t.me/addstickers/SomePack";
+        RichText.bind(label,obj("text",url,"entities",new JSONArray().put(obj("offset",0,"length",url.length(),
+                "type",obj("@type","textEntityTypeUrl")))),host.ui);
+        RichText.Links actions=new RichText.Links();
+        actions.add(label);
+        assertTrue(actions.show(host,null));
+        AlertDialog confirm=ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(confirm.isShowing());
+        host.onNewIntent(viewLink("https://t.me/ExampleGroup/123"));
+        ShadowLooper.idleMainLooper();
+        assertFalse(confirm.isShowing());
+        confirm.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertNull(Shadow.<org.robolectric.shadows.ShadowActivity>extract(host).getNextStartedActivity());
+    }
+
     @Test public void inChatTelegramLinksResolveInTheClientAndNeverStartABrowser(){
         android.widget.TextView label=new android.widget.TextView(host);
         host.addContentView(label,new ViewGroup.LayoutParams(200,100));
