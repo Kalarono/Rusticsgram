@@ -173,9 +173,11 @@ public class AutoDownloadTest {
             assertEquals("wifi",host.last().optString("network"));
             assertEquals(1048576,host.last().optInt("maxBytes"));
             assertEquals("[\"photo\"]",host.last().optJSONArray("types").toString());
+            assertTrue(download.summary(true).contains("1 МиБ"));
             download.network="mobile";
             download.refresh();
             assertEquals("off",host.last().optString("network"));
+            assertTrue(download.summary(false).contains("приостановлена"));
             prefs.edit().putString("resources.mode","auto").apply();
             download.refresh();
             assertEquals("off",host.last().optString("network"));
@@ -183,6 +185,7 @@ public class AutoDownloadTest {
             download.refresh();
             assertEquals("mobile",host.last().optString("network"));
             assertEquals("[\"video\"]",host.last().optJSONArray("types").toString());
+            assertFalse(download.summary(false).contains("приостановлена"));
             download.network="wifi";
             download.refresh();
             assertEquals(10485760,host.last().optInt("maxBytes"));

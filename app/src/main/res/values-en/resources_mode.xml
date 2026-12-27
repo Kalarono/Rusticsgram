@@ -7,8 +7,9 @@
     <string name="resources_hide">Hide stories</string>
     <string name="resources_standard_hint">Reduce thumbnail memory and load shorter pages of chat history on slower phones.</string>
     <string name="resources_auto_hint">Automatic downloads are off on mobile data. Ultralight turns on when memory or battery is low or Android Battery Saver is on.</string>
-    <string name="resources_ultra_hint">Smaller image caches and chat history in memory, still thumbnails and stories on demand. Automatic downloads are limited to Wi-Fi and 1 MiB, subject to your settings.</string>
+    <string name="resources_ultra_hint">Ultralight shrinks the cache and keeps up to 48 messages in memory. Stickers and reactions stay still. Stories load on demand. If enabled, automatic downloads are limited to Wi-Fi and 1 MiB.</string>
     <string name="resources_history">The new history size takes effect the next time you open a chat.</string>
-    <string name="resources_active">Ultralight is active.</string>
     <string name="resources_hidden_hint">Hides the button in the chat list and turns off story preloading.</string>
+    <string name="resources_paused">Automatic downloads paused to save data</string>
+    <string name="resources_limited">Ultralight currently limits downloads to 1 MiB</string>
 </resources>

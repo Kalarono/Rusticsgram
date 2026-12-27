@@ -259,7 +259,12 @@ class AutoDownload {
             if(result.length()>0) result.append(", ");
             result.append(names[i]);
         }
-        return result+Texts.get(R.string.ui_up_to)+(size(wifi)/1048576)+Texts.get(R.string.ui_mib);
+        int configured=size(wifi);
+        int effective=host.resourcePolicy.automaticLimit(!wifi,configured);
+        String label=result+Texts.get(R.string.ui_up_to)+(configured/1048576)+Texts.get(R.string.ui_mib);
+        if(effective==0)return label+"\n"+Texts.get(R.string.resources_paused);
+        if(effective<configured)return label+"\n"+Texts.get(R.string.resources_limited);
+        return label;
     }
 
     private void dismissEditor() {

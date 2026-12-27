@@ -6,9 +6,10 @@
     <string name="resources_ultra">Ультралайт</string>
     <string name="resources_hide">Скрыть истории</string>
     <string name="resources_standard_hint">Для слабых телефонов можно уменьшить кэш миниатюр и загружать историю меньшими порциями.</string>
-    <string name="resources_auto_hint">На мобильной сети автозагрузка выключена. При нехватке памяти, малом заряде или энергосбережении Android включается Ультралайт.</string>
-    <string name="resources_ultra_hint">Меньше кэш и история в памяти, миниатюры без анимации. Истории загружаются по запросу. Автозагрузка только по Wi-Fi до 1 МиБ с учётом ваших настроек.</string>
-    <string name="resources_history">Размер истории меняется при следующем открытии чата.</string>
-    <string name="resources_active">Сейчас действует Ультралайт.</string>
+    <string name="resources_auto_hint">В мобильной сети автозагрузка выключена. Если мало памяти или заряда либо включено энергосбережение Android, действует Ультралайт.</string>
+    <string name="resources_ultra_hint">Ультралайт уменьшает кэш и хранит в памяти до 48 сообщений. Стикеры и реакции статичны. Истории загружаются по запросу. Если автозагрузка включена, она работает по Wi-Fi до 1 МиБ.</string>
+    <string name="resources_history">Новый лимит сообщений действует со следующего открытия чата.</string>
     <string name="resources_hidden_hint">Скрывает кнопку в списке чатов и отключает предварительную загрузку историй.</string>
+    <string name="resources_paused">Автозагрузка приостановлена для экономии трафика</string>
+    <string name="resources_limited">В режиме экономии действует лимит 1 МиБ</string>
 </resources>

@@ -141,10 +141,7 @@ final class AppSettings {
         row(Texts.get(R.string.resources_title),Texts.get(RESOURCE_NAMES[mode]),()->chooseResources(signedIn));
         if(mode==0)hint(Texts.get(R.string.resources_standard_hint));
         else{
-            if(mode==1){
-                hint(Texts.get(R.string.resources_auto_hint));
-                if(ResourcePolicy.lightweight())hint(Texts.get(R.string.resources_active));
-            }
+            if(mode==1)hint(Texts.get(R.string.resources_auto_hint));
             hint(Texts.get(R.string.resources_ultra_hint));
             hint(Texts.get(R.string.resources_history));
         }
