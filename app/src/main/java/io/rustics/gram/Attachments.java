@@ -74,7 +74,7 @@ final class Attachments {
         LinkedHashMap<String,Runnable> items=new LinkedHashMap<>();
         if(target.canUpload("photo"))items.put("Фото со сжатием",()->choose(PHOTO,target,0));
         if(target.canUpload("file"))items.put("Файл без изменений",()->choose(FILE,target,0));
-        if(!limited)items.put("Недавние стикеры",()->host.cmd("stickers"));
+        if(target.canSendSticker())items.put("Недавние стикеры",()->host.cmd("stickers"));
         if(target.canUpload("videoNote")){
             items.put("Выбрать видеокружок",()->choose(VIDEO,target,0));
             items.put("Записать видеокружок",()->choose(CAMERA,target,0));

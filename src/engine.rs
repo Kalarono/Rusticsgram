@@ -11,6 +11,7 @@ mod comments;
 mod community;
 #[cfg(test)]
 mod community_tests;
+mod composer;
 mod diagnostics;
 #[cfg(test)]
 mod diagnostics_tests;
@@ -81,6 +82,7 @@ pub struct Engine {
     // Match only paths staged and marked for this account before the process stopped.
     recovering: HashMap<String, bool>,
     chat: i64,
+    composer: composer::ComposerAccess,
     forum: Option<forum::Forum>,
     global_search: global_search::GlobalSearch,
     checking_forum: bool,
@@ -339,6 +341,7 @@ impl Engine {
         self.send(req);
     }
     fn leave(&mut self) {
+        self.composer = Default::default();
         self.cancel_emoji_motion(None);
         self.close_cache();
         self.community = Default::default();
@@ -382,6 +385,7 @@ impl Engine {
             self.send(json!({"@type":"getUser","user_id":user,"@extra":["botUser",user]}));
         }
         self.send(json!({"@type":"openChat","chat_id":id}));
+        self.open_composer();
         self.refresh_reply_keyboard();
         let supergroup = n(&self.chats[&id]["supergroup"]);
         if supergroup != 0 && self.chats[&id]["channel"] != true {
@@ -508,19 +512,17 @@ impl Engine {
             && self.connection_available()
             && c["generation"] == self.generation
             && n(&c["file"]) > 0
-            && self.chats.get(&self.chat).is_some_and(|chat| {
+            && self.composer_chat().is_some_and(|chat| {
                 let secret = n(&chat["secret"]);
-                chat["write"] != false
-                    && chat["channel"] != true
-                    && (secret == 0
-                        || self
+                if secret == 0 {
+                    can_send_composition(&chat, "sticker")
+                } else {
+                    chat["write"] != false
+                        && self
                             .secret
                             .get(&secret)
-                            .is_some_and(|(state, _)| state == "secretChatStateReady"))
-                    && (secret != 0
-                        || !array(&chat["deniedMedia"])
-                            .iter()
-                            .any(|permission| permission == "can_send_other_messages"))
+                            .is_some_and(|(state, _)| state == "secretChatStateReady")
+                }
             })
     }
 
@@ -552,7 +554,8 @@ impl Engine {
             return;
         }
         let kind = s(&c["cmd"]);
-        let chat = self.chats.get(&id);
+        let current = self.composer_chat();
+        let chat = current.as_deref();
         if !matches!(kind, "sticker" | "edit")
             && !chat.is_some_and(|row| can_send_composition(row, kind))
         {

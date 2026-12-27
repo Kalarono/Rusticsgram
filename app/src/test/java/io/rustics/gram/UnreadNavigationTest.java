@@ -119,6 +119,16 @@ public class UnreadNavigationTest {
         assertEquals(0,room.attachmentReply());
     }
 
+    @Test public void aMediaOnlyGroupCanGrantStickersWithoutText() throws Exception {
+        JSONObject page=history(42,1,80,true,0);
+        page.getJSONObject("chat").put("write",false).put("mediaOnly",obj("sticker",true));
+        host.onEvent(page);
+        host.onEvent(obj("event","stickers","chat",77,"generation",15,
+            "items",new JSONArray().put(obj("emoji","🙂","file",56,"width",200,"height",200))));
+        org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,0,0);
+        checkScope(host.sticker,42);
+    }
+
     @Test public void recentStickerCarriesTheOriginalTopicWithoutASeparateJump() throws Exception {
         JSONObject page=history(42,1,80,true,0);
         page.getJSONObject("chat").put("write",true);

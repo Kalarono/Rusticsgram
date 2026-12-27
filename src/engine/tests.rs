@@ -2737,6 +2737,155 @@ fn offline_upload_survives_a_late_reply_until_the_terminal_update() {
     );
 }
 
+fn open_limited_group(supergroup: bool) -> (Engine, V) {
+    let mut e = active();
+    let kind = if supergroup {
+        json!({"@type":"chatTypeSupergroup","supergroup_id":42,"is_channel":false})
+    } else {
+        json!({"@type":"chatTypeBasicGroup","basic_group_id":42})
+    };
+    e.update(&json!({"@type":"updateNewChat","chat":{"id":77,"type":kind,
+        "permissions":{"can_send_basic_messages":false,"can_send_photos":false,"can_send_documents":true}}}));
+    open(&mut e, 77);
+    let request = if supergroup {
+        "getSupergroup"
+    } else {
+        "getBasicGroup"
+    };
+    let extra = e.requests.iter().find(|r| ty(r) == request).unwrap()["@extra"].clone();
+    e.requests.clear();
+    (e, extra)
+}
+
+fn composer_snapshot(e: &mut Engine) -> V {
+    e.flush()
+        .into_iter()
+        .find(|r| r["event"] == "history")
+        .unwrap()["chat"]
+        .take()
+}
+
+#[test]
+fn composer_exempts_group_administrators_without_changing_the_defaults() {
+    for supergroup in [true, false] {
+        let (mut e, extra) = open_limited_group(supergroup);
+        let mut group = json!({"@type":if supergroup {"supergroup"} else {"basicGroup"},
+            "id":42,"is_channel":false,"is_active":true,
+            "status":{"@type":"chatMemberStatusAdministrator","rights":{}}});
+        let mut answer = group.clone();
+        answer["@extra"] = extra;
+        e.update(&answer);
+        let row = composer_snapshot(&mut e);
+        assert_eq!(row["write"], true);
+        assert!(row["mediaOnly"].is_null() && array(&row["deniedMedia"]).is_empty());
+        assert_eq!(e.chats[&77]["write"], false);
+        e.requests.clear();
+        let photo = json!({"cmd":"photo","chat":77,"generation":e.generation,"file":"local","width":12,"height":10});
+        e.command(&photo);
+        assert_eq!(ty(e.requests.last().unwrap()), "sendMessage");
+        e.requests.clear();
+        e.update(&json!({"@type":"updateChatPermissions","chat_id":77,
+            "permissions":{"can_send_basic_messages":true,"can_send_photos":false}}));
+        assert!(array(&composer_snapshot(&mut e)["deniedMedia"]).is_empty());
+        let update = |g: &V| {
+            if supergroup {
+                json!({"@type":"updateSupergroup","supergroup":g})
+            } else {
+                json!({"@type":"updateBasicGroup","basic_group":g})
+            }
+        };
+        group["status"] = json!({"@type":"chatMemberStatusMember"});
+        e.update(&update(&group));
+        assert_eq!(
+            composer_snapshot(&mut e)["deniedMedia"],
+            json!(["can_send_photos"])
+        );
+        e.command(&photo);
+        assert!(!e.requests.iter().any(|r| ty(r) == "sendMessage"));
+        group["status"] = json!({"@type":"chatMemberStatusCreator","is_member":true});
+        e.update(&update(&group));
+        assert!(array(&composer_snapshot(&mut e)["deniedMedia"]).is_empty());
+        group["status"]["is_member"] = json!(false);
+        e.update(&update(&group));
+        let row = composer_snapshot(&mut e);
+        assert!(row["write"] == false && row["mediaOnly"].is_null());
+    }
+}
+
+#[test]
+fn composer_uses_personal_limits_and_ignores_late_group_lookups() {
+    let (mut e, extra) = open_limited_group(true);
+    let group = json!({"@type":"supergroup","id":42,"is_channel":false,
+        "status":{"@type":"chatMemberStatusRestricted","is_member":true,
+        "permissions":{"can_send_basic_messages":true,"can_send_photos":true,"can_send_documents":false}}});
+    e.update(&json!({"@type":"updateSupergroup","supergroup":group}));
+    e.update(
+        &json!({"@type":"supergroup","@extra":extra,"id":42,"is_channel":false,
+        "status":{"@type":"chatMemberStatusAdministrator"}}),
+    );
+    let row = composer_snapshot(&mut e);
+    assert!(row["write"] == false && row["mediaOnly"].is_null());
+    let info = e
+        .requests
+        .iter()
+        .find(|r| ty(r) == "getSupergroupFullInfo")
+        .unwrap()["@extra"]
+        .clone();
+    e.update(
+        &json!({"@type":"updateSupergroupFullInfo","supergroup_id":42,
+        "supergroup_full_info":{"my_boost_count":2,"unrestrict_boost_count":2}}),
+    );
+    e.update(&json!({"@type":"supergroupFullInfo","@extra":info,"my_boost_count":0,"unrestrict_boost_count":2}));
+    let row = composer_snapshot(&mut e);
+    assert_eq!(row["write"], true);
+    assert_eq!(row["deniedMedia"], json!(["can_send_documents"]));
+    e.update(
+        &json!({"@type":"updateSupergroupFullInfo","supergroup_id":42,
+        "supergroup_full_info":{"my_boost_count":0,"unrestrict_boost_count":2}}),
+    );
+    assert_eq!(composer_snapshot(&mut e)["write"], false);
+    e.command(&json!({"cmd":"file","chat":77,"generation":e.generation,"file":"local"}));
+    assert!(!e.requests.iter().any(|r| ty(r) == "sendMessage"));
+}
+
+#[test]
+fn discussion_guests_and_broadcast_members_follow_the_group_type() {
+    let (mut e, extra) = open_limited_group(true);
+    e.update(&json!({"@type":"updateChatPermissions","chat_id":77,
+        "permissions":{"can_send_basic_messages":true}}));
+    let mut group = json!({"@type":"supergroup","id":42,"join_to_send_messages":false,
+        "status":{"@type":"chatMemberStatusLeft"}});
+    let mut response = group.clone();
+    response["@extra"] = extra;
+    e.update(&response);
+    assert_eq!(composer_snapshot(&mut e)["write"], true);
+    group["join_to_send_messages"] = json!(true);
+    e.update(&json!({"@type":"updateSupergroup","supergroup":group}));
+    assert_eq!(composer_snapshot(&mut e)["write"], false);
+    group["is_broadcast_group"] = json!(true);
+    group["status"] = json!({"@type":"chatMemberStatusMember"});
+    e.update(&json!({"@type":"updateSupergroup","supergroup":group}));
+    assert_eq!(composer_snapshot(&mut e)["write"], false);
+    group["status"] = json!({"@type":"chatMemberStatusAdministrator"});
+    e.update(&json!({"@type":"updateSupergroup","supergroup":group}));
+    assert_eq!(composer_snapshot(&mut e)["write"], true);
+}
+
+#[test]
+fn old_basic_group_rights_cannot_reopen_a_closed_or_replaced_composer() {
+    let (mut e, extra) = open_limited_group(false);
+    open(&mut e, 55);
+    open(&mut e, 77);
+    let response = json!({"@type":"basicGroup","id":42,"is_active":true,"@extra":extra,
+        "status":{"@type":"chatMemberStatusAdministrator"}});
+    e.update(&response);
+    assert_eq!(composer_snapshot(&mut e)["write"], false);
+    e.update(&json!({"@type":"updateBasicGroup","basic_group":{"@type":"basicGroup","id":42,"is_active":false,
+        "status":{"@type":"chatMemberStatusAdministrator"}}}));
+    let row = composer_snapshot(&mut e);
+    assert!(row["write"] == false && row["mediaOnly"].is_null());
+}
+
 fn search_result_for_composition() -> (Engine, V) {
     let mut e = active();
     let first = open(&mut e, 77);
@@ -2801,6 +2950,17 @@ fn revoked_permissions_keep_the_search_result_and_reject_the_original_compositio
             );
         }
     }
+}
+
+#[test]
+fn recent_stickers_follow_their_media_permission_independently_of_text() {
+    let (mut e, generation) = search_result_for_composition();
+    e.chats.get_mut(&77).unwrap()["user"] = json!(0);
+    e.update(&json!({"@type":"updateChatPermissions","chat_id":77,
+        "permissions":{"can_send_basic_messages":false,"can_send_other_messages":true}}));
+    assert_eq!(composer_snapshot(&mut e)["mediaOnly"]["sticker"], true);
+    e.command(&json!({"cmd":"sticker","chat":77,"generation":generation,"latest":true,"file":56,"width":200,"height":200}));
+    assert_eq!(ty(e.requests.last().unwrap()), "sendMessage");
 }
 
 #[test]

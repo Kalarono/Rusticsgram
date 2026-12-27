@@ -25,6 +25,7 @@ final class Conversation {
     private final Button older, newer, unread, latest, mediaOnlyButton;
     private JSONObject mediaOnly;
     private boolean allowPoll, allowPhoto, allowVideo, allowSticker;
+    private boolean allowFile, allowVoice, allowVideoNote;
     private final ImageButton action;
     private final ImageButton botToggle, formatButton;
     private final BotReplyKeyboard botKeyboard;
@@ -521,12 +522,18 @@ final class Conversation {
     private boolean composeHidden(){return compose.getVisibility()!=View.VISIBLE;}
     boolean canAttach(){return !selection.active() && (!composeHidden() || mediaOnly!=null);}
     boolean canUpload(String kind){
-        if("photo".equals(kind))return allowPhoto;
-        return !composeHidden() || (mediaOnly!=null && mediaOnly.optBoolean(kind));
+        switch(kind){
+            case "photo":return allowPhoto;
+            case "file":return allowFile;
+            case "voice":return allowVoice;
+            case "videoNote":return allowVideoNote;
+            default:return false;
+        }
     }
     boolean mediaOnly(){return mediaOnly!=null;}
     boolean cardsExportAllowed(){return !secret && !protectedContent;}
     boolean canSendPoll(){return allowPoll && host.canAttach(this);}
+    boolean canSendSticker(){return allowSticker && editId==0 && host.canAttach(this);}
     boolean canAlbumPhoto(){return allowPhoto && host.canAttach(this);}
     boolean canAlbumVideo(){return allowVideo && host.canAttach(this);}
     private boolean allowed(JSONObject chat,String kind,String permission){
@@ -552,7 +559,7 @@ final class Conversation {
     }
     long attachmentReply(){return replyId;}
     private void sendSticker(JSONObject item){
-        if(!host.canAttach(this) || composeHidden() || !allowSticker || editId!=0 || item.optInt("file")<=0)return;
+        if(!canSendSticker() || item.optInt("file")<=0)return;
         host.cmd("sticker","chat",id,"file",item.optInt("file"),"width",item.optInt("width"),
             "height",item.optInt("height"),"emoji",item.optString("emoji"),"reply",replyId,
             "generation",generation,"topic",topic,"latest",detached,"replyToken",replyToken);
@@ -798,6 +805,9 @@ final class Conversation {
         mediaOnly=writable || secret || channel?null:chat.optJSONObject("mediaOnly");
         allowPhoto=allowed(chat,"photo","can_send_photos");
         allowVideo=allowed(chat,"video","can_send_videos");
+        allowFile=allowed(chat,"file","can_send_documents");
+        allowVoice=allowed(chat,"voice","can_send_voice_notes");
+        allowVideoNote=allowed(chat,"videoNote","can_send_video_notes");
         allowSticker=allowed(chat,"sticker","can_send_other_messages");
         allowPoll=!secret && allowed(chat,"poll","can_send_polls") && !chat.optBoolean("direct")
             && (user==0 || chat.optBoolean("bot") || chat.optBoolean("saved"));
