@@ -1198,7 +1198,11 @@ impl Engine {
             }
             "updateConnectionState" => {
                 self.forum_connection(ty(&u["state"]));
+                let was_online = self.connection_available();
                 self.diagnostics_connection(ty(&u["state"]));
+                if !was_online && self.connection_available() {
+                    self.composer_reconnected();
+                }
                 self.sticker_catalog_connection(ty(&u["state"]));
                 self.events
                     .push(json!({"event":"connection","state":ty(&u["state"])}));
