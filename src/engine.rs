@@ -47,6 +47,7 @@ mod sticker_catalog_tests;
 mod story_video_tests;
 #[cfg(test)]
 mod tests;
+mod transfers;
 mod unread;
 mod updates;
 
@@ -70,6 +71,18 @@ fn sticker_download_limit(info: &V, file: i64, default: i64) -> i64 {
     } else {
         default
     }
+}
+
+fn media_limit(kind: &str) -> i64 {
+    (match kind {
+        "tgs" => 2,
+        "photo" | "webp" | "gif" | "gifVideo" => 16,
+        "voice" => 24,
+        "webm" => 2,
+        "document" => 32,
+        _ => 64,
+    }) * 1024
+        * 1024
 }
 
 #[derive(Default)]
@@ -164,6 +177,7 @@ pub struct Engine {
     cache: cache::Cache,
     auto: auto_download::AutoDownload,
     uploads: HashMap<(i64, i64), String>,
+    transfers: transfers::Transfers,
     albums: albums::Albums,
     diagnostics: diagnostics::Diagnostics,
     own_profile: own_profile::OwnProfile,
@@ -299,6 +313,7 @@ impl Engine {
             self.diagnostics_invalidate();
         }
         if self.auth == "Ready" && ty(a) != "authorizationStateReady" {
+            self.expire_transfers(true);
             self.pending_push = Default::default();
             self.me = 0;
             self.stop_music();
@@ -460,6 +475,7 @@ impl Engine {
     }
 
     fn cancel_media(&mut self) {
+        self.transfers.end_view(self.media_token, "stopped");
         self.drop_secret_view("closed");
         self.media_token += 1;
         let file = std::mem::take(&mut self.download);
@@ -502,15 +518,7 @@ impl Engine {
             ));
             return;
         }
-        let max = match s(&info["kind"]) {
-            "tgs" => 2,
-            "photo" | "webp" | "gif" | "gifVideo" => 16,
-            "voice" => 24,
-            "webm" => 2,
-            "document" => 32,
-            _ => 64,
-        } * 1024
-            * 1024;
+        let max = media_limit(s(&info["kind"]));
         if n(&info["size"]) > max {
             self.error(tr!(
                 "Размер файла превышает лимит экономного режима",
@@ -524,8 +532,10 @@ impl Engine {
             source["topic"] = json!(self.topic_id());
         }
         info["source"] = source;
+        let tracked = self.track_viewer(&info);
         self.request_media_file(&info, limit, max);
-        self.events.push(json!({"event":"loading"}));
+        self.events
+            .push(json!({"event":"loading","transfers":tracked}));
     }
 
     // Finish the matching pending action even if the request never reaches TDLib.
@@ -817,6 +827,7 @@ impl Engine {
                 }
             }
             "autoDownload" => self.set_auto_download(c),
+            "transfers" => self.transfers_command(c),
             "community" if self.foreground && self.auth == "Ready" => self.community_command(c),
             "recipientsSearch" if self.foreground => self.recipients_search(c),
             "recipientsClose" => self.recipients_close(n(&c["session"])),

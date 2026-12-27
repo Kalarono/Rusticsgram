@@ -303,6 +303,7 @@ final class Conversation {
         START_SECRET(R.string.ui_start_secret_chat),
         SEARCH(R.string.ui_search_chat),
         ALERTS(R.string.chat_alerts_title),
+        TRANSFERS(R.string.transfers_title),
         SHARED_MEDIA(R.string.ui_shared_media),
         PINNED_MESSAGES(R.string.ui_pinned_messages),
         COMMENTS(R.string.ui_comments),
@@ -338,14 +339,15 @@ final class Conversation {
     }
 
     private void chatMenu(){
-        Action[] actions=user>0?new Action[]{Action.SCHEDULED,Action.START_SECRET,Action.SEARCH,Action.SHARED_MEDIA,Action.PINNED_MESSAGES,Action.ALERTS}
-            :new Action[]{Action.SCHEDULED,Action.SEARCH,Action.SHARED_MEDIA,Action.PINNED_MESSAGES,Action.ALERTS};
+        Action[] actions=user>0?new Action[]{Action.SCHEDULED,Action.START_SECRET,Action.SEARCH,Action.SHARED_MEDIA,Action.PINNED_MESSAGES,Action.ALERTS,Action.TRANSFERS}
+            :new Action[]{Action.SCHEDULED,Action.SEARCH,Action.SHARED_MEDIA,Action.PINNED_MESSAGES,Action.ALERTS,Action.TRANSFERS};
         new AlertDialog.Builder(host).setItems(titles(actions),(dialog,index)->{
             if(!host.showsConversation(this))return;
             switch(actions[index]){
                 case SCHEDULED:scheduled.open(generation);break;
                 case SEARCH:openChatSearch();break;
                 case ALERTS:host.chatAlerts.show(this);break;
+                case TRANSFERS:host.transfers.show();break;
                 case SHARED_MEDIA:openSharedMedia(false);break;
                 case PINNED_MESSAGES:openSharedMedia(true);break;
                 case START_SECRET:

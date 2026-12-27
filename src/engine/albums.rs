@@ -233,7 +233,7 @@ impl Engine {
                     }
                     let state = ty(&message["sending_state"]);
                     if state == "messageSendingStatePending" {
-                        self.uploads.insert((batch.chat, id), path);
+                        self.own_upload(batch.chat, message, path);
                         continue;
                     }
                     failed |= state == "messageSendingStateFailed";

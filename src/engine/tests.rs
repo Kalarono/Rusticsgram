@@ -538,6 +538,7 @@ mod cache;
 mod proxy_list;
 mod secret_media;
 mod sign_in;
+mod transfers;
 
 fn active() -> Engine {
     let mut e = Engine::new(&json!({"dir":"account-1","api":42,"hash":"private","key":"key"}));

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transfers_title">Передачи</string>
+    <string name="transfers_scope">Показаны передачи вложений текущего сеанса в обычных чатах. Фоновые миниатюры не отображаются.</string>
+    <string name="transfers_empty">Передач пока нет</string>
+    <string name="transfers_photo">Фото</string>
+    <string name="transfers_document">Документ</string>
+    <string name="transfers_video">Видео</string>
+    <string name="transfers_voice">Голосовое сообщение</string>
+    <string name="transfers_video_note">Видеосообщение</string>
+    <string name="transfers_audio">Аудио</string>
+    <string name="transfers_gif">GIF</string>
+    <string name="transfers_file">Файл</string>
+    <string name="transfers_upload">Исходящая</string>
+    <string name="transfers_download">Входящая</string>
+    <string name="transfers_active">Передаётся</string>
+    <string name="transfers_waiting">Ожидание</string>
+    <string name="transfers_failed">Ошибка</string>
+    <string name="transfers_done">Завершено</string>
+    <string name="transfers_stopped">Остановлено</string>
+    <string name="transfers_unknown">Неизвестное состояние</string>
+    <string name="transfers_unknown_chat">Чат</string>
+    <string name="transfers_remaining">Осталось %1$s</string>
+    <string name="transfers_rate">%1$s/с</string>
+    <string name="transfers_progress">%1$d%% · %2$s / %3$s</string>
+    <string name="transfers_stop">Остановить</string>
+    <string name="transfers_close">Закрыть</string>
+    <string name="transfers_retry">Повторить</string>
+    <string name="transfers_action_for">%1$s · %2$s</string>
+    <string name="transfers_stop_upload_confirm">Остановить отправку? Ожидающее отправки сообщение будет отменено.</string>
+    <string name="transfers_stop_download_confirm">Остановить загрузку? Локальные файлы останутся на месте.</string>
+    <string name="transfers_retry_upload_confirm">Повторить отправку вложения?</string>
+    <string name="transfers_retry_download_confirm">Повторить загрузку вложения в кэш?</string>
+</resources>

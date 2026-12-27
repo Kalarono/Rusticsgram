@@ -29,6 +29,7 @@ public class MainActivity extends Activity implements Native.Listener {
     final Saved saved=new Saved(this);
     final MessageLinks messageLinks=new MessageLinks(this);
     final ChatAlerts chatAlerts=new ChatAlerts(this);
+    final Transfers transfers=new Transfers(this);
     private String incomingMessage;
     private int incomingSlot,incomingEpoch;
     private long incomingUser;
@@ -221,6 +222,7 @@ public class MainActivity extends Activity implements Native.Listener {
         incomingMessage=null;
         if(signIn!=null)signIn.close();
         ownProfile.pause();
+        transfers.close();
         chatAlerts.close();
         saved.close();
         messageLinks.close();
@@ -254,6 +256,7 @@ public class MainActivity extends Activity implements Native.Listener {
         super.onDestroy();
     }
     private void closeAccountSettings(){
+        transfers.close();
         chatAlerts.close();
         saved.close();
         messageLinks.close();
@@ -536,6 +539,7 @@ public class MainActivity extends Activity implements Native.Listener {
             entries.add(Texts.get(R.string.ui_chat_filter));
             entries.add(Texts.get(R.string.ui_new_group_or_channel));
             entries.add(Texts.get(R.string.saved_title));
+            entries.add(Texts.get(R.string.transfers_title));
             entries.add(Texts.get(R.string.ui_log_out));
         }
         new AlertDialog.Builder(this).setTitle("Rusticsgram").setItems(entries.toArray(new String[0]),(d,i)->{
@@ -555,6 +559,8 @@ public class MainActivity extends Activity implements Native.Listener {
                 if(screen.equals("list") && menuOwner==currentUser && connectionScope(menuSlot,menuEpoch))saved.show();
             }
             else if(i==9 && screen.equals("list") && menuOwner==currentUser && connectionScope(menuSlot,menuEpoch))
+                transfers.show();
+            else if(i==10 && screen.equals("list") && menuOwner==currentUser && connectionScope(menuSlot,menuEpoch))
                 new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_log_out_of_account))
                 .setMessage(Texts.get(R.string.ui_secret_chats_for_this_account_on_this))
                 .setNegativeButton(Texts.get(R.string.ui_cancel),null).setPositiveButton(Texts.get(R.string.ui_log_out_2),(dd,w)->{
@@ -1128,6 +1134,7 @@ public class MainActivity extends Activity implements Native.Listener {
             case "saved":saved.event(e);break;
             case "messageLink":messageLinks.event(e);break;
             case "chatAlerts":chatAlerts.event(e);break;
+            case "transfers":transfers.event(e);break;
             case "privacy":privacy.event(e);break;
             case "ownProfile":ownProfile.event(e);break;
             case "cache":case "cacheError":cache.render(e);break;
@@ -1203,8 +1210,12 @@ public class MainActivity extends Activity implements Native.Listener {
                 break;
             case "loading":
                 endDownload();
-                downloading=new AlertDialog.Builder(this).setMessage(Texts.get(R.string.ui_loading_media))
-                    .setNegativeButton(Texts.get(R.string.ui_cancel),(d,i)->cmd("cancel")).setOnCancelListener(d->cmd("cancel")).show();break;
+                AlertDialog.Builder progress=new AlertDialog.Builder(this).setMessage(Texts.get(R.string.ui_loading_media))
+                    .setNegativeButton(Texts.get(R.string.ui_cancel),(d,i)->cmd("cancel")).setOnCancelListener(d->cmd("cancel"));
+                if(e.optBoolean("transfers"))progress.setNeutralButton(Texts.get(R.string.transfers_title),null);
+                downloading=progress.show();
+                if(e.optBoolean("transfers"))downloading.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->transfers.show());
+                break;
             case "mediaCancelled":endDownload();break;
             case "media":viewMedia(e);break;
         }

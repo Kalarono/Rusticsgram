@@ -27,6 +27,24 @@ fn profile(e: &mut Engine, network: &str, types: &[&str], max: i64) {
 const MIB: i64 = 1024 * 1024;
 
 #[test]
+fn automatic_prefetch_never_takes_over_an_explicit_transfer_retry() {
+    let mut e = visible_chat();
+    media(&mut e, 1, 1000);
+    e.send(
+        json!({"@type":"downloadFile","file_id":1001,"synchronous":true,
+        "@extra":["transfer",1,2,"cache",7]}),
+    );
+    e.requests.clear();
+    profile(&mut e, "wifi", &["video"], MIB);
+    seen(&mut e, &[1]);
+    seen(&mut e, &[]);
+    assert!(e
+        .requests
+        .iter()
+        .all(|q| !matches!(ty(q), "downloadFile" | "cancelDownloadFile")));
+}
+
+#[test]
 fn auto_download_skips_estimated_sizes_and_files_that_need_no_transfer() {
     let mut e = visible_chat();
     profile(&mut e, "mobile", &["video"], MIB);

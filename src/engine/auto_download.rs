@@ -146,6 +146,7 @@ impl Engine {
                 };
                 if file != self.download
                     && !self.music.downloading(file)
+                    && !self.transfer_downloading(Some(file))
                     && !self.auto.recent.contains(&file)
                     && !files.contains(&file)
                 {

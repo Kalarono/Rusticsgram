@@ -61,9 +61,10 @@ fn playable(row: &V, voice: bool) -> bool {
 impl Engine {
     fn cancel_music_load(&mut self) {
         if self.music.stage == Stage::Downloading {
-            if let Some(file) = self.music.files.get(&self.music.current) {
-                self.send(json!({"@type":"cancelDownloadFile","file_id":file,
-                    "only_if_pending":false,"@extra":["quiet"]}));
+            if let Some(&file) = self.music.files.get(&self.music.current) {
+                let tag = json!(["musicFile", self.music.session, self.music.token]);
+                self.file_consumers.retain(|(_, extra)| *extra != tag);
+                self.cancel_unused_download(file);
             }
         }
         self.music.pending_caption = None;
@@ -389,6 +390,24 @@ mod tests {
                 "{reason}"
             );
         }
+    }
+
+    #[test]
+    fn stopping_voice_never_stops_a_second_download_consumer() {
+        let (mut e, session) = voice_queue();
+        e.command(&load(session, 1, 5));
+        let mut msg = voice(5);
+        msg["@extra"] = json!(["musicCheck", session, 1]);
+        e.music_response(&msg);
+        e.send(
+            json!({"@type":"downloadFile","file_id":105,"synchronous":true,
+            "@extra":["transfer",1,2,"cache",7]}),
+        );
+        e.requests.clear();
+        e.stop_music();
+        assert!(e.requests.iter().all(|q| ty(q) != "cancelDownloadFile"));
+        assert_eq!(e.file_consumers.len(), 1);
+        assert_eq!(e.file_consumers[0].1[0], "transfer");
     }
 
     #[test]

@@ -45,7 +45,12 @@ public class ChatAlertsTest {
         assertNotNull(button);
         button.performClick();
         android.app.AlertDialog menu=ShadowAlertDialog.getLatestAlertDialog();
-        click(menu,menu.getListView().getAdapter().getCount()-1);
+        int index=-1;
+        for(int i=0;i<menu.getListView().getCount();i++){
+            if(Texts.get(R.string.chat_alerts_title).equals(menu.getListView().getItemAtPosition(i)))index=i;
+        }
+        assertTrue("Chat notifications must remain available",index>=0);
+        click(menu,index);
         assertEquals("load",host.last.optString("action"));
         assertEquals(8,host.last.optLong("topic"));
         long token=host.last.optLong("token");
