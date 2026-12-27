@@ -170,6 +170,8 @@ final class Native {
                 target.onEvent(deferredSelection);
                 deferredSelection = null;
             }
+            submit(obj("cmd","resourcePolicy","lightweight",ResourcePolicy.lightweight(),
+                    "storiesOff",ResourcePolicy.storiesOff(app)));
             submit(obj("cmd","foreground","active",true));
         }
     }
@@ -388,6 +390,8 @@ final class Native {
                     rooms = new RoomStore(app,vault,account,generation);
                     input = vault.account(account);
                     input.put("background",background);
+                    input.put("lightweight",ResourcePolicy.lightweight());
+                    input.put("storiesOff",ResourcePolicy.storiesOff(app));
                     input.put("alerts",alertsEnabled());
                     input.put("actions",AlertCommand.mode(app,account)==AlertCommand.ACTIONS);
                     input.put("pending",UploadFile.recover(app,account,coldStart));

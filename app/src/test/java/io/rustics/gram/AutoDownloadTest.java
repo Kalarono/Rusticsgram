@@ -155,6 +155,43 @@ public class AutoDownloadTest {
         assertEquals(10485760,host.last().optInt("maxBytes"));
     }
 
+    @Test public void reducedDownloadsNeverEnableOrOverwriteAManualProfile() {
+        download.account(42);
+        android.content.SharedPreferences prefs=AppSettings.preferences(host);
+        try {
+            download.edit(true,()->{});
+            AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+            choice(dialog,"Фото").performClick();
+            choice(dialog,"10 МиБ").performClick();
+            save(dialog);
+            download.edit(false,()->{});
+            dialog=ShadowAlertDialog.getLatestAlertDialog();
+            choice(dialog,"Видео и GIF").performClick();
+            save(dialog);
+            prefs.edit().putString("resources.mode","ultra").apply();
+            download.refresh();
+            assertEquals("wifi",host.last().optString("network"));
+            assertEquals(1048576,host.last().optInt("maxBytes"));
+            assertEquals("[\"photo\"]",host.last().optJSONArray("types").toString());
+            assertTrue(download.summary(true).contains("1 МиБ"));
+            download.network="mobile";
+            download.refresh();
+            assertEquals("off",host.last().optString("network"));
+            assertTrue(download.summary(false).contains("приостановлена"));
+            prefs.edit().putString("resources.mode","auto").apply();
+            download.refresh();
+            assertEquals("off",host.last().optString("network"));
+            prefs.edit().remove("resources.mode").apply();
+            download.refresh();
+            assertEquals("mobile",host.last().optString("network"));
+            assertEquals("[\"video\"]",host.last().optJSONArray("types").toString());
+            assertFalse(download.summary(false).contains("приостановлена"));
+            download.network="wifi";
+            download.refresh();
+            assertEquals(10485760,host.last().optInt("maxBytes"));
+        } finally { prefs.edit().remove("resources.mode").apply(); }
+    }
+
     @Test public void slotReuseAndLogoutCannotInheritPreferences() {
         download.account(42);
         download.edit(true,()->{});

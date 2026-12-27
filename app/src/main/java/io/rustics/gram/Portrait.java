@@ -150,6 +150,8 @@ final class Portrait extends TextView {
         for(Portrait p:views.keySet())if(p!=null)p.retried=false;
         if(!moving)wake();
     }
+    static void budget(boolean small){images.resize((small?512:1536)*1024);}
+
     static void reset(){epoch++;pending.clear();failed.clear();images.evictAll();views.clear();moving=false;}
     static void deliver(JSONObject event){
         if(event.optLong("token",-1)!=epoch)return;

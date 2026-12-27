@@ -35,6 +35,8 @@ public class MainActivity extends Activity implements Native.Listener {
     private long incomingUser;
     Native client;
     AutoDownload downloads;
+    final ResourcePolicy resourcePolicy=new ResourcePolicy(this);
+    private View storyButton;
     private MediaCache cache;
     Calls calls;
     Voice voice;
@@ -180,6 +182,7 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     @Override protected void onStart(){
         super.onStart();
+        resourcePolicy.start();
         started=true;
         calls.attach(this);
         Portrait.scrolling(false);
@@ -211,14 +214,17 @@ public class MainActivity extends Activity implements Native.Listener {
         super.onPause();
     }
     @Override public void onTrimMemory(int level){
+        resourcePolicy.trim(level);
         if(conversation!=null)conversation.saveDraft();
         super.onTrimMemory(level);
     }
     @Override public void onLowMemory(){
+        resourcePolicy.trim(TRIM_MEMORY_RUNNING_CRITICAL);
         if(conversation!=null)conversation.saveDraft();
         super.onLowMemory();
     }
     @Override protected void onStop(){
+        resourcePolicy.stop();
         incomingMessage=null;
         microphoneRoom=null;
         if(signIn!=null)signIn.close();
@@ -353,6 +359,8 @@ public class MainActivity extends Activity implements Native.Listener {
         connection=null;
         search=null;
         chatList=null;
+        storyButton=null;
+        wantStories=false;
         rows=null;
         empty=null;
         more=null;
@@ -682,11 +690,9 @@ public class MainActivity extends Activity implements Native.Listener {
         ui.flex(heading,brand);
         LinearLayout shortcuts=ui.row();
         shortcuts.addView(ui.icon(R.drawable.ic_bell,Texts.get(R.string.ui_notifications_and_calls),this::toggleAlerts));
-        shortcuts.addView(ui.icon(R.drawable.ic_story,Texts.get(R.string.ui_stories),()->
-                new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_stories))
-                    .setItems(new String[]{Texts.get(R.string.ui_view_stories),Texts.get(R.string.ui_add_story)},(d,i)->{
-                        if(i==0){wantStories=true;cmd("stories");}else attachments.checkStory();
-                    }).show()));
+        storyButton=ui.icon(R.drawable.ic_story,Texts.get(R.string.ui_stories),this::storyOptions);
+        shortcuts.addView(storyButton);
+        refreshStories();
         shortcuts.addView(ui.icon(R.drawable.ic_search,Texts.get(R.string.ui_find_chat),()->{
             if(search.getVisibility()==View.VISIBLE) {
                 search.setText(""); search.setVisibility(View.GONE);hideKeyboard();
@@ -701,7 +707,8 @@ public class MainActivity extends Activity implements Native.Listener {
             @Override protected void onMeasure(int widthSpec,int heightSpec){
                 // Keep all four touch targets and the system font size, including after resizing.
                 int room=MeasureSpec.getSize(widthSpec)-getPaddingLeft()-getPaddingRight();
-                boolean stack=room<ui.dp(4*48+8)+title.getPaint().measureText(title.getText().toString());
+                int actions=storyButton!=null && storyButton.getVisibility()==View.GONE?3:4;
+                boolean stack=room<ui.dp(actions*48+8)+title.getPaint().measureText(title.getText().toString());
                 setOrientation(stack?VERTICAL:HORIZONTAL);
                 LinearLayout.LayoutParams slot=(LinearLayout.LayoutParams)heading.getLayoutParams();
                 slot.width=stack?FILL:0;
@@ -1065,8 +1072,23 @@ public class MainActivity extends Activity implements Native.Listener {
         if(age<86400)return Texts.quantity(R.plurals.story_hours_ago,age/3600);
         return Texts.quantity(R.plurals.story_days_ago,age/86400);
     }
+    void refreshStories(){
+        boolean hidden=ResourcePolicy.storiesOff(this);
+        if(hidden)wantStories=false;
+        if(storyButton!=null)storyButton.setVisibility(hidden?View.GONE:View.VISIBLE);
+    }
+
+    private void storyOptions(){
+        if(ResourcePolicy.storiesOff(this))return;
+        new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_stories))
+                .setItems(new String[]{Texts.get(R.string.ui_view_stories),Texts.get(R.string.ui_add_story)},(d,i)->{
+                    if(!started || !screen.equals("list") || ResourcePolicy.storiesOff(this))return;
+                    if(i==0){wantStories=true;cmd("stories");}else attachments.checkStory();
+                }).show();
+    }
+
     private void stories(JSONArray items){
-        if(!wantStories)return;
+        if(!wantStories || ResourcePolicy.storiesOff(this))return;
         wantStories=false;
         if(items.length()==0){notice(Texts.get(R.string.ui_no_stories_loaded_yet_try_again_later));return;}
         String[] labels=new String[items.length()];
@@ -1077,6 +1099,7 @@ public class MainActivity extends Activity implements Native.Listener {
                 storyTime(row.optLong("date"),now);
         }
         new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_stories)).setItems(labels,(d,i)->{
+            if(!started || !screen.equals("list") || ResourcePolicy.storiesOff(this))return;
             JSONObject row=items.optJSONObject(i);
             cmd("story","id",row.optLong("id"),"story",row.optLong("story"));
         }).show();

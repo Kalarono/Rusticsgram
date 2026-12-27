@@ -695,6 +695,8 @@ pub fn comment_count(interaction: &V) -> Option<i64> {
 #[derive(Default)]
 pub struct History {
     pub rows: BTreeMap<i64, V>,
+    // Chosen when the chat or topic opens, so a policy change preserves the current view.
+    pub window: Option<usize>,
     pub loading: bool,
     pub older: bool,
     pub newer: bool,
@@ -710,8 +712,12 @@ pub struct History {
 }
 
 impl History {
+    pub fn window_size(&self) -> usize {
+        self.window.unwrap_or(WINDOW)
+    }
+
     pub fn trim(&mut self, prepend: bool) {
-        while self.rows.len() > WINDOW {
+        while self.rows.len() > self.window_size() {
             if prepend {
                 self.rows.pop_last();
                 self.detached = true;

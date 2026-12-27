@@ -55,7 +55,7 @@ final class MotionSettings {
 
     private static boolean disabled(Context context){
         PowerManager manager=context.getSystemService(PowerManager.class);
-        return (manager!=null && manager.isPowerSaveMode()) || AppSettings.reduceMotion(context)
+        return ResourcePolicy.lightweight() || (manager!=null && manager.isPowerSaveMode()) || AppSettings.reduceMotion(context)
                 || Settings.Global.getFloat(context.getContentResolver(),
                         Settings.Global.ANIMATOR_DURATION_SCALE,1f)==0f;
     }

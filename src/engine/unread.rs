@@ -102,6 +102,8 @@ impl Engine {
             self.history.unread_stalls = 0;
         }
         self.history.page += 1;
+        // Keep the search span and its request cap independent of the visible
+        // page size. Only the page containing the target becomes history.
         let (offset, limit) = if direction == "forward" {
             (-39, 40)
         } else {
@@ -173,7 +175,7 @@ impl Engine {
         for message in page {
             self.put_message(message, true);
         }
-        while self.history.rows.len() > WINDOW {
+        while self.history.rows.len() > self.history.window_size() {
             let first = *self.history.rows.first_key_value().unwrap().0;
             let last = *self.history.rows.last_key_value().unwrap().0;
             if target.saturating_sub(first) <= last.saturating_sub(target) {
@@ -196,10 +198,11 @@ impl Engine {
             return;
         }
         self.history.page += 1;
+        let limit = self.history_page_size();
         self.request_history(
             target,
-            -20,
-            40,
+            -(limit / 2),
+            limit,
             json!([
                 "unreadFocus",
                 self.generation,
@@ -223,10 +226,11 @@ impl Engine {
         self.history.loading = true;
         self.history.page += 1;
         self.history.deleted.clear();
+        let limit = self.history_page_size();
         self.request_history(
             from,
-            -39,
-            40,
+            1 - limit,
+            limit,
             json!([
                 "historyNewer",
                 self.generation,
@@ -536,6 +540,20 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resource_policy_unread_seek_retains_the_same_request_budget() {
+        let mut engine = engine();
+        engine.command(&json!({"cmd":"resourcePolicy","lightweight":true}));
+        engine.chats.get_mut(&77).unwrap()["readInbox"] = json!(0);
+        engine.command(&json!({"cmd":"open","id":77,"openUnread":true}));
+        for i in 0..MAX_SEEK_PAGES {
+            let id = 1000 - i;
+            reply(&mut engine, json!([message(id, true)]));
+        }
+        assert!(!engine.history.loading && !engine.history.seeking_unread);
+        assert!(!engine.requests.iter().any(|r| ty(r) == "viewMessages"));
+    }
 
     fn message(id: i64, outgoing: bool) -> V {
         json!({"@type":"message","id":id,"chat_id":77,"is_outgoing":outgoing,

@@ -15,6 +15,7 @@ import static io.rustics.gram.Ui.WRAP;
 final class AppSettings {
     private final String[] themes={Texts.get(R.string.ui_system), Texts.get(R.string.ui_light), Texts.get(R.string.ui_dark)};
     private static final String[] MODES={"system", "light", "dark"};
+    private static final int[] RESOURCE_NAMES={R.string.resources_standard,R.string.resources_auto,R.string.resources_ultra};
     private final String[] sizes={Texts.get(R.string.ui_compact), Texts.get(R.string.ui_standard), Texts.get(R.string.ui_large)};
     private static final String[] LANGUAGES={"ru","en"};
     private static final String[] REACTIONS={"","👍","❤","🔥","👏","🎉","😁","🤔","😢","🙏","👎"};
@@ -136,6 +137,16 @@ final class AppSettings {
             accountRow(R.string.devices_title,R.string.devices_summary,host.devices::show);
         }
         section(Texts.get(R.string.ui_connection));
+        int mode=ResourcePolicy.mode(host);
+        row(Texts.get(R.string.resources_title),Texts.get(RESOURCE_NAMES[mode]),()->chooseResources(signedIn));
+        if(mode==0)hint(Texts.get(R.string.resources_standard_hint));
+        else{
+            if(mode==1)hint(Texts.get(R.string.resources_auto_hint));
+            hint(Texts.get(R.string.resources_ultra_hint));
+            hint(Texts.get(R.string.resources_history));
+        }
+        toggle(Texts.get(R.string.resources_hide),ResourcePolicy.HIDE_STORIES,false);
+        hint(Texts.get(R.string.resources_hidden_hint));
         if(signedIn)row(Texts.get(R.string.ui_data_and_storage),Texts.get(R.string.ui_cache_and_media_auto_download),()->{
             dialog.dismiss();
             host.showCache();
@@ -272,6 +283,18 @@ final class AppSettings {
         new AlertDialog.Builder(host).setTitle(Texts.get(R.string.qr_title))
                 .setSingleChoiceItems(labels,reactionIndex(prefs),(choice,index)->{
                     prefs.edit().putString("chat.quickReaction",REACTIONS[index]).apply();
+                    choice.dismiss();
+                    dialog.dismiss();
+                    show(signedIn);
+                }).setNegativeButton(Texts.get(R.string.ui_cancel),null).show();
+    }
+
+    private void chooseResources(boolean signedIn){
+        String[] names=new String[RESOURCE_NAMES.length];
+        for(int i=0;i<names.length;i++)names[i]=Texts.get(RESOURCE_NAMES[i]);
+        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.resources_title))
+                .setSingleChoiceItems(names,ResourcePolicy.mode(host),(choice,index)->{
+                    prefs.edit().putString(ResourcePolicy.MODE,ResourcePolicy.MODES[index]).apply();
                     choice.dismiss();
                     dialog.dismiss();
                     show(signedIn);
