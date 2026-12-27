@@ -155,6 +155,30 @@ public class VoicePlaybackTest {
         assertEquals(1.5f,player.speed(),0.01f);
     }
 
+    @org.robolectric.annotation.Implements(MediaPlayer.class)
+    public static class SpeedPlayer extends ShadowMediaPlayer {
+        private android.media.PlaybackParams params;
+        @org.robolectric.annotation.Implementation
+        protected void setPlaybackParams(android.media.PlaybackParams value){params=value;}
+        @org.robolectric.annotation.Implementation
+        protected android.media.PlaybackParams getPlaybackParams(){return params;}
+    }
+
+    @Test @Config(shadows=SpeedPlayer.class)
+    public void returningToNormalSpeedWhilePausedAppliesItToThePlayerOnResume() throws Exception {
+        start(100);
+        ready();
+        player.cycleSpeed();
+        assertEquals(1.5f,audio.getPlaybackParams().getSpeed(),0.01f);
+        player.play(false);
+        for(int i=0;i<3;i++)player.cycleSpeed();
+        assertEquals(1f,player.speed(),0.01f);
+        assertFalse(audio.isPlaying());
+        player.play(true);
+        assertTrue(audio.isPlaying());
+        assertEquals(1f,audio.getPlaybackParams().getSpeed(),0.01f);
+    }
+
     @Test public void voiceCanJumpAndContinuesToTheNextMessage() throws Exception {
         start(100,true);
         ready();

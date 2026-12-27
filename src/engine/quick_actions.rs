@@ -5,6 +5,9 @@ pub(super) struct QuickActions {
     pub(super) enabled: bool,
     serial: i64,
     tickets: HashMap<i64, Target>,
+    // TDLib sends both group objects before the first chat that references them.
+    // Remember only manager roles, solely to decide whether to offer Reply.
+    managers: std::collections::HashSet<(bool, i64)>,
 }
 
 impl QuickActions {
@@ -127,8 +130,13 @@ impl Engine {
         }
         self.quick.serial = self.quick.serial.wrapping_add(1).max(1);
         let ticket = self.quick.serial;
+        let manager = self.quick.managers.contains(&(true, n(&row["supergroup"])))
+            || self
+                .quick
+                .managers
+                .contains(&(false, n(&row["basicGroup"])));
         alert["target"] = json!({"ticket":ticket, "title":title,
-            "reply":row["write"]==true && row["channel"]!=true});
+            "reply":(row["write"]==true || manager) && row["channel"]!=true});
         self.quick.tickets.insert(
             ticket,
             Target {
@@ -270,7 +278,8 @@ impl Engine {
                     && n(&u["last_read_inbox_message_id"]) < id
                     && (t.reply.is_none()
                         || (u["type"]["is_channel"] != true
-                            && u["permissions"]["can_send_basic_messages"] == true
+                            && (ty(&u["type"]) != "chatTypePrivate"
+                                || u["permissions"]["can_send_basic_messages"] == true)
                             && n(&u["paid_message_star_count"]) == 0)) =>
             {
                 if ty(&u["type"]) == "chatTypePrivate" {
@@ -286,21 +295,28 @@ impl Engine {
                 } else {
                     self.quick_request(
                         ticket,
-                        "member",
+                        if t.reply.is_some() && u["permissions"]["can_send_basic_messages"] != true
+                        {
+                            "manager"
+                        } else {
+                            "member"
+                        },
                         json!({"@type":"getChatMember","chat_id":chat,
                         "member_id":{"@type":"messageSenderUser","user_id":self.me}}),
                     );
                 }
             }
-            "member"
+            "member" | "manager"
                 if ty(u) == "chatMember"
                     && ty(&u["member_id"]) == "messageSenderUser"
                     && n(&u["member_id"]["user_id"]) == t.owner
                     && match ty(&u["status"]) {
-                        "chatMemberStatusMember" | "chatMemberStatusAdministrator" => true,
+                        "chatMemberStatusAdministrator" => true,
+                        "chatMemberStatusMember" => stage == "member",
                         "chatMemberStatusCreator" => u["status"]["is_member"] == true,
                         "chatMemberStatusRestricted" => {
-                            u["status"]["is_member"] == true
+                            stage == "member"
+                                && u["status"]["is_member"] == true
                                 && (t.reply.is_none()
                                     || u["status"]["permissions"]["can_send_basic_messages"]
                                         == true)
@@ -386,6 +402,37 @@ impl Engine {
     }
 
     pub(super) fn update_quick_actions(&mut self, u: &V) {
+        match ty(u) {
+            "updateAuthorizationState"
+                if ty(&u["authorization_state"]) != "authorizationStateReady" =>
+            {
+                self.quick.managers.clear()
+            }
+            "updateSupergroup" | "updateBasicGroup" => {
+                let large = ty(u) == "updateSupergroup";
+                let group = if large {
+                    &u["supergroup"]
+                } else {
+                    &u["basic_group"]
+                };
+                let key = (large, n(&group["id"]));
+                let status = &group["status"];
+                if key.1 > 0
+                    && group["is_channel"] != true
+                    && group["is_direct_messages_group"] != true
+                    && (large
+                        || (group["is_active"] == true
+                            && n(&group["upgraded_to_supergroup_id"]) == 0))
+                    && (ty(status) == "chatMemberStatusAdministrator"
+                        || (ty(status) == "chatMemberStatusCreator" && status["is_member"] == true))
+                {
+                    self.quick.managers.insert(key);
+                } else {
+                    self.quick.managers.remove(&key);
+                }
+            }
+            _ => {}
+        }
         if self.quick.tickets.is_empty() {
             return;
         }
@@ -533,6 +580,56 @@ mod tests {
         assert!(!sent["@extra"].to_string().contains("Hello"));
         result(&mut e, "sendMessage", json!({"@type":"error","code":403}));
         assert_eq!(e.flush().pop().unwrap()["ok"], false);
+    }
+
+    #[test]
+    fn administrators_may_reply_despite_default_group_restrictions_but_lost_roles_are_rechecked() {
+        for role in [
+            "chatMemberStatusAdministrator",
+            "chatMemberStatusCreator",
+            "chatMemberStatusMember",
+            "chatMemberStatusRestricted",
+        ] {
+            let mut e = background();
+            e.chats.insert(
+                55,
+                json!({"id":55,"supergroup":884,"write":false,"title":"Family"}),
+            );
+            e.update(
+                &json!({"@type":"updateSupergroup","supergroup":{"@type":"supergroup","id":884,
+                "status":{"@type":"chatMemberStatusAdministrator"}}}),
+            );
+            e.update(&item());
+            let target = e.flush().pop().unwrap()["target"].clone();
+            assert_eq!(target["reply"], true);
+            e.command(&json!({"cmd":"quickAction","group":12,"ticket":target["ticket"],"action":"reply","value":"Hello"}));
+            let mut group = contact();
+            group["type"] =
+                json!({"@type":"chatTypeSupergroup","supergroup_id":884,"is_channel":false});
+            group["permissions"]["can_send_basic_messages"] = json!(false);
+            result(&mut e, "getChat", group);
+            result(
+                &mut e,
+                "getChatMember",
+                json!({"@type":"chatMember","member_id":{"@type":"messageSenderUser","user_id":7},
+                "status":{"@type":role,"is_member":true,"permissions":{"can_send_basic_messages":true}}}),
+            );
+            if matches!(
+                role,
+                "chatMemberStatusAdministrator" | "chatMemberStatusCreator"
+            ) {
+                result(&mut e, "getMessage", original());
+                result(
+                    &mut e,
+                    "getMessageProperties",
+                    json!({"@type":"messageProperties","can_be_replied":true}),
+                );
+                assert_eq!(ty(e.requests.last().unwrap()), "sendMessage");
+            } else {
+                assert_eq!(e.flush().pop().unwrap()["ok"], false);
+                assert!(e.requests.iter().all(|q| ty(q) != "sendMessage"));
+            }
+        }
     }
 
     #[test]

@@ -34,7 +34,7 @@ public class MusicService extends Service {
     private long session,token;
     private boolean loading,wantsPlay,shown;
     private boolean voice,completed,resumeSeek;
-    private float speed=1f;
+    private float speed=1f,appliedSpeed=1f;
     private long owner,chat,loadedMessage;
     private VoicePlaybackPositions voicePositions;
     private final Runnable rememberVoice=new Runnable(){
@@ -212,6 +212,7 @@ public class MusicService extends Service {
     private boolean applySpeed(float value){
         try{
             audio.setPlaybackParams(new PlaybackParams().setSpeed(value));
+            appliedSpeed=value;
             return true;
         }catch(RuntimeException unavailable){
             client.notice(Texts.get(R.string.voice_playback_speed_unavailable));
@@ -252,6 +253,7 @@ public class MusicService extends Service {
             if(!file.isFile() || file.length()==0 || file.length()>64L*1024*1024){fail();return;}
             caption=event.optString("caption");
             audio=new MediaPlayer();
+            appliedSpeed=1f;
             audio.setWakeMode(this,PowerManager.PARTIAL_WAKE_LOCK);
             audio.setAudioAttributes(focus.attributes);
             audio.setOnPreparedListener(mp->{
@@ -339,8 +341,8 @@ public class MusicService extends Service {
                 }
                 if(wantsPlay){
                     audio.start();
-                    if(voice && speed!=1f && !applySpeed(speed)){
-                        speed=1f;
+                    if(voice && speed!=appliedSpeed && !applySpeed(speed)){
+                        speed=appliedSpeed;
                         voicePositions.speed(owner,speed);
                     }
                     if(voice){
