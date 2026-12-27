@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rusty_icon">Rusty</string>
+    <string name="rusty_title">Rusty the Token Eater</string>
+    <string name="rusty_start">Play</string>
+    <string name="rusty_resume">Resume</string>
+    <string name="rusty_again">Play again</string>
+    <string name="rusty_exit">Exit game</string>
+    <string name="rusty_pause">Pause game</string>
+    <string name="rusty_paused">Paused</string>
+    <string name="rusty_over">Out of tokens</string>
+    <string name="rusty_intro">Catch the golden tokens!</string>
+    <string name="rusty_how">Move the crab with your finger or arrow keys. Catch tokens before the meter runs out.</string>
+    <string name="rusty_reset">Thibault’s reset</string>
+    <string name="rusty_bonus">The turquoise bonus refills the meter.</string>
+    <string name="rusty_score">Score</string>
+    <string name="rusty_record">Best</string>
+    <string name="rusty_level">Level</string>
+    <string name="rusty_meter">Limit %1$d%%</string>
+    <string name="rusty_controls">Move the crab left and right</string>
+    <string name="rusty_result">Score %1$d · Level %2$d</string>
+    <string name="rusty_new_best">New high score!</string>
+    <string name="rusty_record_value">Best %1$d</string>
+    <string name="rusty_paused_note">The meter and tokens are on hold.</string>
+    <string name="rusty_reset_caught">Meter refilled</string>
+</resources>
