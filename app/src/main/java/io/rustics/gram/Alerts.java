@@ -70,7 +70,7 @@ public final class Alerts {
     }
 
     private void selectSlot() {
-        int selected = context.getSharedPreferences("private", Context.MODE_PRIVATE).getInt("slot", 1);
+        int selected = AppSettings.selectedSlot(context);
         if (slot == selected) return;
         if (slot != 0) clear();
         slot = selected;

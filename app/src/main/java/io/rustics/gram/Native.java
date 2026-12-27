@@ -63,8 +63,8 @@ final class Native {
     private Native(Context context) {
         app = context;
         alerts = new Alerts(app);
-        prefs = app.getSharedPreferences("private", Context.MODE_PRIVATE);
-        slot = prefs.getInt("slot", 1);
+        prefs = AppSettings.preferences(app);
+        slot = AppSettings.selectedSlot(app);
         secondary=new SecondaryProfile(app,this::submit);
         Thread thread = new Thread(this::run, "rustics-td");
         thread.start();

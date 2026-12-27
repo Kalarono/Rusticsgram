@@ -1,0 +1,43 @@
+// Opt in with -I tools/check_alpha_upgrade.gradle. Only Android test source sets
+// receive the old readers and writers. Both commits must already be in local Git.
+allprojects {
+    afterEvaluate { project ->
+        if (project.path != ':app') return
+        def revisions = [
+            Six: '60ec5928301954fd8f2a8855bfdeaa282cf84b92', // v0.5.0-alpha.6
+            Seven: '062b97304ef2de2899c217019bdfc6335e82b596' // v0.5.0-alpha.7
+        ]
+        def output = project.layout.buildDirectory.dir('generated/alphaUpgrade/io/rustics/gram')
+        def prepare = project.tasks.register('prepareAlphaUpgradeSources') {
+            inputs.properties(revisions)
+            outputs.dir(output)
+            doLast {
+                def destination = output.get().asFile
+                destination.mkdirs()
+                revisions.each { prefix, commit ->
+                    def classes = prefix == 'Six' ? ['Vault'] : ['Vault', 'RoomStore']
+                    classes.each { name ->
+                        def file = "app/src/main/java/io/rustics/gram/${name}.java"
+                        def old = project.providers.exec {
+                            workingDir project.rootDir
+                            commandLine 'git', '--no-replace-objects', 'show', "${commit}:${file}"
+                            ignoreExitValue = true
+                        }
+                        if (old.result.get().exitValue != 0) {
+                            throw new GradleException("Missing ${commit}:${file}. Fetch the alpha.6 and alpha.7 tags first.")
+                        }
+                        def source = new String(old.standardOutput.asBytes.get(), 'UTF-8')
+                        // The original packages and access levels stay unchanged.
+                        source = source.replaceAll(/\b(Vault|RoomStore)\b/) { match -> prefix + match[0] }
+                        new File(destination, "${prefix}${name}.java").setText(source, 'UTF-8')
+                    }
+                }
+            }
+        }
+        project.android.sourceSets.test.java.srcDir('src/testAlphaUpgrade/java')
+        project.android.sourceSets.test.java.srcDir(output.get().asFile)
+        project.tasks.withType(JavaCompile).configureEach {
+            if (name.endsWith('UnitTestJavaWithJavac')) dependsOn(prepare)
+        }
+    }
+}

@@ -88,7 +88,16 @@ final class Vault {
     private static String encode(byte[] bytes) { return Base64.encodeToString(bytes, Base64.NO_WRAP); }
     private void save(String name, String value) throws Exception {
         String record = seal(name,value);
-        if (!prefs.edit().putString(name, record).commit()) throw new java.io.IOException();
+        boolean saved=false;
+        try {
+            saved=prefs.edit().putString(name,record).commit();
+        } finally {
+            // A failed commit may still publish its value to in-process readers.
+            // A retry must save a new database key first. A failed identity update
+            // must also leave QR login blocked until getMe confirms the owner.
+            if(!saved)prefs.edit().remove(name).commit();
+        }
+        if(!saved)throw new java.io.IOException();
     }
 
     String seal(String name, String value) throws Exception {
@@ -145,13 +154,18 @@ final class Vault {
 
     private JSONObject session(int slot, JSONObject credentials,boolean create) throws Exception {
         String name = "db." + slot;
+        File dir = new File(app.getNoBackupFilesDir(), "account-" + slot);
         if (!prefs.contains(name)) {
             if(!create)throw new IllegalStateException();
+            File database=new File(dir,"db");
+            if(database.exists()){
+                String[] contents=database.list();
+                if(contents==null || contents.length!=0)throw new java.io.IOException();
+            }
             byte[] bytes = new byte[32];
             new SecureRandom().nextBytes(bytes);
             save(name, encode(bytes));
         }
-        File dir = new File(app.getNoBackupFilesDir(), "account-" + slot);
         return new JSONObject(credentials.toString()).put("cmd", "start").put("key", read(name))
                 .put("dir", dir.getAbsolutePath()).put("lang", Locale.getDefault().getLanguage())
                 .put("uiLanguage", Texts.code())
