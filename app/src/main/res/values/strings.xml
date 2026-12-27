@@ -274,7 +274,7 @@
     <string name="ui_create_link">"Создать ссылку"</string>
     <string name="ui_created">"Создано · "</string>
     <string name="ui_cropped_to_a_circle_from_the_center">"Центр кадра обрезан до круга; использованы первые 60 секунд."</string>
-    <string name="ui_custom_emoji_sets">"Наборы кастомных emoji"</string>
+    <string name="ui_custom_emoji_sets">"Наборы кастомных эмодзи"</string>
     <string name="ui_dark">"Тёмная"</string>
     <string name="ui_data_and_storage">"Данные и память"</string>
     <string name="ui_date_unknown">"Дата неизвестна"</string>
@@ -330,7 +330,7 @@
     <string name="ui_email">"Электронная почта"</string>
     <string name="ui_email_address">"Адрес почты"</string>
     <string name="ui_emoji">"Эмодзи "</string>
-    <string name="ui_emoji_sets">"Наборы emoji"</string>
+    <string name="ui_emoji_sets">"Наборы эмодзи"</string>
     <string name="ui_emoji_unavailable">"Эмодзи недоступен"</string>
     <string name="ui_enable">"Включить"</string>
     <string name="ui_enable_google_play_services_or_microg_with">"На устройстве нужны включённые Google Play services или microG с облачной доставкой сообщений. Можно выбрать прямое подключение."</string>
@@ -557,7 +557,7 @@
     <string name="ui_no_comments_yet">"Комментариев пока нет"</string>
     <string name="ui_no_common_way_to_delete_the_selected">"Нет общего способа удалить выбранные сообщения"</string>
     <string name="ui_no_connection">"Нет подключения"</string>
-    <string name="ui_no_emoji_in_this_pack">"В наборе нет emoji"</string>
+    <string name="ui_no_emoji_in_this_pack">"В наборе нет эмодзи"</string>
     <string name="ui_no_expiration">"Без срока"</string>
     <string name="ui_no_installed_sticker_sets">"Нет установленных наборов стикеров"</string>
     <string name="ui_no_matches">"Совпадений нет"</string>
@@ -576,7 +576,7 @@
     <string name="ui_no_response_from_provider_check_its_settings">"Нет ответа поставщика. Проверьте его настройки"</string>
     <string name="ui_no_response_to_the_test_signal">"Нет ответа на тестовый сигнал"</string>
     <string name="ui_no_scheduled_messages">"Нет отложенных сообщений"</string>
-    <string name="ui_no_sticker_packs_installed">"Нет установленных наборов emoji"</string>
+    <string name="ui_no_sticker_packs_installed">"Нет установленных наборов эмодзи"</string>
     <string name="ui_no_stories_loaded_yet_try_again_later">"Пока нет загруженных историй. Попробуйте позже"</string>
     <string name="ui_no_topics_yet">"Тем пока нет"</string>
     <string name="ui_no_unifiedpush_provider">"Нет поставщика UnifiedPush"</string>
@@ -605,8 +605,8 @@
     <string name="ui_open_ad">"Открыть рекламу"</string>
     <string name="ui_open_and_accept">"Открыть и принять"</string>
     <string name="ui_open_at_first_unread_message">"Открывать с первого непрочитанного"</string>
-    <string name="ui_open_custom_emoji">"Открыть кастомный emoji"</string>
-    <string name="ui_open_emoji">"Открыть emoji"</string>
+    <string name="ui_open_custom_emoji">"Открыть кастомный эмодзи"</string>
+    <string name="ui_open_emoji">"Открыть эмодзи"</string>
     <string name="ui_open_link">"Открыть ссылку?"</string>
     <string name="ui_open_message">"Открыть сообщение"</string>
     <string name="ui_open_map">"Открыть карту"</string>

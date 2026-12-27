@@ -410,7 +410,7 @@ final class Conversation {
                 case CUSTOM_EMOJI:
                     JSONArray ids=customEmojiIds(item);
                     String[] entries=new String[ids.length()];
-                    for(int j=0;j<ids.length();j++)entries[j]="Emoji "+(j+1);
+                    for(int j=0;j<ids.length();j++)entries[j]=Texts.get(R.string.ui_emoji)+(j+1);
                     new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_open_emoji)).setItems(entries,(dialog,j)->
                         host.cmd("openCustomEmoji","chat",id,"id",item.optLong("id"),"emoji",ids.optString(j))).show();
                     break;
@@ -729,7 +729,7 @@ final class Conversation {
     }
     private void emojiPicker(){
         String[] choices={"😀","😂","🥰","😍","😊","😉","😭","😎","🤔","😮","😢","😡","👍","👎","👏","🙏","❤️","🔥","🎉","✨",Texts.get(R.string.ui_custom_emoji_sets)};
-        new AlertDialog.Builder(host).setTitle("Emoji").setItems(choices,(d,i)->{
+        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_select_emoji)).setItems(choices,(d,i)->{
             if(i==choices.length-1)openStickerCatalog(true);else insertEmoji(choices[i],null);
         }).show();
     }

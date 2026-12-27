@@ -207,7 +207,7 @@ public class StickerCatalogTest {
         View picker=CommunityTest.find(host.getWindow().getDecorView(),"Выбрать эмодзи");
         assertNotNull(picker);
         picker.performClick();
-        choose("Наборы кастомных emoji");
+        choose("Наборы кастомных эмодзи");
         assertEquals("emoji",host.catalog.optString("kind"));
         event("installed",true,"items",new JSONArray().put(obj("id","123","title","Cats")));
         choose("Cats");
