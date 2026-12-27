@@ -81,6 +81,27 @@ public class ReleasePackageTest {
         assertFalse(ReleasePackage.canInstall());
     }
 
+    @Test @Config(sdk=34) public void modernAndroidUsesCurrentSignerAndLongCode(){
+        PackageInfo installed=info(10,"1.0.0"),update=info(11,"1.1.0");
+        installed.signingInfo=new android.content.pm.SigningInfo();
+        update.signingInfo=new android.content.pm.SigningInfo();
+        org.robolectric.shadows.ShadowSigningInfo current=org.robolectric.shadow.api.Shadow.extract(installed.signingInfo);
+        org.robolectric.shadows.ShadowSigningInfo candidate=org.robolectric.shadow.api.Shadow.extract(update.signingInfo);
+        current.setSignatures(installed.signatures);
+        candidate.setSignatures(update.signatures);
+        assertTrue(ReleasePackage.matches(installed,update,"1.1.0"));
+        installed.setLongVersionCode(1L<<32);
+        assertFalse(ReleasePackage.matches(installed,update,"1.1.0"));
+        update.setLongVersionCode((1L<<32)+1);
+        assertTrue(ReleasePackage.matches(installed,update,"1.1.0"));
+        update.applicationInfo.minSdkVersion=35;
+        assertFalse(ReleasePackage.matches(installed,update,"1.1.0"));
+        update.applicationInfo.minSdkVersion=23;
+        candidate.setPastSigningCertificates(installed.signatures);
+        candidate.setSignatures(new Signature[]{new Signature("ffee")});
+        assertFalse(ReleasePackage.matches(installed,update,"1.1.0"));
+    }
+
     @Test @Config(sdk=34) public void modernAndroidMustNotFallBackToLegacySigner(){
         assertFalse(ReleasePackage.matches(info(10,"1.0.0"),info(11,"1.1.0"),"1.1.0"));
     }
