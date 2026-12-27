@@ -32,7 +32,9 @@ class ReleaseClient {
     }
 
     GithubReleases.Release lookup(String installed,String channel,String flavor,String abi) throws IOException {
-        String json=text(CATALOG,false,4*1024*1024);
+        ByteArrayOutputStream data=new ByteArrayOutputStream();
+        read(CATALOG,false,data,4*1024*1024,null,null);
+        String json=new String(data.toByteArray(),StandardCharsets.UTF_8);
         try{
             return GithubReleases.select(json,installed,channel,flavor,abi);
         }catch(GithubReleases.Unavailable e){
@@ -57,12 +59,6 @@ class ReleaseClient {
         }catch(URISyntaxException | IllegalArgumentException bad){
             throw new Invalid();
         }
-    }
-
-    private String text(String address,boolean asset,int limit) throws IOException {
-        ByteArrayOutputStream buffer=new ByteArrayOutputStream();
-        read(address,asset,buffer,limit,null,null);
-        return new String(buffer.toByteArray(),StandardCharsets.UTF_8);
     }
 
     private long read(String address,boolean asset,OutputStream output,long limit,
@@ -126,7 +122,12 @@ class ReleaseClient {
     }
 
     String transfer(GithubReleases.Release release,OutputStream output,Progress progress) throws IOException {
-        String sums=text(release.sumsUrl,true,128*1024);
+        ByteArrayOutputStream data=new ByteArrayOutputStream();
+        if(read(release.sumsUrl,true,data,release.sumsSize,null,null)!=release.sumsSize)throw new Invalid();
+        byte[] raw=data.toByteArray();
+        if(!release.sumsDigest.isEmpty() && !hex(sha256().digest(raw)).equals(release.sumsDigest))
+            throw new Invalid();
+        String sums=new String(raw,StandardCharsets.UTF_8);
         String expected;
         try{expected=GithubReleases.checksum(sums,release.apk);}
         catch(IOException e){throw new Invalid();}

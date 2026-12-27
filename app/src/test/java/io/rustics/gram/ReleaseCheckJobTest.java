@@ -23,7 +23,6 @@ import org.robolectric.shadows.ShadowApplication;
 import org.robolectric.shadows.ShadowNotificationManager;
 import org.robolectric.shadows.ShadowPendingIntent;
 import org.robolectric.util.ReflectionHelpers;
-import java.lang.reflect.Constructor;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.robolectric.annotation.Config;
@@ -126,12 +125,8 @@ public class ReleaseCheckJobTest {
                     catch (InterruptedException ignored) { /* Simulate a late network response. */ }
                 }
             }
-            try {
-                Constructor<GithubReleases.Release> ctor=GithubReleases.Release.class.getDeclaredConstructor(
-                        String.class,String.class,String.class,String.class,String.class,String.class,String.class,long.class);
-                ctor.setAccessible(true);
-                return ctor.newInstance("v9.0.0","stable","","","","","",1L);
-            } catch (ReflectiveOperationException e) { throw new java.io.IOException(e); }
+            try { return ReleaseClientTest.release(); }
+            catch (Exception e) { throw new AssertionError(e); }
         }
     }
 

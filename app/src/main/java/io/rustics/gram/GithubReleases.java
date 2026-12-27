@@ -21,11 +21,13 @@ final class GithubReleases {
     private static final Pattern SAFE_NAME=Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
 
     static final class Release {
-        final String tag,version,channel,notes,apk,url,sumsUrl,digest;
-        final long size;
-        private Release(String tag,String channel,String notes,String apk,String url,String sumsUrl,String digest,long size) {
+        final String tag,version,channel,notes,apk,url,sumsUrl,digest,sumsDigest;
+        final long size,sumsSize;
+        private Release(String tag,String channel,String notes,String apk,String url,String sumsUrl,
+                        String digest,long size,String sumsDigest,long sumsSize) {
             this.tag=tag; this.version=tag.substring(1); this.channel=channel; this.notes=notes;
             this.apk=apk; this.url=url; this.sumsUrl=sumsUrl; this.digest=digest; this.size=size;
+            this.sumsDigest=sumsDigest; this.sumsSize=sumsSize;
         }
     }
 
@@ -127,12 +129,14 @@ final class GithubReleases {
         if(apkAsset==null || sumsAsset==null)return null;
         String sums=sumsAsset.optString("name","");
         long size=validAsset(apkAsset,tag,apk,APK_LIMIT);
-        if(size<1 || validAsset(sumsAsset,tag,sums,SUMS_LIMIT)<1)return null;
-        String digest=digest(apkAsset);
-        if(digest==null || digest(sumsAsset)==null)return null;
+        long sumsSize=validAsset(sumsAsset,tag,sums,SUMS_LIMIT);
+        if(size<1 || sumsSize<1)return null;
+        String digest=digest(apkAsset), sumsDigest=digest(sumsAsset);
+        if(digest==null || sumsDigest==null)return null;
         Object body=item.opt("body");
         String notes=body instanceof String?cleanNotes((String)body):"";
-        return new Release(tag,channel,notes,apk,ROOT+tag+"/"+apk,ROOT+tag+"/"+sums,digest,size);
+        return new Release(tag,channel,notes,apk,ROOT+tag+"/"+apk,ROOT+tag+"/"+sums,
+                digest,size,sumsDigest,sumsSize);
     }
 
     private static String digest(JSONObject asset) {

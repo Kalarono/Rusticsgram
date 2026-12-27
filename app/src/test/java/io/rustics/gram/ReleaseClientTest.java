@@ -95,6 +95,22 @@ public class ReleaseClientTest {
         assertEquals(4,client.closed);
     }
 
+    @Test public void verifiesByteCountAndOptionalDigestOfChecksumListBeforeRequestingApk() throws Exception {
+        JSONArray catalog=new JSONArray(metadata());
+        JSONObject sums=catalog.getJSONObject(0).getJSONArray("assets").getJSONObject(1);
+        for(int i=0;i<2;i++){
+            if(i==0)sums.put("digest","sha256:"+HASH);
+            else sums.put("digest",JSONObject.NULL).put("size",SUMS.length()+1);
+            GithubReleases.Release invalid=GithubReleases.select(catalog.toString(),"1.0.0","alpha","lite","x86_64");
+            Fake client=new Fake(SUMS,"abc");
+            assertThrows(ReleaseClient.Invalid.class,()->client.transfer(invalid,new ByteArrayOutputStream(),n->{}));
+            assertEquals(1,client.urls.size());
+        }
+        sums.put("size",SUMS.length()).put("digest","sha256:173baa1fc1c0efcf10de30bdbeeba0810ce9bf7aaa81bb6196e5504fba9ddef2");
+        GithubReleases.Release valid=GithubReleases.select(catalog.toString(),"1.0.0","alpha","lite","x86_64");
+        assertEquals(HASH,new Fake(SUMS,"abc").transfer(valid,new ByteArrayOutputStream(),n->{}));
+    }
+
     @Test public void rejectsHostsOrRepoChangesWithoutContactingThem() throws Exception {
         for(String url:new String[]{CDN.replace("https:","http:"),CDN.replace("1499503858","146"),
                 CDN.replace(".com/",".com.example/"),CDN.replace(".com/",".com@evil.com/"),
