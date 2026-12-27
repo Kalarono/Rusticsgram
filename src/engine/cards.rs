@@ -140,7 +140,7 @@ impl Engine {
             && !self
                 .topic_snapshot()
                 .is_some_and(|t| self.topic_read_only(t))
-            && self.chats.get(&self.chat).is_some_and(|chat| {
+            && self.composer_chat().is_some_and(|chat| {
                 chat["write"] == true && chat["mediaOnly"].is_null() && n(&chat["secret"]) == 0
             })
     }

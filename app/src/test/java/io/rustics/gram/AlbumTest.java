@@ -146,6 +146,19 @@ public class AlbumTest {
         return null;
     }
 
+    @Test public void uploadsFollowEffectivePermissionsWhenTheRoleChanges(){
+        history(3,obj("id",77,"title","Group","write",true,"deniedMedia",new JSONArray()
+                .put("can_send_documents").put("can_send_voice_notes").put("can_send_video_notes")),new JSONArray());
+        assertTrue(room.canUpload("photo"));
+        for(String kind:new String[]{"file","voice","videoNote"})assertFalse(kind,room.canUpload(kind));
+        history(3,obj("id",77,"title","Group","write",true),new JSONArray());
+        for(String kind:new String[]{"photo","file","voice","videoNote"})assertTrue(kind,room.canUpload(kind));
+        history(3,obj("id",77,"title","Group","write",false,"mediaOnly",obj("file",true)),new JSONArray());
+        assertTrue(room.canUpload("file"));
+        assertFalse(room.canUpload("photo"));
+        assertFalse(room.canUpload("videoNote"));
+    }
+
     @Test public void menuFollowsChatAndMediaRights(){
         host.attachments.offer(room);
         AlertDialog menu=ShadowAlertDialog.getLatestAlertDialog();
