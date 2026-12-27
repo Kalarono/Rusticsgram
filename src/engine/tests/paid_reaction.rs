@@ -112,7 +112,11 @@ fn max_option() -> V {
 }
 
 fn details(e: &mut Engine, stars: i64) {
-    let req = answer(e, "getMessage", message(7));
+    details_for(e, stars, message(7));
+}
+
+fn details_for(e: &mut Engine, stars: i64, post: V) {
+    let req = answer(e, "getMessage", post);
     assert_eq!(req["chat_id"], ROOM);
     assert_eq!(req["message_id"], POST);
     let req = answer(e, "getMessageAvailableReactions", available());
@@ -708,5 +712,79 @@ fn an_uncertain_commit_cannot_be_charged_again_in_a_fresh_dialog() {
             .events
             .iter()
             .any(|v| v["session"] == 2 && v["stage"] == "error"));
+    }
+}
+
+#[test]
+fn the_local_tdlib_counters_must_fit_the_post_and_the_reactor_even_for_int53_amounts() {
+    for (mine, remaining) in [(true, 9), (false, 9), (false, 10)] {
+        let mut e = room();
+        let used = i64::from(i32::MAX) - remaining;
+        let mut post = message(if mine { used } else { 7 });
+        if !mine {
+            post["interaction_info"]["reactions"]["reactions"] = json!([{
+                "@type":"messageReaction","type":{"@type":"reactionTypePaid"},"total_count":used
+            }]);
+        }
+        e.command(&prepare(1));
+        details_for(&mut e, 58, post);
+        let quote = event(&mut e, "options");
+        assert_eq!(quote["max"], remaining);
+        e.command(&review_command(json!(10), json!(ME)));
+        event(&mut e, if remaining == 10 { "review" } else { "error" });
+        no_charge(&e);
+    }
+}
+
+#[test]
+fn stalled_payment_only_blocks_that_post_and_late_cleanup_never_touches_a_new_one() {
+    for stage in ["commit", "cancel_commit", "add", "remove", "cancel_add"] {
+        let mut e = room();
+        after_consent(&mut e, 0);
+        let method = match stage {
+            "commit" | "cancel_commit" => {
+                approve_pending(&mut e, 0);
+                "commitPendingPaidMessageReactions"
+            }
+            "remove" => {
+                answer(&mut e, "addPendingPaidMessageReaction", ok());
+                answer(&mut e, "getMessage", receipt(19, 0));
+                "removePendingPaidMessageReactions"
+            }
+            _ => "addPendingPaidMessageReaction",
+        };
+        let request = take(&mut e, method);
+        if stage.starts_with("cancel") {
+            e.command(&json!({"cmd":"paidReactionCancel","session":1}));
+        } else {
+            e.paid_reactions.elapse(61);
+        }
+        e.flush();
+        e.command(&prepare(2));
+        assert!(e.requests.is_empty());
+        e.history.rows.insert(
+            POST + 1,
+            json!({"id":POST+1,"text":"Next","date":1700000000}),
+        );
+        let mut next = prepare(3);
+        next["id"] = json!(POST + 1);
+        e.command(&next);
+        assert_eq!(take(&mut e, "getMessage")["message_id"], POST + 1);
+        let late = json!({"@type":"ok","@extra":request["@extra"]});
+        e.update(&late);
+        e.update(&late);
+        if method == "addPendingPaidMessageReaction" {
+            let removed = answer(&mut e, "removePendingPaidMessageReactions", ok());
+            assert_eq!(removed["message_id"], POST);
+        }
+        assert!(e.requests.is_empty(), "{stage}: {:?}", e.requests);
+        assert!(!e.events.iter().any(|v| v["stage"] == "sent"));
+        e.command(&json!({"cmd":"paidReactionCancel","session":3}));
+        e.command(&prepare(4));
+        if method == "commitPendingPaidMessageReactions" {
+            assert!(e.requests.is_empty());
+        } else {
+            assert_eq!(take(&mut e, "getMessage")["message_id"], POST);
+        }
     }
 }

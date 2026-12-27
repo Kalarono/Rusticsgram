@@ -130,7 +130,24 @@ impl Quote {
             String::new()
         };
         self.edit = n(&u["edit_date"]);
-        self.previous = Receipt::read(&u["interaction_info"]["reactions"], flow.owner)?;
+        let reactions = &u["interaction_info"]["reactions"];
+        self.previous = Receipt::read(reactions, flow.owner)?;
+        // TDLib takes int53 on the wire, but increments both the per-reactor
+        // and post counters in signed 32-bit storage, including pending Stars.
+        let mut totals = array(&reactions["reactions"])
+            .iter()
+            .filter(|v| ty(&v["type"]) == "reactionTypePaid");
+        let total = if let Some(paid) = totals.next() {
+            if totals.next().is_some() {
+                return None;
+            }
+            paid["total_count"]
+                .as_i64()
+                .filter(|v| (0..=i64::from(i32::MAX)).contains(v))?
+        } else {
+            0
+        };
+        self.max = i64::from(i32::MAX) - total.max(self.previous.count);
         Some(())
     }
 

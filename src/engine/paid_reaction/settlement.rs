@@ -6,7 +6,7 @@ impl Flow {
     pub(super) fn reserve(&mut self, e: &mut Engine) -> Option<()> {
         let a = self.approved.as_ref()?;
         if a.quote != self.quote
-            || a.quote.previous.count.checked_add(a.count)? > 9_007_199_254_740_991
+            || a.quote.previous.count.checked_add(a.count)? > i64::from(i32::MAX)
         {
             return None;
         }
@@ -62,7 +62,7 @@ impl Flow {
         )
     }
 
-    pub(super) fn interrupted(&mut self, e: &mut Engine, closed: bool) -> bool {
+    pub(super) fn interrupted(&mut self, e: &mut Engine, closed: bool) {
         if self.owner != e.me {
             // A profile replacement is not permission to clear pending Stars
             // on the next account, even if the same channel is visible there.
@@ -71,12 +71,8 @@ impl Flow {
                     .blocked
                     .insert((self.owner, self.chat, self.id));
             }
-            return false;
+            return;
         }
-        if self.detached {
-            return true;
-        }
-        self.detached = true;
         e.events
             .retain(|v| v["event"] != REQUEST || v["session"] != self.session);
         if matches!(self.step, Step::Committing | Step::Verify) {
@@ -89,13 +85,21 @@ impl Flow {
         } else {
             self.failure(e);
         }
-        match self.step {
-            Step::Pending => {
-                self.remove(e);
-                true
-            }
-            Step::Adding | Step::Committing | Step::Removing => true,
-            _ => false,
+        // A dropped reply must not stall unrelated posts. Keep just the
+        // reservation key until a late add and its cleanup have both settled.
+        if self.step == Step::Pending {
+            self.remove(e);
+        }
+        if matches!(self.step, Step::Adding | Step::Removing) {
+            let post = (self.owner, self.chat, self.id);
+            e.paid_reactions.blocked.insert(post);
+            e.paid_reactions.cleanup.insert(
+                self.ticket,
+                Cleanup {
+                    post,
+                    adding: self.step == Step::Adding,
+                },
+            );
         }
     }
 
@@ -110,12 +114,10 @@ impl Flow {
                 .insert((self.owner, self.chat, self.id));
             return false;
         }
-        let current = !self.detached && !self.expired() && self.current(e);
+        let current = !self.expired() && self.current(e);
         match self.step {
             Step::Adding if !ok => {
-                if !self.detached {
-                    self.failure(e);
-                }
+                self.failure(e);
                 return false;
             }
             Step::Adding if current => self.read_receipt(e, Step::Pending),
@@ -131,17 +133,15 @@ impl Flow {
             Step::Pending => self.remove(e),
             Step::Committing if current && ok => self.read_receipt(e, Step::Verify),
             Step::Committing | Step::Verify => {
-                if !self.detached {
-                    let sent = self.step == Step::Verify && current && self.matches_receipt(e, u);
-                    if !sent {
-                        // A retry could commit an earlier locally reserved amount as well.
-                        e.paid_reactions
-                            .blocked
-                            .insert((self.owner, self.chat, self.id));
-                    }
-                    e.events
-                        .push(self.event(if sent { "sent" } else { "unknown" }));
+                let sent = self.step == Step::Verify && current && self.matches_receipt(e, u);
+                if !sent {
+                    // A retry could commit an earlier locally reserved amount as well.
+                    e.paid_reactions
+                        .blocked
+                        .insert((self.owner, self.chat, self.id));
                 }
+                e.events
+                    .push(self.event(if sent { "sent" } else { "unknown" }));
                 return false;
             }
             Step::Removing => {
@@ -150,12 +150,10 @@ impl Flow {
                         .blocked
                         .insert((self.owner, self.chat, self.id));
                 }
-                if !self.detached {
-                    if ok {
-                        self.failure(e);
-                    } else {
-                        e.events.push(self.event("unknown"));
-                    }
+                if ok {
+                    self.failure(e);
+                } else {
+                    e.events.push(self.event("unknown"));
                 }
                 return false;
             }

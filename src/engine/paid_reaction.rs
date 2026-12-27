@@ -13,7 +13,44 @@ pub(super) struct PaidReactions {
     serial: u64,
     last: i64,
     active: Option<Flow>,
-    blocked: std::collections::HashSet<(i64, i64, i64)>,
+    blocked: std::collections::HashSet<Post>,
+    cleanup: std::collections::HashMap<u64, Cleanup>,
+}
+
+impl PaidReactions {
+    fn next_ticket(&mut self) -> u64 {
+        self.serial = self.serial.wrapping_add(1).max(1);
+        self.serial
+    }
+}
+
+type Post = (i64, i64, i64);
+
+struct Cleanup {
+    post: Post,
+    adding: bool,
+}
+
+impl Engine {
+    fn cleanup_result(&mut self, ticket: u64, u: &V) -> bool {
+        let Some(mut pending) = self.paid_reactions.cleanup.remove(&ticket) else {
+            return false;
+        };
+        let (owner, chat, id) = pending.post;
+        if owner != self.me || self.closed || self.auth != "Ready" {
+            return true;
+        }
+        if pending.adding && ty(u) == "ok" {
+            let ticket = self.paid_reactions.next_ticket();
+            self.send(json!({"@type":"removePendingPaidMessageReactions",
+                "chat_id":chat,"message_id":id,"@extra":[REQUEST,ticket]}));
+            pending.adding = false;
+            self.paid_reactions.cleanup.insert(ticket, pending);
+        } else if (pending.adding && ty(u) == "error") || (!pending.adding && ty(u) == "ok") {
+            self.paid_reactions.blocked.remove(&pending.post);
+        }
+        true
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -44,7 +81,6 @@ struct Flow {
     id: i64,
     generation: u64,
     session: i64,
-    detached: bool,
     approved: Option<Approval>,
     quote: Quote,
     title: String,
@@ -65,7 +101,6 @@ impl Flow {
             return None;
         }
         let flow = Self {
-            detached: false,
             approved: None,
             quote: Quote::default(),
             owner: e.me,
@@ -111,8 +146,7 @@ impl Flow {
     }
 
     fn request(&mut self, e: &mut Engine, step: Step, mut request: V) {
-        e.paid_reactions.serial = e.paid_reactions.serial.wrapping_add(1).max(1);
-        self.ticket = e.paid_reactions.serial;
+        self.ticket = e.paid_reactions.next_ticket();
         self.step = step;
         request["@extra"] = json!([REQUEST, self.ticket]);
         e.send(request);
@@ -241,7 +275,10 @@ impl Flow {
                 if ty(u) == "optionValueInteger"
                     && (1..=1_000_000_000).contains(&n(&u["value"])) =>
             {
-                self.quote.max = n(&u["value"]);
+                self.quote.max = self.quote.max.min(n(&u["value"]));
+                if self.quote.max <= 0 {
+                    return None;
+                }
                 self.request(e,Step::Wallet,json!({"@type":"getStarTransactions",
                     "owner_id":{"@type":"messageSenderUser","user_id":self.owner},"subscription_id":"",
                     "direction":null,"offset":"","limit":1}));
@@ -309,9 +346,7 @@ impl Engine {
         };
         let result = match (s(&c["cmd"]), flow.step) {
             ("paidReactionCancel", _) => {
-                if flow.interrupted(self, true) {
-                    self.paid_reactions.active = Some(flow);
-                }
+                flow.interrupted(self, true);
                 return;
             }
             ("paidReactionReview", Step::Options) => flow.review(self, c),
@@ -326,22 +361,14 @@ impl Engine {
     }
 
     pub(super) fn paid_update(&mut self, u: &V) {
-        if let Some(mut flow) = self
-            .paid_reactions
-            .active
-            .take_if(|f| !f.detached && f.changed(u))
-        {
-            if flow.interrupted(self, false) {
-                self.paid_reactions.active = Some(flow);
-            }
+        if let Some(mut flow) = self.paid_reactions.active.take_if(|f| f.changed(u)) {
+            flow.interrupted(self, false);
         }
     }
 
     pub(super) fn clear_paid_reaction(&mut self) {
         if let Some(mut flow) = self.paid_reactions.active.take() {
-            if flow.interrupted(self, true) {
-                self.paid_reactions.active = Some(flow);
-            }
+            flow.interrupted(self, true);
         }
     }
 
@@ -350,7 +377,7 @@ impl Engine {
             .paid_reactions
             .active
             .as_ref()
-            .is_some_and(|f| !f.detached && (f.expired() || !f.current(self)))
+            .is_some_and(|f| f.expired() || !f.current(self))
         {
             self.clear_paid_reaction();
         }
@@ -359,6 +386,12 @@ impl Engine {
     pub(super) fn paid_response(&mut self, u: &V) -> bool {
         if u["@extra"][0] != REQUEST {
             return false;
+        }
+        if u["@extra"][1]
+            .as_u64()
+            .is_some_and(|ticket| self.cleanup_result(ticket, u))
+        {
+            return true;
         }
         let Some(mut flow) = self.paid_reactions.active.take() else {
             return true;
