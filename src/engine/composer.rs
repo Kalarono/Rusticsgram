@@ -23,6 +23,7 @@ enum Boost {
 enum Role {
     Member,
     Manager,
+    ChannelPublisher,
     Restricted(V),
     ReadOnly,
 }
@@ -30,7 +31,14 @@ enum Role {
 impl Engine {
     pub(super) fn open_composer(&mut self) {
         self.composer.opened = self.generation;
-        let basic = n(&self.chats[&self.chat]["basicGroup"]);
+        let chat = &self.chats[&self.chat];
+        let group = n(&chat["supergroup"]);
+        let basic = n(&chat["basicGroup"]);
+        if group > 0 && chat["channel"] == true {
+            self.send(json!({"@type":"getSupergroup","supergroup_id":group,
+                "@extra":["composerGroup",self.generation]}));
+            return;
+        }
         if basic > 0 {
             self.send(json!({"@type":"getBasicGroup","basic_group_id":basic,
                 "@extra":["composerGroup",self.generation]}));
@@ -73,15 +81,34 @@ impl Engine {
         };
         let kind = ty(group);
         let id = n(&group["id"]);
-        if !matches!(kind, "basicGroup" | "supergroup")
-            || id <= 0
-            || id != n(&chat[kind])
-            || chat["channel"] == true
-            || group["is_channel"] == true
-        {
+        if !matches!(kind, "basicGroup" | "supergroup") || id <= 0 || id != n(&chat[kind]) {
             return;
         }
         let status = &group["status"];
+        if chat["channel"] == true {
+            // Posting inline results never unlocks the ordinary text composer.
+            let publish = kind == "supergroup"
+                && group["is_channel"] == true
+                && group["is_direct_messages_group"] != true
+                && n(&group["paid_message_star_count"]) == 0
+                && match ty(status) {
+                    "chatMemberStatusCreator" => status["is_member"] == true,
+                    "chatMemberStatusAdministrator" => {
+                        status["rights"]["can_post_messages"] == true
+                    }
+                    _ => false,
+                };
+            self.composer.role = Some(if publish {
+                Role::ChannelPublisher
+            } else {
+                Role::ReadOnly
+            });
+            self.dirty_history = true;
+            return;
+        }
+        if group["is_channel"] == true {
+            return;
+        }
         let guests = kind == "supergroup" && group["join_to_send_messages"] == false;
         let role = if kind == "basicGroup"
             && (group["is_active"] != true || n(&group["upgraded_to_supergroup_id"]) != 0)
@@ -166,6 +193,12 @@ impl Engine {
                 chat["write"] = json!(true);
                 chat["mediaOnly"] = V::Null;
                 chat["deniedMedia"] = json!([]);
+            }
+            (Some(Role::ChannelPublisher), _) => {
+                let chat = row.to_mut();
+                chat["inlinePost"] = json!(true);
+                chat["write"] = json!(false);
+                chat["mediaOnly"] = V::Null;
             }
             (Some(Role::ReadOnly), _) => {
                 let chat = row.to_mut();

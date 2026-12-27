@@ -107,7 +107,7 @@ final class InlineSearch {
         session=++nextSession;
         account=host.currentUser;slot=host.client.slot();epoch=host.client.epoch();
         generation=room.attachmentGeneration();topic=room.attachmentTopic();
-        source=origin;target=room.id;title=room.destination();stage=Stage.EDIT;
+        source=origin;target=room.id;title=room.inlineDestination();stage=Stage.EDIT;
         destinationTopic=topic;destinationTopicName="";topicPage=0;
         return true;
     }

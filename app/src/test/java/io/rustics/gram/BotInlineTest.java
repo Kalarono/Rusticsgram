@@ -97,6 +97,47 @@ public class BotInlineTest {
     }
     @After public void stop(){controller.pause().stop().destroy();}
 
+    @Test public void searchInTheCurrentForumShowsTheGroupAndTheTopicSeparately(){
+        host.onEvent(obj("event","history","generation",4,"topic",2,"chat",
+            obj("id",7,"title","Topic","inlineChatTitle","Forum","write",true),"items",new JSONArray()));
+        room=ReflectionHelpers.getField(host,"conversation");
+        assertEquals("Topic",room.destination());
+        search().open();
+        AlertDialog editor=ShadowAlertDialog.getLatestAlertDialog();
+        field(editor.getWindow().getDecorView(),R.string.bot_inline_username).setText("samplebot");
+        field(editor.getWindow().getDecorView(),R.string.bot_inline_query).setText("hello");
+        clickPositive(editor);
+        assertEquals(2,host.payloads.get(0).optLong("topic"));
+        host.onEvent(obj("event","botInline","chat",7,"generation",4,"topic",2,"session",
+            host.payloads.get(0).optLong("session"),"owner",123,"stage","review","target",7,
+            "title","Forum","targetType","group","username","samplebot","bot",42,"query","hello",
+            "destinationTopic",2,"destinationTopicName","Topic"));
+        AlertDialog consent=ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(containsText(consent.getWindow().getDecorView(),"Forum (ID 7)"));
+        assertTrue(containsText(consent.getWindow().getDecorView(),"Topic (ID 2)"));
+        assertEquals(1,host.commands.size());
+        clickPositive(consent);
+        assertEquals("botInlineSearch",host.commands.get(1));
+    }
+
+    @Test public void channelPublishersCanSearchWithoutOpeningTheRegularComposer(){
+        for(boolean allowed:new boolean[]{false,true,false}){
+            host.onEvent(obj("event","history","generation",4,"topic",0,"chat",
+                obj("id",-55,"title","Channel","channel",true,"write",false,"inlinePost",allowed),
+                "items",new JSONArray()));
+            room=ReflectionHelpers.getField(host,"conversation");
+            assertFalse(room.canAttach());
+            ReflectionHelpers.callInstanceMethod(room,"chatMenu");
+            AlertDialog menu=ShadowAlertDialog.getLatestAlertDialog();
+            boolean found=false;
+            for(int i=0;i<menu.getListView().getAdapter().getCount();i++){
+                if(host.getText(R.string.bot_inline_title).equals(menu.getListView().getAdapter().getItem(i)))found=true;
+            }
+            assertEquals(allowed,found);
+            menu.dismiss();
+        }
+    }
+
     @Test public void menuOffersBotSearchInOrdinaryChats(){
         ReflectionHelpers.callInstanceMethod(room,"chatMenu");
         AlertDialog menu=ShadowAlertDialog.getLatestAlertDialog();
