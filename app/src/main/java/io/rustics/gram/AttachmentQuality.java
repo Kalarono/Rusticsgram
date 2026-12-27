@@ -110,7 +110,7 @@ final class AttachmentQuality {
         dialog.setOnCancelListener(d->cancel());
     }
     private void working(){
-        show(new AlertDialog.Builder(host).setTitle(text(R.string.attachment_quality_title))
+        show(Dialogs.alert(host).setTitle(text(R.string.attachment_quality_title))
                 .setMessage(text(R.string.attachment_quality_preparing))
                 .setNegativeButton(text(R.string.attachment_quality_cancel),(d,w)->cancel()));
     }
@@ -157,7 +157,7 @@ final class AttachmentQuality {
         }
         body.addView(choices);
         ScrollView scroll=new ScrollView(host);scroll.addView(body);
-        show(new AlertDialog.Builder(host).setTitle(title(room)).setView(scroll)
+        show(Dialogs.alert(host).setTitle(title(room)).setView(scroll)
                 .setNegativeButton(text(R.string.attachment_quality_cancel),(d,w)->cancel())
                 .setPositiveButton(text(R.string.attachment_quality_prepare),(d,w)->prepare()));
     }
@@ -239,7 +239,7 @@ final class AttachmentQuality {
         field.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING|EditorInfo.IME_ACTION_DONE);
         field.setText(caption);body.addView(field);
         ScrollView scroll=new ScrollView(host);scroll.addView(body);
-        show(new AlertDialog.Builder(host).setTitle(text(R.string.attachment_quality_review)).setView(scroll)
+        show(Dialogs.alert(host).setTitle(text(R.string.attachment_quality_review)).setView(scroll)
                 .setNegativeButton(text(R.string.attachment_quality_back),(d,w)->{
                     if(!valid() || prepared==null){cancel();return;}
                     caption=field.getText().toString();discard(prepared.file);prepared=null;profiles();

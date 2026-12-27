@@ -62,7 +62,7 @@ final class RustyGame extends Dialog implements Application.ActivityLifecycleCal
                 opened=true;
                 RustyGame game=new RustyGame(host);
                 game.setOnDismissListener(d->opened=false);
-                game.show();
+                Dialogs.track(game).show();
             }
         };
     }

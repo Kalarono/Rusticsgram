@@ -124,7 +124,7 @@ final class Polls {
         title.setMaxLines(5);
         title.setMovementMethod(android.text.method.ScrollingMovementMethod.getInstance());
         header.addView(title);
-        AlertDialog.Builder builder=new AlertDialog.Builder(host).setCustomTitle(header)
+        AlertDialog.Builder builder=Dialogs.alert(host).setCustomTitle(header)
                 .setNegativeButton(Texts.get(R.string.ui_close),null);
         if(!canVote(poll)){
             StringBuilder text=new StringBuilder();
@@ -293,7 +293,7 @@ final class Polls {
         void show() {
             ScrollView scroll=new ScrollView(host);
             scroll.addView(body);
-            AlertDialog dialog=room.showDialog(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_new_poll))
+            AlertDialog dialog=room.showDialog(Dialogs.alert(host).setTitle(Texts.get(R.string.ui_new_poll))
                     .setView(scroll).setNegativeButton(Texts.get(R.string.ui_cancel),null).setPositiveButton(Texts.get(R.string.ui_next),null));
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
                 if(!current()){dialog.dismiss();return;}
@@ -317,7 +317,7 @@ final class Polls {
                 if(isQuiz)summary.append(Texts.get(R.string.ui_quiz_2));
                 summary.append("\n\n").append(q);
                 for(int i=0;i<values.size();i++)summary.append(isQuiz && i==right?"\n✓ ":"\n• ").append(values.get(i));
-                room.showDialog(new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_send_poll))
+                room.showDialog(Dialogs.alert(host).setTitle(Texts.get(R.string.ui_send_poll))
                         .setMessage(summary.toString())
                         .setNegativeButton(Texts.get(R.string.ui_back),null).setPositiveButton(Texts.get(R.string.ui_send),(d,w)->{
                             if(!dialog.isShowing() || !current() || !destination.equals(room.destination()))return;

@@ -74,7 +74,7 @@ final class Attachments {
         boolean limited=target.mediaOnly();
         String[] labels=choices(target).keySet().toArray(new String[0]);
         if(labels.length==0)return;
-        target.showDialog(new AlertDialog.Builder(host).setTitle(limited?Texts.get(R.string.ui_available_attachments):Texts.get(R.string.ui_attachments))
+        target.showDialog(Dialogs.alert(host).setTitle(limited?Texts.get(R.string.ui_available_attachments):Texts.get(R.string.ui_attachments))
             .setItems(labels,(d,i)->{
                 if(account!=host.client.epoch() || !target.sameAttachmentContext(opened,reply))return;
                 Runnable current=choices(target).get(labels[i]);
@@ -126,7 +126,7 @@ final class Attachments {
         long author=e.optLong("owner");
         if(author<=0)return;
         int account=checkEpoch;
-        dialog=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_new_story))
+        dialog=Dialogs.alert(host).setTitle(Texts.get(R.string.ui_new_story))
                 .setItems(new String[]{Texts.get(R.string.ui_photo),Texts.get(R.string.ui_video)},(d,i)->{
                     if(account==host.client.epoch() && host.canAttach(null))choose(i==0?STORY:STORY_VIDEO,null,author);
                 }).create();
@@ -207,7 +207,7 @@ final class Attachments {
             return;
         }
         if(code==STORY_VIDEO){prepareStoryVideo(ticket,uri);return;}
-        dialog=new AlertDialog.Builder(host).setMessage(Texts.get(R.string.ui_preparing_attachment))
+        dialog=Dialogs.alert(host).setMessage(Texts.get(R.string.ui_preparing_attachment))
                 .setNegativeButton(Texts.get(R.string.ui_cancel),(d,w)->reset()).setOnCancelListener(d->reset()).show();
         Media.DECODER.execute(()->{
             UploadFile upload=null;
@@ -287,7 +287,7 @@ final class Attachments {
         if(!source.has("textFormat")){save(event,target);return;}
         if(!textResumed || !target.canReadText() || !DocumentViewer.accepts(source))return;
         reset();
-        textViewer=new DocumentViewer(host,target,event);
+        textViewer=Dialogs.track(new DocumentViewer(host,target,event));
         textViewer.load();
     }
 
@@ -358,7 +358,7 @@ final class Attachments {
         if(!"content".equals(uri.getScheme())){reset();host.notice(Texts.get(R.string.ui_video_unavailable));return;}
         ProgressBar progress=new ProgressBar(host,null,android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);progress.setIndeterminate(true);
-        dialog=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_preparing_video_story))
+        dialog=Dialogs.alert(host).setTitle(Texts.get(R.string.ui_preparing_video_story))
                 .setView(progress).setNegativeButton(Texts.get(R.string.ui_cancel),(d,w)->reset())
                 .setOnCancelListener(d->reset()).show();
         // The document is read directly through its URI, without copying the source.
@@ -420,7 +420,7 @@ final class Attachments {
         controls.setAnchorView(video);video.setMediaController(controls);
         video.setVideoPath(file.getAbsolutePath());
         video.setOnErrorListener((mp,what,extra)->{host.notice(Texts.get(R.string.ui_couldnt_play_the_video));return true;});
-        AlertDialog player=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_video_preview))
+        AlertDialog player=Dialogs.alert(host).setTitle(Texts.get(R.string.ui_video_preview))
                 .setView(video).setPositiveButton(Texts.get(R.string.ui_close),null).create();
         storyPlayer=player;
         player.setOnDismissListener(d->{video.stopPlayback();if(storyPlayer==d)storyPlayer=null;});
@@ -535,7 +535,7 @@ final class Attachments {
             else if(upload.duration>0)target.sendVideoNote(upload,silent,when);
             else target.sendFile(upload,text,silent,when);
         };
-        AlertDialog.Builder builder=new AlertDialog.Builder(host).setTitle(story?Texts.get(R.string.ui_new_story):Texts.get(R.string.ui_send_attachment))
+        AlertDialog.Builder builder=Dialogs.alert(host).setTitle(story?Texts.get(R.string.ui_new_story):Texts.get(R.string.ui_send_attachment))
                 .setView(scroll).setNegativeButton(Texts.get(R.string.ui_cancel),null)
                 .setPositiveButton(story?Texts.get(R.string.ui_publish):Texts.get(R.string.ui_send),(d,w)->send.send(false,null));
         if(!story && target.attachmentOptionsAllowed())builder.setNeutralButton(Texts.get(R.string.ui_more),null);

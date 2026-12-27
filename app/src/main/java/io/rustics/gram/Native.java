@@ -142,7 +142,7 @@ final class Native {
     }
     void enableAlerts(boolean enabled){
         prefs.edit().putBoolean("alerts",enabled).apply();
-        if(!enabled)alerts.clear();
+        if(!enabled || DeviceLock.enabled(app))alerts.clear();
         submit(obj("cmd","alerts","enabled",enabled,"actions",AlertCommand.mode(app,slot)==AlertCommand.ACTIONS));
     }
     void attach(Listener target) {

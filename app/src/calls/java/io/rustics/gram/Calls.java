@@ -71,8 +71,10 @@ public final class Calls implements CallAudio.Listener {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(context, AlertChannel.INCOMING.id) : new Notification.Builder(context);
+        boolean hidden = DeviceLock.enabled(context);
         builder.setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                .setContentTitle(update.optString("caller", "ID " + call.optLong("user_id")))
+                .setContentTitle(hidden ? Texts.get(R.string.ui_incoming_voice_call)
+                        : update.optString("caller", "ID " + call.optLong("user_id")))
                 .setContentText(Texts.get(R.string.ui_incoming_voice_call))
                 .setCategory(Notification.CATEGORY_CALL).setPriority(Notification.PRIORITY_MAX)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
@@ -81,8 +83,8 @@ public final class Calls implements CallAudio.Listener {
                         .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                         .setContentTitle("Rusticsgram").setContentText(Texts.get(R.string.ui_incoming_voice_call))
                         .setCategory(Notification.CATEGORY_CALL).setContentIntent(action).build())
-                .setContentIntent(action).setAutoCancel(true)
-                .addAction(android.R.drawable.ic_menu_call, Texts.get(R.string.ui_open_and_accept), action);
+                .setContentIntent(action).setAutoCancel(true);
+        if (!hidden) builder.addAction(android.R.drawable.ic_menu_call, Texts.get(R.string.ui_open_and_accept), action);
         if (Build.VERSION.SDK_INT >= 26) builder.setTimeoutAfter(INCOMING_TIMEOUT);
         else builder.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE));
         try { manager.notify(INCOMING_NOTIFICATION, builder.build()); }
@@ -247,7 +249,7 @@ public final class Calls implements CallAudio.Listener {
     private void offer(){
         if(!visible())return;
         dismissWindows();
-        dialog=new AlertDialog.Builder(activity).setTitle(caller)
+        dialog=Dialogs.alert(activity).setTitle(caller)
                 .setMessage(Texts.get(R.string.ui_accept_voice_call))
                 .setPositiveButton(Texts.get(R.string.ui_accept),(d,w)->{
                     if(d!=dialog || !visible() || !live || !incoming || accepted)return;
@@ -264,7 +266,7 @@ public final class Calls implements CallAudio.Listener {
     private void show(){
         if(!visible())return;
         dismissWindows();
-        dialog=new AlertDialog.Builder(activity).setTitle(Texts.get(R.string.ui_voice_call))
+        dialog=Dialogs.alert(activity).setTitle(Texts.get(R.string.ui_voice_call))
                 .setMessage(status())
                 .setNeutralButton(Texts.get(R.string.call_audio_output),null)
                 .setNegativeButton(Texts.get(R.string.ui_end),(d,w)->{if(d==dialog)stop();})
@@ -317,7 +319,7 @@ public final class Calls implements CallAudio.Listener {
         if(routesDialog!=null)routesDialog.dismiss();
         CallAudio current=audio;
         RouteLabels adapter=new RouteLabels(activity);
-        routesDialog=new AlertDialog.Builder(activity).setTitle(Texts.get(R.string.call_audio_output))
+        routesDialog=Dialogs.alert(activity).setTitle(Texts.get(R.string.call_audio_output))
                 .setSingleChoiceItems(adapter,-1,(d,index)->{
                     if(d!=routesDialog || !visible() || audio!=current || !current.available())return;
                     if(index<0 || index>=adapter.ids.size())return;

@@ -13,7 +13,7 @@ final class SchedulePicker {
     interface Delivery { void send(boolean silent,Long sendAt); }
 
     static void options(MainActivity host,Guard guard,Delivery delivery){
-        new AlertDialog.Builder(host).setNegativeButton(Texts.get(R.string.ui_cancel),null)
+        Dialogs.alert(host).setNegativeButton(Texts.get(R.string.ui_cancel),null)
             .setItems(new String[]{Texts.get(R.string.ui_send_silently),Texts.get(R.string.ui_send_later)},(d,i)->{
                 if(!guard.valid())return;
                 if(i==0)delivery.send(true,null);
@@ -33,7 +33,7 @@ final class SchedulePicker {
         else initial.add(Calendar.MINUTE,10);
         DatePickerDialog date=new DatePickerDialog(host,(picker,year,month,day)->{
             if(!guard.valid())return;
-            new TimePickerDialog(host,(clock,hour,minute)->{
+            Dialogs.track(new TimePickerDialog(host,(clock,hour,minute)->{
                 if(!guard.valid())return;
                 Calendar chosen=Calendar.getInstance();
                 chosen.clear();
@@ -49,17 +49,17 @@ final class SchedulePicker {
                 String message=label(host,seconds);
                 if(item!=null && item.optBoolean("grouped"))
                     message+=Texts.get(R.string.ui_the_time_will_also_change_for_messages);
-                new AlertDialog.Builder(host).setTitle(item==null?Texts.get(R.string.ui_send_later_2):Texts.get(R.string.ui_reschedule_sending))
+                Dialogs.alert(host).setTitle(item==null?Texts.get(R.string.ui_send_later_2):Texts.get(R.string.ui_reschedule_sending))
                     .setMessage(message)
                     .setNegativeButton(Texts.get(R.string.ui_cancel),null)
                     .setPositiveButton(item==null?Texts.get(R.string.ui_schedule):Texts.get(R.string.ui_reschedule),(d,i)->{
                         if(guard.valid() && valid(host,seconds))selection.send(seconds);
                     }).show();
-            },initial.get(Calendar.HOUR_OF_DAY),initial.get(Calendar.MINUTE),DateFormat.is24HourFormat(host)).show();
+            },initial.get(Calendar.HOUR_OF_DAY),initial.get(Calendar.MINUTE),DateFormat.is24HourFormat(host))).show();
         },initial.get(Calendar.YEAR),initial.get(Calendar.MONTH),initial.get(Calendar.DAY_OF_MONTH));
         date.getDatePicker().setMinDate(now);
         date.getDatePicker().setMaxDate(now+367L*86400000);
-        date.show();
+        Dialogs.track(date).show();
     }
 
     private static boolean valid(MainActivity host,long seconds){

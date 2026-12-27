@@ -41,7 +41,7 @@ final class SavedProxies {
         content.setBackgroundColor(ui.surface);
         ui.pad(content,20,16);
         scroll.addView(content,FILL,WRAP);
-        AlertDialog current=new AlertDialog.Builder(host).setView(scroll).create();
+        AlertDialog current=Dialogs.alert(host).setView(scroll).create();
         dialog=current;
         secure(current);
         current.setOnDismissListener(d->{if(dialog==current)close();});
@@ -157,7 +157,7 @@ final class SavedProxies {
         if(active || !web)button(active?Texts.get(R.string.ui_disconnect):Texts.get(R.string.ui_enable),()->act(row,active?"disable":"enable"));
         button(Texts.get(R.string.ui_delete),()->{
             long current=view;
-            confirmation=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_remove_proxy))
+            confirmation=Dialogs.alert(host).setTitle(Texts.get(R.string.ui_remove_proxy))
                 .setMessage(label(row)+(active?Texts.get(R.string.ui_telegram_will_switch_to_a_direct_connection):""))
                 .setNegativeButton(Texts.get(R.string.ui_cancel),null)
                 .setPositiveButton(Texts.get(R.string.ui_delete),(d,w)->{

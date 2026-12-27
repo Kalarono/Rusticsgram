@@ -42,7 +42,7 @@ final class Profile {
         body.addView(manage,Ui.FILL,Ui.WRAP);
         ScrollView scroll=new ScrollView(host);
         scroll.addView(body);
-        dialog=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_profile)).setView(scroll).setPositiveButton(Texts.get(R.string.ui_close),null).create();
+        dialog=Dialogs.alert(host).setTitle(Texts.get(R.string.ui_profile)).setView(scroll).setPositiveButton(Texts.get(R.string.ui_close),null).create();
         if((host.getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_SECURE)!=0
                 && dialog.getWindow()!=null)
             dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);

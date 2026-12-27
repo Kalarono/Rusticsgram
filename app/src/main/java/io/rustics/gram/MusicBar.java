@@ -138,7 +138,7 @@ final class MusicBar {
             list.addHeaderView(header,null,false);
             list.setAdapter(this);
             list.setOnItemClickListener((parent,row,i,id)->player.select(i-list.getHeaderViewsCount()));
-            dialog=new AlertDialog.Builder(host).setTitle(Texts.get(player.voice()?R.string.voice_playback_title:R.string.ui_queue)).setView(list)
+            dialog=Dialogs.alert(host).setTitle(Texts.get(player.voice()?R.string.voice_playback_title:R.string.ui_queue)).setView(list)
                     .setPositiveButton(Texts.get(R.string.ui_collapse),null)
                     .setNegativeButton(Texts.get(R.string.ui_stop),(d,i)->player.stop()).create();
             dialog.setOnDismissListener(d->{

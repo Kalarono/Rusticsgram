@@ -31,6 +31,9 @@ public class ReleaseUpdates extends Activity implements ReleaseInstall.Owner {
     private GithubReleases.Release candidate;
     private ReleaseDownload verified;
     private boolean foreground;
+    private DeviceLock deviceLock;
+    private boolean checkAfterUnlock;
+    private Runnable pendingPermission;
     private int installing=-1;
 
     @Override protected void attachBaseContext(Context base){
@@ -78,7 +81,7 @@ public class ReleaseUpdates extends Activity implements ReleaseInstall.Owner {
     }
 
     @Override protected void onCreate(Bundle state){
-        super.onCreate(state);
+        super.onCreate(DeviceLock.enabled(this)?null:state);
         ui=new Ui(this);
         ScrollView scroll=new ScrollView(this);
         scroll.setFitsSystemWindows(true);
@@ -87,6 +90,7 @@ public class ReleaseUpdates extends Activity implements ReleaseInstall.Owner {
         ui.pad(content,18,16);
         scroll.addView(content,Ui.FILL,Ui.WRAP);
         setContentView(scroll);
+        deviceLock=new DeviceLock(this,ui,scroll,this::resumeContent,()->foreground=false);
         if(Build.VERSION.SDK_INT>=30){
             WindowInsetsController c=getWindow().getInsetsController();
             int light=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
@@ -139,7 +143,7 @@ public class ReleaseUpdates extends Activity implements ReleaseInstall.Owner {
         notes=label(R.string.update_empty_notes,15,false);
         notes.setVisibility(View.GONE);
         content.addView(ui.button(Texts.get(R.string.ui_close),false,this::finish),Ui.FILL,Ui.WRAP);
-        if(state==null && getIntent().getBooleanExtra("check",false))check();
+        if(state==null && getIntent().getBooleanExtra("check",false))requestCheck();
     }
 
     private Button action(int title,Runnable run){
@@ -177,6 +181,14 @@ public class ReleaseUpdates extends Activity implements ReleaseInstall.Owner {
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
         super.onRequestPermissionsResult(code,permissions,results);
         if(code!=NOTIFICATIONS || isFinishing() || isDestroyed())return;
+        if(deviceLock.locked()){
+            pendingPermission=()->applyPermission(results);
+            return;
+        }
+        applyPermission(results);
+    }
+
+    private void applyPermission(int[] results){
         if(results.length!=1 || results[0]!=PackageManager.PERMISSION_GRANTED
                 || !ReleaseCheckJob.canNotify(this))report(R.string.update_auto_permission);
         else if(!ReleaseCheckJob.enable(this,true))report(R.string.update_auto_failed);
@@ -185,7 +197,17 @@ public class ReleaseUpdates extends Activity implements ReleaseInstall.Owner {
 
     @Override protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);
-        if(intent.getBooleanExtra("check",false) && worker==null && installing<0 && verified==null)check();
+        if(intent.getBooleanExtra("check",false))requestCheck();
+    }
+
+    private void requestCheck(){
+        if(deviceLock.locked())checkAfterUnlock=true;
+        else if(worker==null && installing<0 && verified==null)check();
+    }
+
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
+        super.onActivityResult(requestCode,resultCode,data);
+        deviceLock.result(requestCode,resultCode);
     }
 
     private void report(int id){
@@ -371,7 +393,19 @@ public class ReleaseUpdates extends Activity implements ReleaseInstall.Owner {
 
     @Override protected void onResume(){
         super.onResume();
+        deviceLock.resume();
+    }
+
+    private void resumeContent(){
         foreground=true;
+        if(pendingPermission!=null){
+            pendingPermission.run();
+            pendingPermission=null;
+        }
+        if(checkAfterUnlock){
+            checkAfterUnlock=false;
+            requestCheck();
+        }
         if(verified!=null && allow.getVisibility()==View.VISIBLE && installationAllowed()){
             allow.setVisibility(View.GONE);
             install.setVisibility(View.VISIBLE);
@@ -381,10 +415,12 @@ public class ReleaseUpdates extends Activity implements ReleaseInstall.Owner {
 
     @Override protected void onPause(){
         foreground=false;
+        deviceLock.pause();
         super.onPause();
     }
 
     @Override protected void onDestroy(){
+        deviceLock.destroy();
         invalidateRequest();
         super.onDestroy();
     }

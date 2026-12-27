@@ -54,7 +54,7 @@ final class Recipients {
         status=new TextView(host); box.addView(status);
         ListView list=new ListView(host); box.addView(list,new LinearLayout.LayoutParams(-1,(int)(320*host.getResources().getDisplayMetrics().density)));
         adapter=new ArrayAdapter<>(host,android.R.layout.simple_list_item_1,labels); list.setAdapter(adapter);
-        AlertDialog.Builder builder=new AlertDialog.Builder(host).setTitle(title).setView(box).setNegativeButton(Texts.get(R.string.ui_cancel),null);
+        AlertDialog.Builder builder=Dialogs.alert(host).setTitle(title).setView(box).setNegativeButton(Texts.get(R.string.ui_cancel),null);
         if(!forward) builder.setPositiveButton(Texts.get(R.string.ui_done),(d,w)->{
             if(epoch!=host.client.epoch())return;
             LinkedHashSet<Long> all=new LinkedHashSet<>(original); all.addAll(this.selected);

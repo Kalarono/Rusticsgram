@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lock_title">App lock</string>
+    <string name="lock_alerts">App lock hides chat names and notification actions. Turning it off restores your previous notification setting.</string>
+    <string name="lock_off">Off · use the Android screen lock</string>
+    <string name="lock_on">On · as soon as you leave the app</string>
+    <string name="lock_enable">Turn on app lock?</string>
+    <string name="lock_disable">Turn off app lock?</string>
+    <string name="lock_details">Android will ask you to verify your identity on launch and after each pause for every profile on this device. Notification names, quick replies, screenshots and picture-in-picture will be disabled. Your Telegram password will stay the same.</string>
+    <string name="lock_remove">After confirmation, Rusticsgram will open without an extra check on this device. Secret chat protections will remain in place.</string>
+    <string name="lock_locked">Rusticsgram is locked</string>
+    <string name="lock_prompt">Verify your identity using your Android screen lock.</string>
+    <string name="lock_unlock">Unlock</string>
+    <string name="lock_unavailable">Set up a PIN, pattern or password in Android settings, then try again.</string>
+    <string name="lock_retry">Verification was unsuccessful. Please try again.</string>
+    <string name="lock_save_error">Could not save this setting. Please try again.</string>
+    <string name="lock_changed_on">App lock is on</string>
+    <string name="lock_changed_off">App lock is off</string>
+</resources>

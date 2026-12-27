@@ -50,7 +50,7 @@ final class MediaCache {
         rows=ui.col();
         ui.pad(rows,16,8);
         scroll.addView(rows,FILL,WRAP);
-        dialog=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_data_and_storage)).setView(scroll)
+        dialog=Dialogs.alert(host).setTitle(Texts.get(R.string.ui_data_and_storage)).setView(scroll)
                 .setPositiveButton(Texts.get(R.string.ui_done),null).show();
         dialog.setOnDismissListener(d->{if(d==dialog)close();});
         read();
@@ -171,7 +171,7 @@ final class MediaCache {
         String message=Texts.get(R.string.ui_account)+slot+" · "+total+"\n"+names+
                 Texts.get(R.string.ui_local_copies_in_the_telegram_cache_will);
         long current=token,version=snapshot;
-        child=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_clear_cache)).setMessage(message)
+        child=Dialogs.alert(host).setTitle(Texts.get(R.string.ui_clear_cache)).setMessage(message)
                 .setNegativeButton(Texts.get(R.string.ui_cancel),null).setPositiveButton(Texts.get(R.string.ui_clear_2),(d,w)->{
                     if(!active() || d!=child || current!=token || version!=snapshot || loading)return;
                     busy(Texts.get(R.string.ui_clearing_cache));
@@ -198,7 +198,7 @@ final class MediaCache {
         final int selected=index;
         AppSettings.addRow(ui,rows,title,summary,ui.ink,()->{
             if(!active() || loading)return;
-            child=new AlertDialog.Builder(host).setTitle(title).setNegativeButton(Texts.get(R.string.ui_cancel),null)
+            child=Dialogs.alert(host).setTitle(title).setNegativeButton(Texts.get(R.string.ui_cancel),null)
                     .setSingleChoiceItems(labels,selected,(d,i)->{
                         d.dismiss();
                         if(!active() || d!=child || loading || selected==i)return;

@@ -167,6 +167,23 @@ public class AlertsTest {
         assertEquals(322,alerts.command(read,1).optLong("ticket"));
     }
 
+    @Test public void deviceLockHidesAlertTargetsAndRejectsPreviouslyIssuedActions() throws Exception {
+        Push.prefs(app).edit().putInt("notificationMode.1",2).apply();
+        alerts.update(targeted(3,321));
+        Notification old=manager.getActiveNotifications()[0].getNotification();
+        android.content.Intent read=Shadow.<ShadowPendingIntent>extract(old.actions[0].actionIntent).getSavedIntent();
+        AppSettings.preferences(app).edit().putBoolean("security.deviceLock",true).apply();
+        assertEquals(AlertCommand.HIDDEN,AlertCommand.mode(app,1));
+        assertNull(alerts.command(read,1));
+        alerts.update(targeted(3,322));
+        Notification hidden=manager.getActiveNotifications()[0].getNotification();
+        assertNull(hidden.actions);
+        assertEquals("Новое сообщение",hidden.extras.getCharSequence(Notification.EXTRA_TITLE));
+        assertNull(alerts.command(read,1));
+        AppSettings.preferences(app).edit().putBoolean("security.deviceLock",false).apply();
+        assertEquals(AlertCommand.ACTIONS,AlertCommand.mode(app,1));
+    }
+
     @Test public void showsGenericTextAndQuietChannelThenRemoves() throws Exception {
         alerts.update(event(12, 3, true, true));
         StatusBarNotification[] active = manager.getActiveNotifications();

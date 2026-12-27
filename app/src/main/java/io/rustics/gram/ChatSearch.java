@@ -108,7 +108,7 @@ final class ChatSearch {
     private void chooseType() {
         String[] names=new String[FILTER_NAMES.length];
         for(int i=0;i<names.length;i++)names[i]=Texts.get(FILTER_NAMES[i]);
-        choiceDialog=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.cs_choose_type))
+        choiceDialog=Dialogs.alert(host).setTitle(Texts.get(R.string.cs_choose_type))
             .setSingleChoiceItems(names,filterIndex,(d,i)->{
                 filterIndex=i; d.dismiss();
                 typeButton.setText(i==0?Texts.get(R.string.cs_type):names[i]);
@@ -136,7 +136,7 @@ final class ChatSearch {
         name.setSingleLine(true);
         name.setHint(Texts.get(R.string.cs_member_name));
         name.setSaveEnabled(false);
-        AlertDialog input=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.cs_search_members))
+        AlertDialog input=Dialogs.alert(host).setTitle(Texts.get(R.string.cs_search_members))
             .setView(name).setPositiveButton(Texts.get(R.string.ui_find),null)
             .setNegativeButton(Texts.get(R.string.ui_close),null).show();
         input.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
@@ -147,7 +147,7 @@ final class ChatSearch {
             choosingSender=true;
             memberLookup=true;
             senderToken=TOKENS.incrementAndGet();
-            choiceDialog=new AlertDialog.Builder(host).setMessage(Texts.get(R.string.ui_search))
+            choiceDialog=Dialogs.alert(host).setMessage(Texts.get(R.string.ui_search))
                 .setNegativeButton(Texts.get(R.string.ui_close),(d,i)->cancelSenderLookup()).show();
             choiceDialog.setOnCancelListener(d->cancelSenderLookup());
             host.cmd("chatSearch","chat",room.id,"generation",generation,"token",senderToken,
@@ -173,7 +173,7 @@ final class ChatSearch {
         cancelSenderLookup();
         if(choiceDialog!=null)choiceDialog.dismiss();
         if(!error.isEmpty() || senders==null || senders.length()==0){
-            AlertDialog.Builder empty=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.cs_choose_sender))
+            AlertDialog.Builder empty=Dialogs.alert(host).setTitle(Texts.get(R.string.cs_choose_sender))
                 .setMessage(error.isEmpty()?Texts.get(memberLookup?R.string.cs_no_members:R.string.cs_no_senders):error)
                 .setNeutralButton(Texts.get(R.string.cs_search_members),(d,i)->searchMembers())
                 .setNegativeButton(Texts.get(R.string.ui_close),null);
@@ -190,7 +190,7 @@ final class ChatSearch {
             if(sender!=null && item!=null && sender.optLong("id")==item.optLong("id") &&
                 sender.optString("type").equals(item.optString("type")))checked=i+1;
         }
-        choiceDialog=new AlertDialog.Builder(host).setTitle(Texts.get(R.string.cs_choose_sender))
+        choiceDialog=Dialogs.alert(host).setTitle(Texts.get(R.string.cs_choose_sender))
             .setSingleChoiceItems(names,checked,(d,i)->{
                 d.dismiss();
                 selectSender(i==0?null:senders.optJSONObject(i-1));
@@ -216,7 +216,7 @@ final class ChatSearch {
         dateDialog.getDatePicker().setMinDate(minimum.getTimeInMillis());
         dateDialog.getDatePicker().setMaxDate(now.getTimeInMillis());
         dateDialog.setTitle(Texts.get(R.string.cs_go_date));
-        dateDialog.show();
+        Dialogs.track(dateDialog).show();
     }
     private void step(int direction) {
         if(host.showsConversation(room))host.cmd("chatSearchStep","chat",room.id,"generation",generation,"token",token,"direction",direction);

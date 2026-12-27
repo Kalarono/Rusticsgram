@@ -68,7 +68,7 @@ final class FolderEditor {
         }
         ScrollView scroll=new ScrollView(activity);
         scroll.addView(form);
-        AlertDialog.Builder builder=new AlertDialog.Builder(activity)
+        AlertDialog.Builder builder=Dialogs.alert(activity)
                 .setTitle(id==0?Texts.get(R.string.ui_new_folder):Texts.get(R.string.ui_edit_folder))
                 .setView(scroll).setPositiveButton(Texts.get(R.string.ui_save),null)
                 .setNegativeButton(Texts.get(R.string.ui_cancel),null);
@@ -103,7 +103,7 @@ final class FolderEditor {
                 dialog.dismiss();
             });
             if(id>0)dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->
-                new AlertDialog.Builder(activity).setTitle(Texts.get(R.string.ui_delete_folder))
+                Dialogs.alert(activity).setTitle(Texts.get(R.string.ui_delete_folder))
                     .setMessage(Texts.get(R.string.ui_chats_will_remain_in_telegram))
                     .setPositiveButton(Texts.get(R.string.ui_delete),(d,w)->{
                         if(epoch==activity.client.epoch())activity.cmd("folderDelete","id",id);

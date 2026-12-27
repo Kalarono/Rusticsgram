@@ -67,7 +67,7 @@ final class ConnectionDiagnostics {
         content.addView(action(Texts.get(R.string.ui_close), () -> {
             if (window == windowSerial) close();
         }), Ui.FILL, Ui.WRAP);
-        AlertDialog current = new AlertDialog.Builder(host).setView(scroll).create();
+        AlertDialog current = Dialogs.alert(host).setView(scroll).create();
         dialog = current;
         current.setOnDismissListener(d -> {
             if (dialog == current) finish();
@@ -143,7 +143,7 @@ final class ConnectionDiagnostics {
         form.addView(action(Texts.get(R.string.ui_cancel), () -> {
             if (window == windowSerial) close();
         }), Ui.FILL, Ui.WRAP);
-        AlertDialog current = new AlertDialog.Builder(host).setView(scroll).create();
+        AlertDialog current = Dialogs.alert(host).setView(scroll).create();
         dialog = current;
         if (current.getWindow() != null) current.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         current.setOnDismissListener(d -> {

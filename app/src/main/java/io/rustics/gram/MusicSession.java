@@ -47,6 +47,7 @@ final class MusicSession extends MediaSession.Callback {
     @Override public void onSkipToPrevious(){player.select(player.index()-1);}
     @Override public void onSkipToNext(){player.select(player.index()+1);}
     @Override public void onSkipToQueueItem(long id){
+        if(DeviceLock.enabled(player))return;
         for(int i=0;i<player.size();i++)if(player.track(i).optLong("id")==id){player.select(i);return;}
     }
     @Override public void onCustomAction(String action,android.os.Bundle extras){
@@ -54,13 +55,26 @@ final class MusicSession extends MediaSession.Callback {
     }
 
     void queue(List<JSONObject> tracks){
+        session.setQueue(queueItems(tracks,DeviceLock.enabled(player)));
+    }
+
+    static List<MediaSession.QueueItem> queueItems(List<JSONObject> tracks,boolean hidden){
+        if(hidden)return null;
         List<MediaSession.QueueItem> items=new ArrayList<>();
         for(JSONObject track:tracks){
             MediaDescription description=new MediaDescription.Builder().setTitle(MusicService.title(track))
                     .setSubtitle(track.optString("performer")).build();
             items.add(new MediaSession.QueueItem(description,track.optLong("id")));
         }
-        session.setQueue(items);
+        return items;
+    }
+
+    static MediaMetadata metadata(JSONObject track,boolean hidden,long duration){
+        MediaMetadata.Builder metadata=new MediaMetadata.Builder()
+                .putLong(MediaMetadata.METADATA_KEY_DURATION,duration);
+        if(!hidden)metadata.putString(MediaMetadata.METADATA_KEY_TITLE,MusicService.title(track))
+                .putString(MediaMetadata.METADATA_KEY_ARTIST,track.optString("performer"));
+        return metadata.build();
     }
 
     private PendingIntent action(String name){
@@ -73,19 +87,19 @@ final class MusicSession extends MediaSession.Callback {
 
     void publish(int state){
         JSONObject track=player.track(player.index());
-        String title=MusicService.title(track), artist=track.optString("performer");
+        boolean hidden=DeviceLock.enabled(player);
+        String title=hidden ? Texts.get(R.string.ui_audio) : MusicService.title(track);
+        String artist=hidden ? "" : track.optString("performer");
         boolean previous=player.index()>0, next=player.index()+1<player.size();
-        long actions=ACTION_STOP|ACTION_PLAY_PAUSE|ACTION_SKIP_TO_QUEUE_ITEM
+        long actions=ACTION_STOP|ACTION_PLAY_PAUSE
                 |(player.wantsPlay()?ACTION_PAUSE:ACTION_PLAY);
+        if(!hidden)actions|=ACTION_SKIP_TO_QUEUE_ITEM;
         if(previous)actions|=ACTION_SKIP_TO_PREVIOUS;
         if(next)actions|=ACTION_SKIP_TO_NEXT;
         if(player.duration()>0)actions|=ACTION_SEEK_TO;
-        session.setMetadata(new MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE,title)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST,artist)
-                .putLong(MediaMetadata.METADATA_KEY_DURATION,player.duration()).build());
+        session.setMetadata(metadata(track,hidden,player.duration()));
         session.setPlaybackState(new PlaybackState.Builder().setActions(actions)
-                .setActiveQueueItemId(track.optLong("id"))
+                .setActiveQueueItemId(hidden ? MediaSession.QueueItem.UNKNOWN_ID : track.optLong("id"))
                 .setState(state,player.position(),state==STATE_PLAYING ? player.speed() : 0f)
                 .addCustomAction("stop",Texts.get(R.string.ui_stop),R.drawable.ic_close).build());
 
@@ -93,7 +107,7 @@ final class MusicSession extends MediaSession.Callback {
         PendingIntent stop=action("stop");
         Notification.Builder builder=Build.VERSION.SDK_INT>=26 ? new Notification.Builder(player,AlertChannel.PLAYBACK.id)
                 : new Notification.Builder(player);
-        builder.setContentTitle(title).setContentText(state==STATE_BUFFERING ? Texts.get(R.string.ui_loading) : artist)
+        builder.setContentTitle(title).setContentText(hidden ? null : state==STATE_BUFFERING ? Texts.get(R.string.ui_loading) : artist)
                 .setSmallIcon(R.drawable.ic_notify).setCategory(Notification.CATEGORY_TRANSPORT)
                 .setShowWhen(false).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setOngoing(player.wantsPlay()).setDeleteIntent(stop)
