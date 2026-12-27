@@ -182,8 +182,8 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     @Override protected void onStart(){
         super.onStart();
-        started=true;
         resourcePolicy.start();
+        started=true;
         Portrait.scrolling(false);
         MotionSettings.scrolling(false);
         connect();
