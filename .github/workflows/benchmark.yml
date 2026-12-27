@@ -2,8 +2,15 @@ name: Offline Android profiles
 
 on:
   workflow_dispatch:
+    inputs:
+      compare:
+        description: Compare both variants with the previous published alpha
+        type: boolean
+        default: true
   push:
     branches: [verify/benchmark-profiles]
+  release:
+    types: [published]
 
 permissions:
   contents: read
@@ -13,9 +20,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  baseline:
+    if: github.event_name != 'release' || github.repository == 'artkovalsky/Rusticsgram'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 12
+    outputs:
+      tag: ${{ steps.reference.outputs.tag }}
+      releases: ${{ steps.reference.outputs.releases }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/release_metrics.py
+            tools/test_release_metrics.py
+          sparse-checkout-cone-mode: false
+      - name: Check comparison logic on offline fixtures
+        run: python3 -B tools/test_release_metrics.py
+      - name: Choose one published baseline for all four ABIs
+        id: reference
+        if: github.event_name != 'workflow_dispatch' || inputs.compare
+        env:
+          RUSTICS_RELEASE_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(python3 tools/release_metrics.py "$RUNNER_TEMP/metadata" reference)
+          echo "tag=$previous" >> "$GITHUB_OUTPUT"
+          echo "releases=$(cat "$RUNNER_TEMP/metadata/releases.json")" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: baseline
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -38,6 +73,9 @@ jobs:
       PAGE: ${{ matrix.page }}
       ABI: ${{ matrix.abi }}
       ANDROID_SERIAL: emulator-5554
+      COMPARE: ${{ github.event_name != 'workflow_dispatch' || inputs.compare }}
+      PREVIOUS: ${{ needs.baseline.outputs.tag }}
+      RELEASES_JSON: ${{ needs.baseline.outputs.releases }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -96,6 +134,55 @@ jobs:
           bash tools/check_story_video.sh prepare
           ./gradlew --stacktrace -Dorg.gradle.jvmargs="-Xmx1536m -Dfile.encoding=UTF-8" \
             -Pabis="$abi" :app:assembleLiteBenchmark :app:assembleCallsBenchmark
-          bash tools/check_profiles.sh "$abi" "$PAGE"
+          if [[ "$COMPARE" == true ]]; then
+            results="$RUNNER_TEMP/measurements"
+            mkdir -p "$results"
+            test -n "$RELEASES_JSON"
+            printf '%s\n' "$RELEASES_JSON" > "$results/releases.json"
+            echo "Comparing with $PREVIOUS"
+            git fetch --no-tags --depth=1 https://github.com/artkovalsky/Rusticsgram.git "refs/tags/$PREVIOUS"
+            git rev-parse 'FETCH_HEAD^{commit}' > "$results/baseline-sha.txt"
+            git rev-parse HEAD > "$results/candidate-sha.txt"
+            base="$GITHUB_WORKSPACE"
+            if ! git diff --quiet FETCH_HEAD HEAD -- app src Cargo.toml Cargo.lock gradle gradlew \
+                gradle.properties settings.gradle build.gradle tools/engine.py; then
+              test "$(df --output=avail -k "$RUNNER_TEMP" | tail -1)" -gt 4194304
+              base="$RUNNER_TEMP/previous-alpha"
+              mkdir "$base"
+              git archive FETCH_HEAD | tar -xf - -C "$base"
+              (
+                cd "$base"
+                # The benchmark packages src/test/resources as assets. Both builds
+                # must include exactly the same generated story fixtures.
+                probe=app/src/test/resources/story-probe
+                test ! -e "$probe"
+                mkdir -p "$probe"
+                cp --reflink=auto "$GITHUB_WORKSPACE/$probe/"*.mp4 "$probe/"
+                if cmp -s tools/engine.py "$GITHUB_WORKSPACE/tools/engine.py"; then
+                  # Reuse the verified release binary in the normal cache. The
+                  # source-build override has different expected hashes.
+                  cache="app/build/engine/$abi"
+                  mkdir -p "$cache"
+                  cp --reflink=auto "$GITHUB_WORKSPACE/$cache/libtdjson.so" "$cache/libtdjson.so"
+                fi
+                ./gradlew --stacktrace -Dorg.gradle.jvmargs="-Xmx1536m -Dfile.encoding=UTF-8" \
+                  -Pabis="$abi" :app:assembleLiteBenchmark :app:assembleCallsBenchmark
+              )
+            else
+              echo "Same build inputs. Reusing the APKs for an independent sample."
+              echo "Identical benchmark APKs" > "$results/same-build.txt"
+            fi
+            bash tools/check_profiles.sh "$abi" "$PAGE" "$base" "$results"
+          else
+            bash tools/check_profiles.sh "$abi" "$PAGE"
+          fi
           bash tools/check_story_video.sh
           python3 tools/check_language.py
+      - name: Save per-run observations and release comparison
+        if: always() && env.COMPARE == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-comparison-${{ matrix.abi }}
+          path: ${{ runner.temp }}/measurements/
+          if-no-files-found: warn
+          retention-days: 30

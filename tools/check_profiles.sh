@@ -13,15 +13,44 @@ package=io.rustics.gram.benchmark
 [[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]]
 [[ -z "$(adb shell pm path "$package")" ]]
 tools="$ANDROID_HOME/build-tools/36.0.0"
-signer=
-for flavor in lite calls lite; do
-    apk="app/build/outputs/apk/$flavor/benchmark/app-$flavor-$abi-benchmark.apk"
+check_offline_apk() {
+    local apk=$1 info
     info=$("$tools/aapt" dump badging "$apk")
-    grep -q "^package: name='$package'" <<< "$info"
+    [[ "$info" == "package: name='$package' "* ]]
     if grep -Fq "name='android.permission.INTERNET'" <<< "$info"; then
         echo "This probe requires an isolated APK without INTERNET"; exit 1
     fi
     cert=$("$tools/apksigner" verify --print-certs "$apk" | grep '^Signer #1 certificate SHA-256 digest:')
+}
+
+if [[ $# == 4 ]]; then
+    baseline=$3
+    results=$4
+    for flavor in lite calls; do
+        sides=(baseline candidate)
+        if [[ "$flavor" == calls ]]; then sides=(candidate baseline); fi
+        for side in "${sides[@]}"; do
+            root=.
+            if [[ "$side" == baseline ]]; then root=$baseline; fi
+            apk="$root/app/build/outputs/apk/$flavor/benchmark/app-$flavor-$abi-benchmark.apk"
+            check_offline_apk "$apk"
+            [[ -z "$(adb shell pm path "$package")" ]]
+            adb install "$apk"
+            python3 tools/release_metrics.py "$results" sample "$abi" "$page" "$side" "$flavor" "$apk"
+            # Only the no-INTERNET fixture just installed on this fresh emulator.
+            adb shell am force-stop "$package"
+            [[ -z "$(adb shell pidof "$package" | tr -d '\r' || true)" ]]
+            adb uninstall "$package"
+        done
+    done
+    python3 tools/release_metrics.py "$results" report "$abi" "$page"
+    [[ -z "$(adb shell pm path "$package")" ]]
+fi
+
+signer=
+for flavor in lite calls lite; do
+    apk="app/build/outputs/apk/$flavor/benchmark/app-$flavor-$abi-benchmark.apk"
+    check_offline_apk "$apk"
     if [[ -z "$signer" ]]; then expected=false; signer="$cert"; else expected=true; fi
     [[ "$signer" == "$cert" ]]
     echo "Testing $flavor $abi, prior profile expected: $expected"
