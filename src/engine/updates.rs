@@ -384,6 +384,9 @@ impl Engine {
         self.error(&clip(msg, 180));
     }
     fn handle_response(&mut self, u: &V) {
+        if self.picture_response(u) {
+            return;
+        }
         if self.quick_response(u) {
             return;
         }
@@ -1190,6 +1193,21 @@ impl Engine {
                     return;
                 }
                 let mut source = src.clone();
+                if mid != 0 && matches!(s(&info["kind"]), "photo" | "video") {
+                    if ty(u) != "file"
+                        || u["id"] != info["file"]
+                        || !row.is_some_and(|r| {
+                            r["media"]["file"] == info["file"] && r["media"]["kind"] == info["kind"]
+                        })
+                        || (!src["fromAlbum"].is_null()
+                            && !self.album_move_allowed(src, mid, &info["file"]))
+                    {
+                        self.events.push(json!({"event":"mediaCancelled"}));
+                        return;
+                    }
+                    source["file"] = info["file"].clone();
+                    source["caption"] = row.map_or(V::Null, |r| r["text"].clone());
+                }
                 if matches!(s(&info["kind"]), "gif" | "gifVideo") {
                     let Some(row) = row.filter(|r| {
                         r["media"]["file"] == info["file"] && r["media"]["kind"] == info["kind"]
@@ -1268,6 +1286,7 @@ impl Engine {
     }
     pub fn update(&mut self, u: &V) {
         let kind = ty(u);
+        self.picture_update(u);
         self.update_quick_actions(u);
         self.comment_update(u);
         self.saved_update(u);
