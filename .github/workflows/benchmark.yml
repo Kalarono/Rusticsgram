@@ -148,6 +148,12 @@ jobs:
               git archive FETCH_HEAD | tar -xf - -C "$base"
               (
                 cd "$base"
+                # The benchmark packages src/test/resources as assets. Both builds
+                # must include exactly the same generated story fixtures.
+                probe=app/src/test/resources/story-probe
+                test ! -e "$probe"
+                mkdir -p "$probe"
+                cp --reflink=auto "$GITHUB_WORKSPACE/$probe/"*.mp4 "$probe/"
                 if cmp -s tools/engine.py "$GITHUB_WORKSPACE/tools/engine.py"; then
                   # Reuse the verified release binary in the normal cache. The
                   # source-build override has different expected hashes.
