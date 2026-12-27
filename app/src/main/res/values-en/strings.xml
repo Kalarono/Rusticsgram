@@ -400,6 +400,9 @@
     <string name="ui_hide_general_topic">"Hide General topic"</string>
     <string name="ui_high_contrast">"High contrast"</string>
     <string name="ui_hint">"Hint · "</string>
+    <string name="ui_secret_accessible_close">"Close disappearing attachment"</string>
+    <string name="ui_secret_accessible_description">"Disappearing attachment. Open for up to 5 seconds. Activate again to close."</string>
+    <string name="ui_secret_accessible_open">"Open disappearing attachment"</string>
     <string name="ui_hold_to_view">"Hold to view"</string>
     <string name="ui_i_accept">"I accept"</string>
     <string name="ui_i_accept_telegrams_terms">"I accept Telegram\'s terms"</string>
@@ -855,7 +858,7 @@
     <string name="ui_this_local_time_does_not_exist_choose">"This local time does not exist. Choose another time."</string>
     <string name="ui_thumbnails_and_avatars">"Thumbnails and avatars"</string>
     <string name="ui_time">"Time "</string>
-    <string name="ui_time_remaining_is_checked_when_opened_release">"Time remaining is checked when opened. Release to close."</string>
+    <string name="ui_time_remaining_is_checked_when_opened">"Time remaining is checked when opened."</string>
     <string name="ui_to">"To — "</string>
     <string name="ui_to_chat">"To chat «"</string>
     <string name="ui_to_log_in_with_a_qr_code">"To log in with a QR code, open the other profiles first and wait for them to load. You can also log in by phone number."</string>

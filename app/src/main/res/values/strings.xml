@@ -405,6 +405,9 @@
     <string name="ui_hide_general_topic">"Скрыть общую тему"</string>
     <string name="ui_high_contrast">"Повышенная контрастность"</string>
     <string name="ui_hint">"Подсказка · "</string>
+    <string name="ui_secret_accessible_close">"Закрыть исчезающее вложение"</string>
+    <string name="ui_secret_accessible_description">"Исчезающее вложение. Откройте на срок до 5 секунд. Нажмите ещё раз, чтобы закрыть."</string>
+    <string name="ui_secret_accessible_open">"Открыть исчезающее вложение"</string>
     <string name="ui_hold_to_view">"Удерживайте для просмотра"</string>
     <string name="ui_i_accept">"Принимаю"</string>
     <string name="ui_i_accept_telegrams_terms">"Я принимаю условия Telegram"</string>
@@ -860,7 +863,7 @@
     <string name="ui_this_local_time_does_not_exist_choose">"Такого местного времени нет. Выберите другое время"</string>
     <string name="ui_thumbnails_and_avatars">"Миниатюры и аватары"</string>
     <string name="ui_time">"Время "</string>
-    <string name="ui_time_remaining_is_checked_when_opened_release">"Остаток времени проверяется при открытии. Отпустите, чтобы закрыть."</string>
+    <string name="ui_time_remaining_is_checked_when_opened">"Остаток времени проверяется при открытии."</string>
     <string name="ui_to">"Кому — "</string>
     <string name="ui_to_chat">"В чат «"</string>
     <string name="ui_to_log_in_with_a_qr_code">"Для входа по QR-коду сначала откройте остальные профили и дождитесь их загрузки. Также можно войти по номеру."</string>

@@ -36,10 +36,14 @@ public class SecretMediaTest {
     public static class Host extends ScreenTest.OfflineActivity {
         JSONObject action;
         int ordinary, external, held;
+        long heldAt;
         @Override void cmd(String command,Object... fields){
             if("secretMedia".equals(command)){
                 action=obj(fields);
-                if("hold".equals(action.optString("action")))held++;
+                if("hold".equals(action.optString("action"))){
+                    heldAt=SystemClock.elapsedRealtime();
+                    held++;
+                }
             }else if("media".equals(command) || "shown".equals(command))ordinary++;
             else super.cmd(command,fields);
         }
@@ -307,6 +311,97 @@ public class SecretMediaTest {
             ShadowMediaPlayer.resetStaticState();
             DataSource.reset();
         }
+    }
+
+    @Test public void accessibilityFocusDoesNotOpenAndClickCanCloseBeforeGrant() throws Exception {
+        Dialog d=start();
+        View hold=button(d);
+        int click=android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK;
+        hold.performAccessibilityAction(click,null);
+        assertEquals(0,host.held);
+        event("ready",token,0,"");
+        hold.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS,null);
+        assertEquals(0,host.held);
+        assertEquals("prepare",host.action.optString("action"));
+        assertEquals(Texts.get(R.string.ui_hold_to_view),((android.widget.TextView)hold).getText().toString());
+        android.view.accessibility.AccessibilityNodeInfo node=hold.createAccessibilityNodeInfo();
+        assertNotNull(node.getContentDescription());
+        assertTrue(node.getContentDescription().toString().contains("5"));
+        assertTrue(node.getActionList().stream().anyMatch(a->a.getId()==click && a.getLabel()!=null));
+        node.recycle();
+        hold.performAccessibilityAction(click,null);
+        assertEquals(1,host.held);
+        hold.performAccessibilityAction(click,null);
+        assertFalse(d.isShowing());
+        assertEquals("close",host.action.optString("action"));
+        event("show",token,9000,photo(host.client.slot()));
+        assertFalse(d.isShowing());
+        assertEquals(1,host.held);
+    }
+
+    // TalkBack dispatch and drawing can advance the virtual clock too.
+    private void assertClosedAt(Dialog d,ShadowLooper clock,long limitMs){
+        long deadline=host.heldAt+limitMs;
+        long until=deadline-SystemClock.elapsedRealtime();
+        assertTrue(until>16);
+        clock.idleFor(Duration.ofMillis(until-16));
+        assertTrue(d.isShowing());
+        clock.idleFor(Duration.ofMillis(deadline-SystemClock.elapsedRealtime()));
+        assertFalse(d.isShowing());
+        assertEquals("close",host.action.optString("action"));
+    }
+
+    @Test public void accessibilityClickClosesFiveSecondsFromTheCommand() throws Exception {
+        String path=photo(host.client.slot());
+        Dialog d=start();
+        event("ready",token,0,"");
+        View hold=button(d);
+        hold.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK,null);
+        assertEquals(1,host.held);
+        ShadowLooper clock=org.robolectric.shadow.api.Shadow.extract(Looper.getMainLooper());
+        clock.idleFor(Duration.ofMillis(1000));
+        event("show",token,20000,path);
+        assertTrue(d.isShowing());
+        assertClosedAt(d,clock,5000);
+    }
+
+    @Test @Config(sdk=23) public void accessibilityClickExpiresEvenIfTheGrantNeverArrives() throws Exception {
+        Dialog d=start();
+        event("ready",token,0,"");
+        button(d).performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK,null);
+        assertEquals(1,host.held);
+        ShadowLooper clock=org.robolectric.shadow.api.Shadow.extract(Looper.getMainLooper());
+        assertClosedAt(d,clock,5000);
+        event("show",token,9000,photo(host.client.slot()));
+        assertFalse(d.isShowing());
+        assertEquals(0,host.external);
+    }
+
+    @Test public void accessibilityClickRespectsTheShorterOriginalDeadline() throws Exception {
+        String path=photo(host.client.slot());
+        Dialog d=start();
+        event("ready",token,0,"");
+        button(d).performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK,null);
+        assertEquals(1,host.held);
+        ShadowLooper clock=org.robolectric.shadow.api.Shadow.extract(Looper.getMainLooper());
+        clock.idleFor(Duration.ofMillis(200));
+        event("show",token,700,path);
+        assertTrue(d.isShowing());
+        assertClosedAt(d,clock,700);
+    }
+
+    @Test public void accessibilityClickCannotUseAStaleOrUnreadyRequest() {
+        Dialog d=start();
+        View hold=button(d);
+        int click=android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK;
+        event("ready",token-1,0,"");
+        hold.performAccessibilityAction(click,null);
+        assertEquals(0,host.held);
+        event("ready",token,0,"");
+        render(true,true,7,true);
+        assertFalse(d.isShowing());
+        hold.performAccessibilityAction(click,null);
+        assertEquals(0,host.held);
     }
 
     @Test public void holdingEnterStartsOnlyOnceAndReleasingCloses(){

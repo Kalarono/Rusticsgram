@@ -18,6 +18,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -36,6 +37,7 @@ import static io.rustics.gram.Ui.WRAP;
 
 /** One gesture, one foreground window. There is deliberately no share or save action. */
 final class SecretMedia extends Dialog {
+    private static final long ACCESSIBLE_VIEW_MS=5000L;
     private static long serial;
     private final MainActivity host;
     private final Conversation room;
@@ -46,7 +48,7 @@ final class SecretMedia extends Dialog {
     private final TextView label;
     private final Button hold;
     private long pressedAt, deadline;
-    private boolean ready, held, closed, granted;
+    private boolean ready, held, closed, granted, accessibilityOpen;
     private ImageView image;
     private Future<?> loading;
     private SurfaceView video;
@@ -64,6 +66,7 @@ final class SecretMedia extends Dialog {
     };
     private final Runnable tick=this::tick;
     private final Runnable timeout=this::fail;
+    private final Runnable accessibilityClose=this::dismiss;
 
     SecretMedia(MainActivity host,Conversation room,long message){
         super(host,android.R.style.Theme_Material_NoActionBar_Fullscreen);
@@ -91,10 +94,21 @@ final class SecretMedia extends Dialog {
         preview.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         preview.setSaveFromParentEnabled(false);
         content.addView(preview,new LinearLayout.LayoutParams(FILL,0,1));
-        hold=ui.button(Texts.get(R.string.ui_hold_to_view),true,()->{});
+        hold=ui.button(Texts.get(R.string.ui_hold_to_view),true,this::accessibilityClick);
         hold.setTag("secret-hold");
         hold.setEnabled(false);
         hold.setFilterTouchesWhenObscured(true);
+        hold.setAccessibilityDelegate(new View.AccessibilityDelegate(){
+            @Override public void onInitializeAccessibilityNodeInfo(View view,AccessibilityNodeInfo info){
+                super.onInitializeAccessibilityNodeInfo(view,info);
+                info.setContentDescription(Texts.get(accessibilityOpen
+                        ?R.string.ui_secret_accessible_close:R.string.ui_secret_accessible_description));
+                info.removeAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
+                if(view.isEnabled())info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
+                        AccessibilityNodeInfo.ACTION_CLICK,Texts.get(accessibilityOpen
+                        ?R.string.ui_secret_accessible_close:R.string.ui_secret_accessible_open)));
+            }
+        });
         hold.setOnTouchListener((v,event)->{
             switch(event.getActionMasked()){
                 case MotionEvent.ACTION_DOWN:beginHold();break;
@@ -134,12 +148,21 @@ final class SecretMedia extends Dialog {
                 && room.canShowSecret(message) && kind.equals(room.currentItem(message).optString("secretMedia"));
     }
 
+    private void accessibilityClick(){
+        if(accessibilityOpen && held){dismiss();return;}
+        if(!current() || !ready || !isShowing() || held)return;
+        accessibilityOpen=true;
+        // The limit starts with the command, including time spent waiting for the grant.
+        host.main.postDelayed(accessibilityClose,ACCESSIBLE_VIEW_MS);
+        beginHold();
+    }
+
     private void beginHold(){
         if(!current() || !ready || !isShowing() || held)return;
         held=true;
         pressedAt=SystemClock.elapsedRealtime();
         label.setText(Texts.get(R.string.ui_checking_timer));
-        hold.setText(Texts.get(R.string.ui_release_to_close));
+        hold.setText(Texts.get(accessibilityOpen?R.string.ui_close:R.string.ui_release_to_close));
         send("hold");
         host.main.postDelayed(timeout,15000);
     }
@@ -170,7 +193,7 @@ final class SecretMedia extends Dialog {
                 if(ready)return;
                 ready=true;
                 host.main.removeCallbacks(timeout);
-                label.setText(Texts.get(R.string.ui_time_remaining_is_checked_when_opened_release));
+                label.setText(Texts.get(R.string.ui_time_remaining_is_checked_when_opened));
                 hold.setEnabled(true);
                 break;
             case "show":
@@ -180,7 +203,7 @@ final class SecretMedia extends Dialog {
                 long ms=e.optLong("remainingMs");
                 if(ms<=0 || ms>Long.MAX_VALUE-pressedAt || !kind.equals(e.optString("kind"))){fail();return;}
                 // Deduct even the time the grant spent travelling from TDLib to this window.
-                deadline=pressedAt+ms;
+                deadline=pressedAt+(accessibilityOpen?Math.min(ms,ACCESSIBLE_VIEW_MS):ms);
                 if(!active())return;
                 try{
                     File file=privateFile(e.optString("path"));
@@ -326,6 +349,7 @@ final class SecretMedia extends Dialog {
         held=false;
         host.main.removeCallbacks(timeout);
         host.main.removeCallbacks(tick);
+        host.main.removeCallbacks(accessibilityClose);
         preview.setVisibility(View.INVISIBLE);
         if(loading!=null)loading.cancel(true);
         if(image!=null)image.setImageDrawable(null);
