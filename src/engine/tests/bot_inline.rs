@@ -130,8 +130,30 @@ fn results(e: &mut Engine) -> V {
     ev
 }
 fn send(e: &mut Engine, index: usize) {
+    send_content(e, index, if index == 1 { "Photo" } else { "Text" });
+}
+
+fn send_content(e: &mut Engine, index: usize, kind: &str) {
+    e.command(&json!({"cmd":"botInlinePreview","session":7,"page":1,"index":index}));
+    let mut token = V::Null;
+    if e.requests
+        .iter()
+        .any(|r| ty(r) == "sendInlineQueryResultMessage" && r["options"]["only_preview"] == true)
+    {
+        let req = take(e, "sendInlineQueryResultMessage");
+        let preview = if matches!(kind, "Article" | "Text") {
+            json!({"@type":"messageText","text":{"text":"actual text"}})
+        } else {
+            json!({"@type":format!("message{kind}"),"caption":{"text":"Some caption"}})
+        };
+        e.update(
+            &json!({"@type":"message","chat_id":req["chat_id"],"via_bot_user_id":91,
+            "content":preview,"@extra":req["@extra"]}),
+        );
+        token = event(e, "preview")["token"].clone();
+    }
     e.command(
-        &json!({"cmd":"botInlineSend","session":7,"page":1,"index":index,
+        &json!({"cmd":"botInlineSend","session":7,"page":1,"index":index,"token":token,
         "query_id":123,"result_id":"fake","target":55,"hide_via_bot":true}),
     );
 }
@@ -589,7 +611,7 @@ fn media_only_groups_allow_photos_and_stickers_but_not_text_results() {
         p["results"][0]["@type"] = json!(format!("inlineQueryResult{kind}"));
         reply(&mut e, "getInlineQueryResults", p);
         event(&mut e, "results");
-        send(&mut e, 0);
+        send_content(&mut e, 0, kind);
         reply(&mut e, "getUser", bot());
         reply(
             &mut e,
@@ -1257,6 +1279,104 @@ fn a_delayed_grant_cannot_override_newer_channel_rights_or_reopening() {
         e.update(&response);
         assert_ne!(e.composer_chat().unwrap()["inlinePost"], true, "{case}");
         e.command(&prepare(&e));
+        no_request(&e);
+    }
+}
+
+fn preview_at(e: &mut Engine, index: usize, content: V) -> V {
+    e.command(&json!({"cmd":"botInlinePreview","session":7,"page":1,"index":index}));
+    let req = take(e, "sendInlineQueryResultMessage");
+    assert_eq!(req["options"]["only_preview"], true);
+    assert_eq!(req["options"]["paid_message_star_count"], 0);
+    assert_eq!(req["hide_via_bot"], false);
+    e.update(
+        &json!({"@type":"message","chat_id":req["chat_id"],"via_bot_user_id":91,
+        "content":content,"@extra":req["@extra"]}),
+    );
+    event(e, "preview")
+}
+
+#[test]
+fn card_media_does_not_determine_the_rights_for_the_actual_message() {
+    for as_text in [true, false] {
+        let mut e = room();
+        results(&mut e);
+        let index = usize::from(as_text);
+        let content = if as_text {
+            json!({"@type":"messageText","text":{"text":"Actual message"}})
+        } else {
+            json!({"@type":"messagePhoto","caption":{"text":"caption"}})
+        };
+        let preview = preview_at(&mut e, index, content);
+        no_request(&e);
+        assert_eq!(preview["target"], 77);
+        assert_eq!(preview["page"], 1);
+        assert_eq!(preview["index"], index);
+        let token = preview["token"].as_u64().unwrap();
+        assert_ne!(token, 0);
+        if as_text {
+            assert_eq!(preview["summary"], "Actual message");
+        }
+        assert!(!preview.to_string().contains("server-"));
+        e.command(&json!({"cmd":"botInlineSend","session":7,"page":1,"index":index,"token":token}));
+        permission(&mut e);
+        let mut destination = direct(77);
+        destination["permissions"]["can_send_photos"] = json!(false);
+        reply(&mut e, "getChat", destination);
+        if as_text {
+            let sent = take(&mut e, "sendInlineQueryResultMessage");
+            assert_eq!(sent["options"]["only_preview"], false);
+            assert_eq!(sent["result_id"], "server-b");
+        } else {
+            event(&mut e, "error");
+        }
+        no_request(&e);
+    }
+}
+
+#[test]
+fn preview_must_be_current_match_the_recipient_and_precede_explicit_consent() {
+    for case in [
+        "bypass",
+        "wrong",
+        "other_bot",
+        "error",
+        "closed",
+        "cancelled",
+        "other_item",
+        "old_token",
+    ] {
+        let mut e = room();
+        results(&mut e);
+        let mut send = json!({"cmd":"botInlineSend","session":7,"page":1,"index":0,"token":123});
+        if case != "bypass" {
+            e.command(&json!({"cmd":"botInlinePreview","session":7,"page":1,"index":0}));
+            let req = take(&mut e, "sendInlineQueryResultMessage");
+            assert_eq!(req["options"]["only_preview"], true);
+            let mut answer = msg(77, 0);
+            answer["via_bot_user_id"] = json!(91);
+            match case {
+                "wrong" => answer["chat_id"] = json!(55),
+                "other_bot" => answer["via_bot_user_id"] = json!(17),
+                "error" => answer = json!({"@type":"error","message":"secret"}),
+                "closed" => e.command(&json!({"cmd":"botInlineClose","session":7})),
+                _ => {}
+            }
+            answer["@extra"] = req["@extra"].clone();
+            e.update(&answer);
+            if matches!(case, "cancelled" | "other_item" | "old_token") {
+                let preview = event(&mut e, "preview");
+                send["token"] = preview["token"].clone();
+                match case {
+                    "cancelled" => e.command(&json!({"cmd":"botInlineBack","session":7})),
+                    "other_item" => send["index"] = json!(1),
+                    _ => send["token"] = json!(n(&preview["token"]) + 1),
+                }
+            } else {
+                assert!(!e.events.iter().any(|ev| ev["stage"] == "preview"));
+            }
+        }
+        e.command(&send);
         no_request(&e);
     }
 }
