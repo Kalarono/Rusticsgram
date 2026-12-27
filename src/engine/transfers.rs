@@ -11,8 +11,17 @@ const KEEP_FOR: Duration = Duration::from_secs(30 * 60);
 pub(super) struct Transfers {
     rows: VecDeque<Row>,
     early: VecDeque<Delivery>,
+    detached: Vec<Detached>,
     serial: u64,
     ticket: i64,
+}
+
+// On logout the old UI is gone, but a submitted resend can still be accepted.
+// Keep only enough to release its private copy or return ownership to TDLib.
+struct Detached {
+    extra: V,
+    chat: i64,
+    path: String,
 }
 
 // A terminal update can arrive before TDLib tells us the temporary message ID.
@@ -295,7 +304,15 @@ impl Engine {
 
     pub(super) fn expire_transfers(&mut self, closing: bool) {
         for r in &mut self.transfers.rows {
-            if r.stage != "resend"
+            if closing && r.stage == "resend" {
+                if let Some(copy) = r.retry.take() {
+                    self.transfers.detached.push(Detached {
+                        extra: json!(["transfer", r.key, r.request, r.stage, r.owner]),
+                        chat: r.chat,
+                        path: copy.path,
+                    });
+                }
+            } else if r.stage != "resend"
                 && (closing
                     || r.retry
                         .as_ref()
@@ -305,7 +322,11 @@ impl Engine {
             }
         }
         if closing {
-            self.transfers = Default::default();
+            self.transfers.rows.clear();
+            self.transfers.ticket = 0;
+            self.transfers
+                .early
+                .retain(|d| self.transfers.detached.iter().any(|r| r.chat == d.chat));
         }
     }
 
@@ -339,13 +360,18 @@ impl Engine {
         };
         if self.uploads.contains_key(&(chat, old)) {
             self.apply_delivery(delivery);
-        } else if self.auth == "Ready"
-            && old != 0
+        } else if old != 0
             && chat != 0
             && !kind.is_empty()
-            && self.me > 0
-            && owned(m, self.me, chat)
-            && self.chats.get(&chat).is_some_and(ordinary)
+            && ((self.auth == "Ready"
+                && self.me > 0
+                && owned(m, self.me, chat)
+                && self.chats.get(&chat).is_some_and(ordinary))
+                || self
+                    .transfers
+                    .detached
+                    .iter()
+                    .any(|d| d.chat == chat && owned(m, n(&d.extra[4]), chat)))
         {
             if self.transfers.early.len() >= CAPACITY {
                 self.transfers.early.pop_front();
@@ -600,6 +626,33 @@ impl Engine {
 
     pub(super) fn transfer_response(&mut self, u: &V) {
         let extra = &u["@extra"];
+        if let Some(i) = self
+            .transfers
+            .detached
+            .iter()
+            .position(|d| d.extra == *extra)
+        {
+            let Detached { chat, path, .. } = self.transfers.detached.swap_remove(i);
+            let m = &u["messages"][0];
+            let id = n(&m["id"]);
+            if ty(u) == "messages"
+                && array(&u["messages"]).len() == 1
+                && owned(m, n(&extra[4]), chat)
+                && ty(&m["sending_state"]) == "messageSendingStatePending"
+            {
+                if let std::collections::hash_map::Entry::Vacant(slot) =
+                    self.uploads.entry((chat, id))
+                {
+                    slot.insert(path);
+                    self.pending_ack(chat, m);
+                }
+                // Another active transfer with the same ID cannot grant permission to delete.
+                // An ambiguous marker remains recoverable on the next cold start.
+            } else {
+                self.events.push(json!({"event":"cleanup","path":path}));
+            }
+            return;
+        }
         let Some(row) = self.transfers.rows.iter_mut().find(|r| {
             r.key == extra[1]
                 && r.request == extra[2]

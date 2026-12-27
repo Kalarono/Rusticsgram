@@ -463,3 +463,53 @@ fn a_retry_never_cancels_the_viewer_that_joined_after_it_started() {
     assert_eq!(list(&mut e)[0]["state"], "done");
     assert!(e.events.iter().any(|e| e["event"] == "media"));
 }
+
+#[test]
+fn logout_during_resend_cleans_rejections_and_rebinds_accepted_uploads_without_display() {
+    for status in ["rejected", "accepted", "delivered", "early"] {
+        let mut e = engine();
+        upload(&mut e, 21, 76);
+        fail(&mut e, &failed(23, 76));
+        let row = list(&mut e)[0].clone();
+        action(&mut e, &row, "retry");
+        let req = e.requests.pop().unwrap();
+        reply(&mut e, &req, failed(23, 76));
+        let resend = e.requests.pop().unwrap();
+        assert_eq!(ty(&resend), "resendMessages");
+        e.update(&json!({"@type":"updateAuthorizationState","authorization_state":{"@type":"authorizationStateLoggingOut"}}));
+        assert!(!e.events.iter().any(|e| e["event"] == "cleanup"));
+        e.events.clear();
+        let mut m = outgoing(26, 76);
+        if status == "delivered" {
+            m["sending_state"] = V::Null;
+        }
+        if status == "early" {
+            sent(&mut e, 26, 76);
+        }
+        let ack = if status == "rejected" {
+            json!({"@type":"error","code":400})
+        } else {
+            json!({"@type":"messages","messages":[m]})
+        };
+        reply(&mut e, &resend, ack.clone());
+        reply(&mut e, &resend, ack);
+        if status == "accepted" {
+            assert!(!e.events.iter().any(|e| e["event"] == "cleanup"));
+            assert!(e.uploads.contains_key(&(77, 26)));
+            sent(&mut e, 26, 76);
+        }
+        assert!(e.uploads.is_empty(), "{status}");
+        assert_eq!(
+            e.events
+                .iter()
+                .filter(|v| v["event"] == "cleanup" && v["path"] == "/private/21.txt")
+                .count(),
+            1,
+            "{status}"
+        );
+        assert!(!e
+            .events
+            .iter()
+            .any(|e| matches!(s(&e["event"]), "transfers" | "media" | "roomDelivery")));
+    }
+}
