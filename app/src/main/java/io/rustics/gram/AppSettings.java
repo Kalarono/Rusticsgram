@@ -52,6 +52,8 @@ final class AppSettings {
         return context.getSharedPreferences("private",Context.MODE_PRIVATE);
     }
 
+    static int selectedSlot(Context context){return preferences(context).getInt("slot",1);}
+
     static String quickReaction(Context context){
         return REACTIONS[reactionIndex(preferences(context))];
     }
