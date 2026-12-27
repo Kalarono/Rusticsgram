@@ -2,8 +2,11 @@ package io.rustics.gram;
 
 import android.app.AlertDialog;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityManager;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.ListView;
 import android.widget.TextView;
 import org.json.JSONArray;
@@ -16,7 +19,9 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowAccessibilityManager;
 import org.robolectric.shadows.ShadowAlertDialog;
 import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.util.ReflectionHelpers;
@@ -128,6 +133,48 @@ public class MessageActionsTest {
     private void tapMessage(int position){
         View row=list.getAdapter().getView(position,null,list);
         list.performItemClick(row,position,list.getItemIdAtPosition(position));
+    }
+
+    private static void point(Ui.Rows rows,int action,float x,float y){
+        MotionEvent event=MotionEvent.obtain(0,20,action,x,y,0);
+        try{rows.captureTap(event);}finally{event.recycle();}
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void accessibilityClickAfterScrollingDoesNotRevealTheSpoilerUnderTheFinger(){
+        ShadowAccessibilityManager manager=Shadow.extract(host.getSystemService(AccessibilityManager.class));
+        manager.setEnabled(true);
+        history(4,new JSONArray().put(obj("id",12,"text","Тайна!","spoiler",true,
+                "entities",new JSONArray().put(obj("offset",0,"length",5,
+                "type",obj("@type","textEntityTypeSpoiler"))))));
+        focusFirstMessage();
+        View row=list.getSelectedView();
+        TextView text=(TextView)find(row,"Тайна!");
+        assertNotNull(text);
+        int[] location=new int[2];
+        text.getLocationOnScreen(location);
+        float x=location[0]+text.getTotalPaddingLeft()+text.getLayout().getLineWidth(0)/2f;
+        float y=location[1]+text.getTotalPaddingTop()+text.getLayout().getLineBottom(0)/2f;
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        Ui.Rows rows=ReflectionHelpers.getField(room,"rows");
+        point(rows,MotionEvent.ACTION_DOWN,x,y-80);
+        point(rows,MotionEvent.ACTION_MOVE,x,y);
+        point(rows,MotionEvent.ACTION_UP,x,y);
+        assertTrue(row.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK,null));
+        assertTrue("Scroll release exposed the spoiler",RichText.hasHiddenText(text));
+        point(rows,MotionEvent.ACTION_DOWN,x,y);
+        point(rows,MotionEvent.ACTION_UP,x,y);
+        assertTrue(row.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK,null));
+        assertTrue("Accessibility click reused a previous tap",RichText.hasHiddenText(text));
+        point(rows,MotionEvent.ACTION_DOWN,x,y);
+        point(rows,MotionEvent.ACTION_CANCEL,x,y);
+        point(rows,MotionEvent.ACTION_UP,x,y);
+        assertTrue(list.performItemClick(row,1,12));
+        assertTrue("Cancelled touch exposed the spoiler",RichText.hasHiddenText(text));
+        point(rows,MotionEvent.ACTION_DOWN,x,y);
+        point(rows,MotionEvent.ACTION_UP,x,y);
+        assertTrue(list.performItemClick(row,1,12));
+        assertFalse("Direct touch should still reveal the spoiler",RichText.hasHiddenText(text));
     }
 
     @Test public void enterLetsTheReaderChooseAVisibleLinkBeforeConfirmingItsAddress(){
