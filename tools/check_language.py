@@ -36,8 +36,17 @@ def locate(xml, label):
 
 
 def wait_for(label):
-    for _ in range(5):
-        result = adb("shell", "uiautomator", "dump", DUMP)
+    for attempt in range(5):
+        try:
+            result = adb("shell", "uiautomator", "dump", DUMP)
+        except subprocess.CalledProcessError as error:
+            # Android 15's uiautomator can crash while a window is changing.
+            # Retry only the read. A failed dump may leave the old XML in place.
+            if error.returncode != 139 or attempt == 4:
+                raise
+            print("uiautomator exited with 139, requesting a fresh hierarchy", flush=True)
+            time.sleep(0.5)
+            continue
         if DUMP in result:
             point = locate(adb("exec-out", "cat", DUMP), label)
             if point:
