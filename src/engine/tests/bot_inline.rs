@@ -141,10 +141,18 @@ fn send_content(e: &mut Engine, index: usize, kind: &str) {
         .any(|r| ty(r) == "sendInlineQueryResultMessage" && r["options"]["only_preview"] == true)
     {
         let req = take(e, "sendInlineQueryResultMessage");
-        let preview = if matches!(kind, "Article" | "Text") {
-            json!({"@type":"messageText","text":{"text":"actual text"}})
-        } else {
-            json!({"@type":format!("message{kind}"),"caption":{"text":"Some caption"}})
+        let preview = match kind {
+            "Article" | "Text" => json!({"@type":"messageText","text":{"text":"actual text"}}),
+            "Contact" => {
+                json!({"@type":"messageContact","contact":{"first_name":"Ada","phone_number":"123"}})
+            }
+            "Location" => {
+                json!({"@type":"messageLocation","location":{"latitude":40.3,"longitude":34.1}})
+            }
+            "Venue" => {
+                json!({"@type":"messageVenue","venue":{"title":"Park","address":"Place","location":{"latitude":40.3,"longitude":34.1}}})
+            }
+            _ => json!({"@type":format!("message{kind}"),"caption":{"text":"Some caption"}}),
         };
         e.update(
             &json!({"@type":"message","chat_id":req["chat_id"],"via_bot_user_id":91,
@@ -1379,4 +1387,72 @@ fn preview_must_be_current_match_the_recipient_and_precede_explicit_consent() {
         e.command(&send);
         no_request(&e);
     }
+}
+
+#[test]
+fn preview_keeps_long_text_caption_hidden_links_and_the_real_media_thumbnail() {
+    for as_text in [true, false] {
+        let mut e = room();
+        results(&mut e);
+        let full = format!("{}\nEND https://example.org/end", "я".repeat(3500));
+        let formatted = json!({"@type":"formattedText","text":full,"entities":[
+            {"offset":0,"length":4,"type":{"@type":"textEntityTypeTextUrl","url":"https://example.org/actual"}}]});
+        let msg = if as_text {
+            json!({"@type":"messageText","text":formatted})
+        } else {
+            json!({"@type":"messagePhoto","photo":{"minithumbnail":{"data":"AQ=="},"sizes":[
+                {"photo":{"local":{"path":"SECRET_FILE"}}}]},"caption":formatted})
+        };
+        let event = preview_at(&mut e, 1, msg);
+        let summary = s(&event["summary"]);
+        assert!(summary.contains(&full));
+        assert!(summary.contains("https://example.org/actual"));
+        assert!(!event.to_string().contains("SECRET_FILE"));
+        assert_eq!(event["media"], !as_text);
+        assert_eq!(s(&event["thumb"]), if as_text { "" } else { "AQ==" });
+        no_request(&e);
+    }
+}
+
+#[test]
+fn a_spoiler_is_flagged_for_explicit_reveal_before_confirmation() {
+    let mut e = room();
+    results(&mut e);
+    let note = "Also review this line";
+    let p = preview_at(
+        &mut e,
+        0,
+        json!({"@type":"messageText","text":{"text":note,
+        "entities":[{"offset":0,"length":4,"type":{"@type":"textEntityTypeSpoiler"}}]}}),
+    );
+    assert_eq!(p["spoiler"], true);
+    assert_eq!(p["summary"], note);
+    no_request(&e);
+}
+
+#[test]
+fn preview_identifies_the_actual_contact_and_the_meeting_point() {
+    let mut e = room();
+    results(&mut e);
+    let contact = preview_at(
+        &mut e,
+        0,
+        json!({"@type":"messageContact","contact":{
+        "first_name":"Ada","last_name":"Lovelace","phone_number":"123456789","vcard":"BEGIN:VCARD"}}),
+    );
+    assert!(s(&contact["summary"]).contains("Ada Lovelace"));
+    assert!(s(&contact["summary"]).contains("123456789"));
+    assert!(s(&contact["summary"]).contains("BEGIN:VCARD"));
+    e.command(&json!({"cmd":"botInlineBack","session":7}));
+    let place = preview_at(
+        &mut e,
+        1,
+        json!({"@type":"messageVenue","venue":{
+        "title":"Park","address":"Meeting point","location":{"latitude":53.2,"longitude":44.1}}}),
+    );
+    for expected in ["Park", "Meeting point", "53.2", "44.1"] {
+        assert!(s(&place["summary"]).contains(expected));
+    }
+    assert_ne!(place["token"], contact["token"]);
+    no_request(&e);
 }

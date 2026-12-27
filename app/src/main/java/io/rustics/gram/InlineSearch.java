@@ -420,30 +420,71 @@ final class InlineSearch {
         waiting(Stage.PREVIEW);
         host.cmd("botInlinePreview","session",session,"page",result.page,"index",result.index);
     }
-    private void confirm(JSONObject event){
+    private static String previewText(String value){
+        StringBuilder out=new StringBuilder();
+        for(int i=0;i<value.length();){
+            int c=value.codePointAt(i);i+=Character.charCount(c);
+            if(c=='\n')out.append('\n');
+            else if(unsafe(c))out.append("[U+").append(Integer.toHexString(c)).append(']');
+            else out.appendCodePoint(c);
+        }
+        return out.toString();
+    }
+    private ScrollView previewView(JSONObject e,String summary){
+        Ui ui=host.ui;
+        ScrollView scroll=new ScrollView(host);scroll.setBackgroundColor(ui.panel);
+        LinearLayout box=new LinearLayout(host);box.setOrientation(LinearLayout.VERTICAL);
+        ui.pad(box,20,12);scroll.addView(box);
+        box.addView(ui.text(identity(),15,ui.ink,false));
+        TextView heading=ui.text(text(R.string.bot_inline_preview),16,ui.ink,true);
+        heading.setPadding(0,ui.dp(16),0,ui.dp(6));box.addView(heading);
+        if(e.optBoolean("media")){
+            Bitmap thumb=thumbnail(e.optString("thumb"));
+            if(thumb!=null){
+                ImageView image=new ImageView(host);image.setImageBitmap(thumb);
+                image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                box.addView(image,new LinearLayout.LayoutParams(-1,ui.dp(104)));
+            }
+            TextView hint=ui.text(text(thumb==null?R.string.bot_inline_no_media:R.string.bot_inline_thumbnail),14,ui.muted,false);
+            hint.setPadding(0,0,0,ui.dp(8));box.addView(hint);
+        }
+        box.addView(ui.text(summary,16,ui.ink,false));
+        TextView info=ui.text(text(R.string.bot_inline_sendDisclosure),14,ui.muted,false);
+        info.setPadding(0,ui.dp(16),0,0);box.addView(info);
+        return scroll;
+    }
+    private void backToResults(Result result){
+        if(stage==Stage.CONFIRM && selected==result && valid()){
+            selected=null;stage=Stage.RESULTS;
+            host.cmd("botInlineBack","session",session);
+            resultsDialog();
+        }
+    }
+    private void confirm(JSONObject event,boolean revealed){
         Result result=selected;
         long token=event.optLong("token");
-        String summary=safe(event.optString("summary"));
+        String summary=previewText(event.optString("summary"));
         if(!matchesResult(event) || !title.equals(event.optString("title")) || result==null
                 || event.optLong("page",-1)!=result.page || event.optInt("index",-1)!=result.index
-                || token<=0 || summary.isEmpty()){
+                || token<=0 || summary.trim().isEmpty()){
             close();toast(R.string.bot_inline_error);return;
         }
         clearTimeout();stage=Stage.CONFIRM;
-        String message=identity()+"\n\n"+text(R.string.bot_inline_preview)+"\n"+summary
-            +"\n\n"+text(R.string.bot_inline_sendDisclosure);
-        show(Dialogs.alert(host).setTitle(R.string.bot_inline_sendTitle).setView(messageView(message))
-            .setNegativeButton(R.string.ui_cancel,(d,w)->{
-                if(stage==Stage.CONFIRM && selected==result && valid()){
-                    selected=null;stage=Stage.RESULTS;
-                    host.cmd("botInlineBack","session",session);
-                    resultsDialog();
-                }
-            }).setPositiveButton(R.string.ui_send,(d,w)->{
-                if(stage!=Stage.CONFIRM || selected!=result || !valid()){close();return;}
-                waiting(Stage.SEND);
-                host.cmd("botInlineSend","session",session,"page",result.page,"index",result.index,"token",token);
-            }));
+        AlertDialog.Builder builder=Dialogs.alert(host).setTitle(R.string.bot_inline_sendTitle)
+            .setNegativeButton(R.string.ui_cancel,(d,w)->backToResults(result));
+        if(event.optBoolean("spoiler") && !revealed){
+            AlertDialog hidden=show(builder.setMessage(R.string.ui_message_with_spoiler)
+                .setNeutralButton(R.string.bot_inline_reveal,(d,w)->{
+                    if(stage==Stage.CONFIRM && selected==result && valid())confirm(event,true);
+                }));
+            hidden.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+            return;
+        }
+        show(builder.setView(previewView(event,summary)).setPositiveButton(R.string.ui_send,(d,w)->{
+            if(stage!=Stage.CONFIRM || selected!=result || !valid()){close();return;}
+            waiting(Stage.SEND);
+            host.cmd("botInlineSend","session",session,"page",result.page,"index",result.index,"token",token);
+        }));
     }
     void event(JSONObject e){
         if(!prepared || !matches(e))return;
@@ -452,7 +493,7 @@ final class InlineSearch {
         if("review".equals(event) && stage==Stage.PREPARE)review(e);
         else if("topics".equals(event) && (stage==Stage.PREPARE || stage==Stage.TOPIC_MORE))topics(e);
         else if("results".equals(event) && (stage==Stage.SEARCH || stage==Stage.MORE))receiveResults(e);
-        else if("preview".equals(event) && stage==Stage.PREVIEW)confirm(e);
+        else if("preview".equals(event) && stage==Stage.PREVIEW)confirm(e,false);
         else if("sent".equals(event) && stage==Stage.SEND){close();toast(R.string.bot_inline_sent);}
         else if("error".equals(event)){
             String message=safe(e.optString("text"));close();

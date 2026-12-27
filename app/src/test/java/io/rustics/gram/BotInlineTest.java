@@ -238,6 +238,27 @@ public class BotInlineTest {
         assertFalse(host.commands.contains("botInlineSend"));
     }
 
+    @Test public void actualPreviewKeepsNewlinesAndHidesSpoilersUntilRevealed() throws Exception {
+        long session=startSearch();
+        host.onEvent(results(session,1,false,"Picture"));
+        ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,0,0);
+        ShadowLooper.idleMainLooper();
+        String full=new String(new char[3200]).replace('\0','x')+"\nLast line: https://example.org/end";
+        host.onEvent(response(session,"preview").put("page",1).put("index",0).put("token",72)
+            .put("summary",full).put("spoiler",true).put("media",true));
+        AlertDialog confirm=ShadowAlertDialog.getLatestAlertDialog();
+        View decor=confirm.getWindow().getDecorView();
+        assertFalse(containsText(decor,"https://example.org/end"));
+        assertFalse(confirm.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
+        confirm.getButton(AlertDialog.BUTTON_NEUTRAL).performClick();
+        ShadowLooper.idleMainLooper();
+        confirm=ShadowAlertDialog.getLatestAlertDialog();
+        decor=confirm.getWindow().getDecorView();
+        assertTrue(containsText(decor,full));
+        assertTrue(confirm.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
+        assertFalse(host.commands.contains("botInlineSend"));
+    }
+
     @Test public void waitingForDeliveryDoesNotOfferToRecallTheMessage(){
         long session=startSearch();
         host.onEvent(results(session,1,false,"First"));
