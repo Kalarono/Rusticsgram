@@ -5,6 +5,7 @@ pub(crate) mod albums;
 mod auto_download;
 mod cache;
 pub(crate) mod cards;
+mod chat_alerts;
 mod chat_pins;
 mod chat_search;
 mod comments;
@@ -28,6 +29,7 @@ pub(crate) mod polls;
 mod privacy;
 mod profile;
 mod proxy_list;
+mod quick_actions;
 mod recipients;
 mod reply_keyboard;
 mod saved;
@@ -80,6 +82,7 @@ pub struct Engine {
     params: V,
     foreground: bool,
     alerts: bool,
+    quick: quick_actions::QuickActions,
     // TDLib has separate subscriptions for Simple Push and Web Push.
     pending_push: [Option<V>; 2],
     inbox_started: bool,
@@ -119,6 +122,7 @@ pub struct Engine {
     community: community::Community,
     community_serial: u64,
     history: History,
+    chat_alerts: chat_alerts::ChatAlerts,
     chat_search: chat_search::ChatSearch,
     last_attachment: u64,
     attachment_sends: std::collections::HashSet<u64>,
@@ -182,6 +186,7 @@ impl Engine {
             params,
             foreground: c["background"] != true,
             alerts: c["alerts"] == true,
+            quick: quick_actions::QuickActions::new(c["actions"] == true),
             recovering: array(&c["pending"])
                 .iter()
                 .filter_map(|row| {
@@ -255,6 +260,7 @@ impl Engine {
         );
     }
     fn clear_transient_views(&mut self) {
+        self.clear_quick_actions();
         self.forget_forum_account();
         self.selection = None;
         self.clear_panels();
@@ -267,6 +273,7 @@ impl Engine {
         self.pending_pins.clear();
     }
     fn clear_panels(&mut self) {
+        self.clear_chat_alerts();
         self.clear_message_links();
         self.clear_saved();
         self.clear_own_profile();
@@ -803,6 +810,7 @@ impl Engine {
             "recipientsSearch" if self.foreground => self.recipients_search(c),
             "recipientsClose" => self.recipients_close(n(&c["session"])),
             "globalSearch" | "globalMore" | "globalOpen" | "globalClose" => self.global_command(c),
+            "chatAlerts" => self.chat_alerts_command(c),
             "chatSearch" | "chatSearchStep" | "chatSearchClose" => self.chat_search_command(c),
             "sharedMedia" | "sharedMediaNext" | "sharedMediaJump" | "sharedMediaClose" => self.shared_media_command(c),
             "scheduledList" | "cancelScheduled" | "reschedule" => self.scheduled_command(c),
@@ -829,6 +837,7 @@ impl Engine {
                 }
                 self.foreground = c["active"]==true;
                 if self.foreground {
+                    self.clear_quick_actions();
                     self.resume_unread();
                     self.refresh_missing_topic_counts();
                 } else { self.pause_unread(); }
@@ -864,9 +873,12 @@ impl Engine {
                 if self.auth=="Ready" && !self.foreground {self.online();}
             },
             "album" => self.send_album(c),
+            "quickAction" => self.quick_action(c),
             _ if self.auth!="Ready" => self.reject_send(c),
             "alerts" => {
                 self.alerts=c["enabled"]==true;
+                self.clear_quick_actions();
+                self.quick.enabled=c["actions"]==true;
                 self.configure_alerts();
             }
             "push" if value.is_empty() || value.starts_with("https://") => {

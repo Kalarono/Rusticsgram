@@ -21,6 +21,17 @@ final class Native {
         default boolean retryUpload(JSONObject event, File file) { return false; }
     }
     private static Native instance;
+    static boolean receiveAlert(android.content.Intent intent,Runnable done) {
+        Native client=instance;
+        if(client==null || client.listener!=null || !client.readyForPush(client.slot)
+                || !client.alertsEnabled() || client.profile==null || client.profile.optLong("id")<=0)return false;
+        JSONObject command=client.alerts.command(intent,client.slot);
+        if(command==null)return false;
+        client.alerts.watch(command,done,client.main);
+        client.submit(command);
+        client.idleLater(15000);
+        return true;
+    }
     static Native get(Context context) {
         if (instance == null) instance = new Native(context.getApplicationContext());
         return instance;
@@ -125,7 +136,7 @@ final class Native {
     void enableAlerts(boolean enabled){
         prefs.edit().putBoolean("alerts",enabled).apply();
         if(!enabled)alerts.clear();
-        submit(obj("cmd","alerts","enabled",enabled));
+        submit(obj("cmd","alerts","enabled",enabled,"actions",AlertCommand.mode(app,slot)==AlertCommand.ACTIONS));
     }
     void attach(Listener target) {
         main.removeCallbacks(idle);
@@ -179,6 +190,10 @@ final class Native {
     void change(int selected, boolean logout) {
         if (switching) return;
         MusicService.stopAll();
+        if(logout){
+            VoicePlaybackPositions.clear(app,slot);
+            prefs.edit().remove("notificationMode."+slot).apply();
+        }
         if(logout)Push.disconnect(app);
         else Push.pauseForProfile(app);
         Portrait.reset();
@@ -243,6 +258,10 @@ final class Native {
             }
             return;
         }
+        if(type.equals("quickResult")){
+            alerts.finish(e);
+            return;
+        }
         if(type.equals("alert")){
             if(started && !switching && listener==null && alertsEnabled())alerts.update(e);
             return;
@@ -284,6 +303,8 @@ final class Native {
                 idleLater(15000);
             }
             if("WaitPhoneNumber".equals(e.optString("stage")) || "LoggingOut".equals(e.optString("stage"))){
+                prefs.edit().remove("notificationMode."+slot).apply();
+                VoicePlaybackPositions.clear(app,slot);
                 Push.signedOut(app);
                 AutoDownload.clear(app,slot);
                 Delivery.stop(app);
@@ -361,6 +382,7 @@ final class Native {
                     input = vault.account(account);
                     input.put("background",background);
                     input.put("alerts",alertsEnabled());
+                    input.put("actions",AlertCommand.mode(app,account)==AlertCommand.ACTIONS);
                     input.put("pending",UploadFile.recover(app,account,coldStart));
                     coldStart=false;
                     active = true;

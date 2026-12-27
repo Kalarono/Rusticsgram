@@ -1,0 +1,8 @@
+<resources>
+    <string name="voice_playback_title">Voice message</string>
+    <string name="voice_playback_speed">Playback speed</string>
+    <string name="voice_playback_speed_unavailable">Could not change playback speed</string>
+    <string name="voice_playback_rewind">Back 10 seconds</string>
+    <string name="voice_playback_forward">Forward 10 seconds</string>
+    <string name="voice_playback_speed_value">Speed: %1$s×</string>
+</resources>

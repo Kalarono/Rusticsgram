@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="alert_action_mode">Lock screen and quick actions</string>
+    <string name="alert_action_generic">Only “New message”, no actions</string>
+    <string name="alert_action_hide">Hide notifications on the lock screen</string>
+    <string name="alert_action_actions">Chat name and actions after unlocking</string>
+    <string name="alert_action_details">The chat name will appear in notifications after unlocking. You can mark the message as read or reply. Actions are unavailable for secret chats and hidden notifications. Quick reply requires Android 7 or later.</string>
+    <string name="alert_action_read">Mark as read</string>
+    <string name="alert_action_reply">Reply</string>
+    <string name="alert_action_failed">Check the chat. The notification action was not confirmed.</string>
+</resources>

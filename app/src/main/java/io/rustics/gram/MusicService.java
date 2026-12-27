@@ -3,6 +3,7 @@ package io.rustics.gram;
 import android.app.Service;
 import android.content.Intent;
 import android.media.MediaPlayer;
+import android.media.PlaybackParams;
 import android.media.session.PlaybackState;
 import android.os.Build;
 import android.os.Handler;
@@ -32,6 +33,17 @@ public class MusicService extends Service {
     private int epoch,index;
     private long session,token;
     private boolean loading,wantsPlay,shown;
+    private boolean voice,completed,resumeSeek;
+    private float speed=1f;
+    private long owner,chat,loadedMessage;
+    private VoicePlaybackPositions voicePositions;
+    private final Runnable rememberVoice=new Runnable(){
+        @Override public void run(){
+            if(active!=MusicService.this || !voice || !wantsPlay || loading)return;
+            saveVoicePosition();
+            main.postDelayed(this,5000);
+        }
+    };
     private final Runnable timeout=this::stop;
 
     static MusicService current(){return active;}
@@ -65,7 +77,7 @@ public class MusicService extends Service {
                         if(i<index)index--;
                     }
                 }
-                pending=obj("tracks",tracks,"index",index,"session",session);
+                try{pending.put("index",index);}catch(org.json.JSONException impossible){throw new IllegalStateException(impossible);}
             }
             return;
         }
@@ -125,6 +137,8 @@ public class MusicService extends Service {
         client=Native.get(this);
     }
 
+    VoicePlaybackPositions createVoicePositions(int slot){return new VoicePlaybackPositions(this,slot);}
+
     @Override public int onStartCommand(Intent intent,int flags,int startId){
         long id=intent==null ? 0 : intent.getLongExtra("session",0);
         String action=intent==null ? "" : intent.getAction();
@@ -151,9 +165,15 @@ public class MusicService extends Service {
     }
 
     private void begin(JSONObject queue){
+        releaseAudio();
         if(controls!=null){controls.close();controls=null;}
         epoch=client.epoch();
         session=queue.optLong("session");
+        voice="voice".equals(queue.optString("mode"));
+        owner=queue.optLong("owner");
+        chat=queue.optLong("chat");
+        if(voice && voicePositions==null)voicePositions=createVoicePositions(client.slot());
+        speed=voice?voicePositions.speed(owner):1f;
         token=0;
         tracks.clear();
         JSONArray items=queue.optJSONArray("tracks");
@@ -174,10 +194,30 @@ public class MusicService extends Service {
     int size(){return tracks.size();}
     JSONObject track(int i){return tracks.get(i);}
     static String title(JSONObject track){
+        if("voice".equals(track.optString("kind")))return Texts.get(R.string.voice_playback_title);
         String title=track.optString("title");
         return title.isEmpty()?Texts.get(R.string.ui_audio):title;
     }
     boolean wantsPlay(){return wantsPlay;}
+    boolean voice(){return voice;}
+    float speed(){return speed;}
+    void cycleSpeed(){
+        if(active!=this || !voice)return;
+        float next=speed==1f?1.5f:speed==1.5f?2f:speed==2f?0.5f:1f;
+        if(audio!=null && !loading && wantsPlay && !applySpeed(next))return;
+        speed=next;
+        voicePositions.speed(owner,speed);
+        publish();
+    }
+    private boolean applySpeed(float value){
+        try{
+            audio.setPlaybackParams(new PlaybackParams().setSpeed(value));
+            return true;
+        }catch(RuntimeException unavailable){
+            client.notice(Texts.get(R.string.voice_playback_speed_unavailable));
+            return false;
+        }
+    }
     boolean loading(){return loading;}
     String caption(){return caption;}
     int duration(){return duration;}
@@ -196,6 +236,8 @@ public class MusicService extends Service {
         if(active!=this || i<0 || i>=tracks.size())return;
         releaseAudio();
         index=i;
+        loadedMessage=track(i).optLong("id");
+        completed=false;
         loading=wantsPlay=true;
         main.removeCallbacks(timeout);
         main.postDelayed(timeout,120000);
@@ -214,16 +256,35 @@ public class MusicService extends Service {
             audio.setAudioAttributes(focus.attributes);
             audio.setOnPreparedListener(mp->{
                 if(mp!=audio)return;
-                loading=false;
                 duration=mp.getDuration();
+                if(voice){
+                    int saved=voicePositions.get(owner,chat,loadedMessage);
+                    if(saved>0 && saved<duration){
+                        resumeSeek=true;
+                        try{mp.seekTo(saved);}catch(RuntimeException error){fail();}
+                        return;
+                    }
+                }
+                loading=false;
                 play(wantsPlay);
             });
             audio.setOnCompletionListener(mp->{
                 if(mp!=audio)return;
+                if(voice){
+                    completed=true;
+                    voicePositions.save(owner,chat,loadedMessage,0);
+                }
                 if(index+1<tracks.size())select(index+1);
                 else stop();
             });
-            audio.setOnSeekCompleteListener(mp->{if(mp==audio)publish();});
+            audio.setOnSeekCompleteListener(mp->{
+                if(mp!=audio)return;
+                if(resumeSeek){
+                    resumeSeek=false;
+                    loading=false;
+                    play(wantsPlay);
+                }else{saveVoicePosition();publish();}
+            });
             audio.setOnErrorListener((mp,what,extra)->{if(mp==audio)fail();return true;});
             audio.setDataSource(file.getAbsolutePath());
             audio.prepareAsync();
@@ -236,6 +297,8 @@ public class MusicService extends Service {
     }
 
     private void releaseAudio(){
+        main.removeCallbacks(rememberVoice);
+        saveVoicePosition();
         if(focus!=null)focus.release();
         if(audio!=null){
             MediaPlayer old=audio;
@@ -245,6 +308,14 @@ public class MusicService extends Service {
         duration=0;
         shown=false;
         caption="";
+        loadedMessage=0;
+        resumeSeek=false;
+    }
+
+    private void saveVoicePosition(){
+        if(!voice || completed || audio==null || loading || duration<=0)return;
+        int position=position();
+        voicePositions.save(owner,chat,loadedMessage,position>=duration-1000 ? 0 : position);
     }
 
     void play(boolean play){
@@ -268,12 +339,22 @@ public class MusicService extends Service {
                 }
                 if(wantsPlay){
                     audio.start();
+                    if(voice && speed!=1f && !applySpeed(speed)){
+                        speed=1f;
+                        voicePositions.speed(owner,speed);
+                    }
+                    if(voice){
+                        main.removeCallbacks(rememberVoice);
+                        main.postDelayed(rememberVoice,5000);
+                    }
                     if(!shown){
                         shown=true;
                         send(obj("cmd","musicShown","session",session,"token",token));
                     }
                 }else{
+                    main.removeCallbacks(rememberVoice);
                     if(audio.isPlaying())audio.pause();
+                    saveVoicePosition();
                     main.postDelayed(timeout,600000);
                 }
             }catch(RuntimeException error){fail();return;}

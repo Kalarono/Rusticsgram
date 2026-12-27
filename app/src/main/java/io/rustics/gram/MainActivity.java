@@ -28,6 +28,7 @@ public class MainActivity extends Activity implements Native.Listener {
     final OwnProfile ownProfile=new OwnProfile(this);
     final Saved saved=new Saved(this);
     final MessageLinks messageLinks=new MessageLinks(this);
+    final ChatAlerts chatAlerts=new ChatAlerts(this);
     private String incomingMessage;
     private int incomingSlot,incomingEpoch;
     private long incomingUser;
@@ -220,6 +221,7 @@ public class MainActivity extends Activity implements Native.Listener {
         incomingMessage=null;
         if(signIn!=null)signIn.close();
         ownProfile.pause();
+        chatAlerts.close();
         saved.close();
         messageLinks.close();
         devices.close();
@@ -252,6 +254,7 @@ public class MainActivity extends Activity implements Native.Listener {
         super.onDestroy();
     }
     private void closeAccountSettings(){
+        chatAlerts.close();
         saved.close();
         messageLinks.close();
         devices.close();
@@ -606,9 +609,15 @@ public class MainActivity extends Activity implements Native.Listener {
         String mode=Delivery.direct(this)?Texts.get(R.string.ui_direct_connection):client.alertsEnabled()?Texts.get(R.string.ui_while_the_app_is_running):Texts.get(R.string.ui_disabled);
         String state=Push.statusText(this,mode);
         if(Delivery.direct(this) && !mode.equals(state))state+=Texts.get(R.string.ui_direct_delivery_active);
-        String[] options={Texts.get(R.string.ui_direct_connection),Texts.get(R.string.ui_unifiedpush_other_providers),Texts.get(R.string.ui_android_settings),Texts.get(R.string.ui_disable),"microG / Google Play"};
+        String[] options={Texts.get(R.string.ui_direct_connection),Texts.get(R.string.ui_unifiedpush_other_providers),Texts.get(R.string.ui_android_settings),Texts.get(R.string.ui_disable),"microG / Google Play",Texts.get(R.string.alert_action_mode)};
+        long owner=currentUser;
+        int slot=client.slot(),epoch=client.epoch();
         if(Push.legacy(this))state+=Texts.get(R.string.ui_legacy_gcompat_up_method);
         new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_notifications)+state).setItems(options,(dialog,i)->{
+            if(i==5){
+                if(owner>0 && owner==currentUser && connectionScope(slot,epoch))AlertCommand.chooseMode(this);
+                return;
+            }
             if(i==4){
                 if(!Push.hasGoogleServices(this)){
                     new AlertDialog.Builder(this).setTitle(Texts.get(R.string.ui_cloud_delivery_unavailable))
@@ -1118,6 +1127,7 @@ public class MainActivity extends Activity implements Native.Listener {
             case "devices":devices.event(e);break;
             case "saved":saved.event(e);break;
             case "messageLink":messageLinks.event(e);break;
+            case "chatAlerts":chatAlerts.event(e);break;
             case "privacy":privacy.event(e);break;
             case "ownProfile":ownProfile.event(e);break;
             case "cache":case "cacheError":cache.render(e);break;

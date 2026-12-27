@@ -302,6 +302,7 @@ final class Conversation {
         SCHEDULED(R.string.ui_scheduled_messages),
         START_SECRET(R.string.ui_start_secret_chat),
         SEARCH(R.string.ui_search_chat),
+        ALERTS(R.string.chat_alerts_title),
         SHARED_MEDIA(R.string.ui_shared_media),
         PINNED_MESSAGES(R.string.ui_pinned_messages),
         COMMENTS(R.string.ui_comments),
@@ -332,17 +333,19 @@ final class Conversation {
         if(row.optBoolean("ad") || MessageCards.open(host,this,row) || Polls.open(host,this,row))return;
         JSONObject media=row.optJSONObject("media");
         if(media!=null)host.cmd("media","id",row.optLong("id"),"chat",id,"generation",generation,
-                "playlist","audio".equals(media.optString("kind")));
+                "playlist",!secret && !protectedContent && ("audio".equals(media.optString("kind"))
+                        || "voice".equals(media.optString("kind"))));
     }
 
     private void chatMenu(){
-        Action[] actions=user>0?new Action[]{Action.SCHEDULED,Action.START_SECRET,Action.SEARCH,Action.SHARED_MEDIA,Action.PINNED_MESSAGES}
-            :new Action[]{Action.SCHEDULED,Action.SEARCH,Action.SHARED_MEDIA,Action.PINNED_MESSAGES};
+        Action[] actions=user>0?new Action[]{Action.SCHEDULED,Action.START_SECRET,Action.SEARCH,Action.SHARED_MEDIA,Action.PINNED_MESSAGES,Action.ALERTS}
+            :new Action[]{Action.SCHEDULED,Action.SEARCH,Action.SHARED_MEDIA,Action.PINNED_MESSAGES,Action.ALERTS};
         new AlertDialog.Builder(host).setItems(titles(actions),(dialog,index)->{
             if(!host.showsConversation(this))return;
             switch(actions[index]){
                 case SCHEDULED:scheduled.open(generation);break;
                 case SEARCH:openChatSearch();break;
+                case ALERTS:host.chatAlerts.show(this);break;
                 case SHARED_MEDIA:openSharedMedia(false);break;
                 case PINNED_MESSAGES:openSharedMedia(true);break;
                 case START_SECRET:
@@ -924,6 +927,7 @@ final class Conversation {
     }
 
     void pause(){
+        host.chatAlerts.close();
         closeSendReview();
         savePosition();
         saveDraft();

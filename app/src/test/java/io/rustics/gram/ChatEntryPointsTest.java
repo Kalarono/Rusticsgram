@@ -26,10 +26,11 @@ import static org.junit.Assert.*;
 @Config(sdk=34)
 public class ChatEntryPointsTest {
     public static class Host extends ScreenTest.OfflineActivity {
-        JSONObject savedCommand,linkCommand;
+        JSONObject savedCommand,linkCommand,mediaCommand;
         @Override void cmd(String cmd,Object... fields){
             if(cmd.equals("saved"))savedCommand=obj(fields);
             else if(cmd.equals("messageLink"))linkCommand=obj(fields);
+            else if(cmd.equals("media"))mediaCommand=obj(fields);
             else super.cmd(cmd,fields);
         }
     }
@@ -80,6 +81,22 @@ public class ChatEntryPointsTest {
         View row=list.getAdapter().getView(1,null,list);
         assertTrue(list.getOnItemLongClickListener().onItemLongClick(list,row,1,88));
         return ShadowAlertDialog.getLatestAlertDialog();
+    }
+
+    @Test public void ordinaryVoiceNotesStartTheQueueWhileRestrictedOnesStayInTheViewer(){
+        for(boolean protect:new boolean[]{false,true}){
+            host.mediaCommand=null;
+            host.onEvent(obj("event","history","generation",7,"chat",obj("id",protect?78:77,
+                    "title","Group","protected",protect),"items",new JSONArray().put(obj("id",88,
+                    "text","Voice","media",obj("kind","voice","file",42)))));
+            ListView list=timeline(host.getWindow().getDecorView());
+            int pos=list.getHeaderViewsCount();
+            list.performItemClick(list.getAdapter().getView(pos,null,list),pos,list.getItemIdAtPosition(pos));
+            assertNotNull(host.mediaCommand);
+            assertEquals(!protect,host.mediaCommand.optBoolean("playlist"));
+            assertEquals(88,host.mediaCommand.optLong("id"));
+            assertEquals(7,host.mediaCommand.optLong("generation"));
+        }
     }
 
     @Test public void copyLinkIsOfferedOnlyForEligibleMessagesAndAsksForPermission(){

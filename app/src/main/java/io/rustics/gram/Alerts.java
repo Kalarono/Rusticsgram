@@ -27,6 +27,7 @@ public final class Alerts {
     private final Context context;
     private final NotificationManager manager;
     private final LinkedHashMap<Integer, Boolean> groups = new LinkedHashMap<>();
+    private final LinkedHashMap<Integer, AlertCommand.Target> targets = new LinkedHashMap<>();
     private final LinkedHashMap<Integer, LinkedHashSet<Integer>> groupIds = new LinkedHashMap<>();
     private final LinkedHashSet<Integer> seen = new LinkedHashSet<>();
     private int slot;
@@ -61,6 +62,7 @@ public final class Alerts {
         channelsCreated = true;
     }
     private void remove(int group) {
+        forget(group);
         groups.remove(group);
         groupIds.remove(group);
         if (manager != null) manager.cancel(tag(group), ID);
@@ -94,6 +96,7 @@ public final class Alerts {
         selectSlot();
         int group = event.optInt("group");
         int count = event.optInt("count");
+        if (event.optBoolean("revoke") && targets.containsKey(group)) remove(group);
         if (count <= 0) { remove(group); return; }
         boolean added = event.optBoolean("added");
         if (!added) return;
@@ -145,6 +148,7 @@ public final class Alerts {
             builder.addExtras(extras);
             builder.setSmallIcon(R.drawable.ic_notify).setContentTitle(title)
                     .setContentIntent(content).setAutoCancel(true).setShowWhen(false);
+            decorate(builder, group, event.optJSONObject("target"));
             if (Build.VERSION.SDK_INT < 26 && !silent)
                 builder.setDefaults(Notification.DEFAULT_SOUND);
             manager.notify(tag(group), ID, builder.build());
@@ -164,6 +168,59 @@ public final class Alerts {
         }
     }
 
+    private void forget(int group) {
+        AlertCommand.Target old=targets.remove(group);
+        if(old!=null)old.complete();
+    }
+
+    private void decorate(Notification.Builder builder, int group, JSONObject target) {
+        forget(group);
+        int mode = AlertCommand.mode(context, slot);
+        if (mode == AlertCommand.GENERIC) return;
+        builder.setVisibility(Notification.VISIBILITY_SECRET).setLocalOnly(true);
+        if (mode != AlertCommand.ACTIONS || target == null || target.optLong("ticket") <= 0) return;
+        String title = target.optString("title").replaceAll("[\\p{Cc}\\p{Cf}]", " ").trim();
+        if (title.isEmpty()) return;
+        AlertCommand.Target item = new AlertCommand.Target(target.optLong("ticket"),target.optBoolean("reply"));
+        targets.put(group, item);
+        builder.setContentTitle(title).addAction(item.button(context, false));
+        if (item.canReply) builder.addAction(item.button(context, true));
+        if (Build.VERSION.SDK_INT >= 29) builder.setAllowSystemGeneratedContextualActions(false);
+    }
+
+    JSONObject command(Intent intent,int account) {
+        if (intent==null || slot!=account || !allowed() || AlertCommand.mode(context,slot)!=AlertCommand.ACTIONS
+                || Push.prefs(context).getInt("slot",1)!=slot || !AlertCommand.unlocked(context)) return null;
+        for (StatusBarNotification item : manager.getActiveNotifications()) {
+            Integer group=ownGroup(item);
+            if(group==null)continue;
+            AlertCommand.Target target=targets.get(group);
+            if(target!=null && target.address.equals(intent.getData()))return target.command(intent,group);
+        }
+        return null;
+    }
+
+    void watch(JSONObject cmd, Runnable done, android.os.Handler handler) {
+        int group=cmd.optInt("group");
+        AlertCommand.Target t=targets.get(group);
+        Runnable timeout=()->{
+            if(targets.get(group)==t) {
+                remove(group);
+                AlertCommand.failed(context);
+            }
+        };
+        t.finish=()->{handler.removeCallbacks(timeout);done.run();};
+        handler.postDelayed(timeout,8000);
+    }
+
+    void finish(JSONObject event) {
+        int group=event.optInt("group");
+        AlertCommand.Target t=targets.get(group);
+        if(t==null || t.ticket!=event.optLong("ticket"))return;
+        remove(group);
+        if(t.used && !event.optBoolean("ok"))AlertCommand.failed(context);
+    }
+
     public void clear() {
         if (manager != null) {
             for (StatusBarNotification item : manager.getActiveNotifications()) {
@@ -172,6 +229,8 @@ public final class Alerts {
             }
         }
         groups.clear();
+        for(AlertCommand.Target t:targets.values())t.complete();
+        targets.clear();
         groupIds.clear();
         seen.clear();
         slot = 0;

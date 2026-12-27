@@ -1,5 +1,12 @@
 package io.rustics.gram;
 
+import android.app.AlertDialog;
+import android.widget.ListView;
+import org.robolectric.Robolectric;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.shadows.ShadowLooper;
 import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONObject;
@@ -38,6 +45,45 @@ public class AccountBoundaryTest {
     private void receive(JSONObject message){
         ReflectionHelpers.callInstanceMethod(client,"deliver",from(JSONObject.class,message),
             from(int.class,client.epoch()));
+    }
+
+    private static int option(AlertDialog dialog,String label){
+        ListView choices=dialog.getListView();
+        for(int i=0;i<choices.getCount();i++)if(label.equals(choices.getItemAtPosition(i)))return i;
+        return -1;
+    }
+    private AlertDialog notificationMode(MainActivity host){
+        host.toggleAlerts();
+        AlertDialog choices=ShadowAlertDialog.getLatestAlertDialog();
+        int index=option(choices,Texts.get(R.string.alert_action_mode));
+        assertTrue("No privacy option",index>=0);
+        Shadow.<ShadowAlertDialog>extract(choices).clickOnItem(index);
+        return ShadowAlertDialog.getLatestAlertDialog();
+    }
+
+    @Test public void notificationActionsRequireExplicitConsentFromTheActiveAccount(){
+        ActivityController<ScreenTest.OfflineActivity> controller=Robolectric.buildActivity(ScreenTest.OfflineActivity.class).setup();
+        try {
+            MainActivity host=controller.get();
+            host.onEvent(obj("event","auth","stage","Ready"));
+            host.onEvent(obj("event","me","id",123,"name","Me"));
+            AlertDialog modes=notificationMode(host);
+            assertEquals(0,modes.getListView().getCheckedItemPosition());
+            Shadow.<ShadowAlertDialog>extract(modes).clickOnItem(2);
+            AlertDialog confirm=ShadowAlertDialog.getLatestAlertDialog();
+            assertNotSame(modes,confirm);
+            host.onEvent(obj("event","me","id",456,"name","New"));
+            confirm.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            ShadowLooper.idleMainLooper();
+            modes=notificationMode(host);
+            assertEquals(0,modes.getListView().getCheckedItemPosition());
+            Shadow.<ShadowAlertDialog>extract(modes).clickOnItem(2);
+            ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            ShadowLooper.idleMainLooper();
+            assertEquals(2,notificationMode(host).getListView().getCheckedItemPosition());
+        } finally {
+            controller.pause().stop().destroy();
+        }
     }
 
     @Test public void aDetachedReceiptIsNeverReplayedIntoTheSelectedAccount(){

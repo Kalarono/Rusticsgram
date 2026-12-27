@@ -20,6 +20,7 @@
     <application android:name=".RusticsApp" android:allowBackup="false" android:fullBackupContent="false"
         android:label="Rusticsgram" android:theme="@style/AppTheme" android:icon="@mipmap/ic_launcher"
         android:usesCleartextTraffic="false" android:supportsRtl="true">
+        <receiver android:name=".AlertCommand" android:exported="false"/>
         <service android:name=".MusicService" android:exported="false" android:foregroundServiceType="mediaPlayback"/>
         <service android:name=".Delivery" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"

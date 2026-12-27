@@ -1,0 +1,18 @@
+<resources>
+    <string name="chat_alerts_title">Уведомления чата</string>
+    <string name="chat_alerts_topic_title">Уведомления темы</string>
+    <string name="chat_alerts_loading">Загрузка…</string>
+    <string name="chat_alerts_error">Не удалось загрузить или изменить настройки уведомлений.</string>
+    <string name="chat_alerts_retry">Повторить</string>
+    <string name="chat_alerts_saved">Настройки уведомлений сохранены</string>
+    <string name="chat_alerts_mute">Уведомления</string>
+    <string name="chat_alerts_preview">Предпросмотр сообщений</string>
+    <string name="chat_alerts_default">По умолчанию</string>
+    <string name="chat_alerts_muted">Отключены</string>
+    <string name="chat_alerts_enabled">Включены</string>
+    <string name="chat_alerts_hour">Отключить на час</string>
+    <string name="chat_alerts_day">Отключить на сутки</string>
+    <string name="chat_alerts_remaining">Осталось</string>
+    <string name="chat_alerts_show">Разрешить</string>
+    <string name="chat_alerts_hide">Скрыть</string>
+</resources>

@@ -16,6 +16,7 @@ enum Stage {
 pub(super) struct Music {
     session: u64,
     chat: i64,
+    voice: bool,
     files: HashMap<i64, i64>,
     token: u64,
     current: i64,
@@ -45,10 +46,12 @@ fn caption(content: &V) -> String {
     }
 }
 
-fn playable(row: &V) -> bool {
-    row["media"]["kind"] == "audio"
-        && row["backgroundAudio"] == true
-        && row["ephemeral"] != true
+fn playable(row: &V, voice: bool) -> bool {
+    (if voice {
+        row["media"]["kind"] == "voice"
+    } else {
+        row["media"]["kind"] == "audio" && row["backgroundAudio"] == true
+    }) && row["ephemeral"] != true
         && row["timed"] != true
         && row["pending"] != true
         && n(&row["media"]["file"]) > 0
@@ -75,20 +78,32 @@ impl Engine {
     }
 
     pub(super) fn start_music(&mut self, message: i64) -> bool {
-        if !self.export_allowed() || !self.history.rows.get(&message).is_some_and(playable) {
+        let voice = self
+            .history
+            .rows
+            .get(&message)
+            .is_some_and(|row| row["media"]["kind"] == "voice");
+        if !self.export_allowed()
+            || !self
+                .history
+                .rows
+                .get(&message)
+                .is_some_and(|row| playable(row, voice))
+        {
             return false;
         }
         // Only snapshot the permitted file identities across navigation.
         self.cancel_music_load();
         self.music.session += 1;
         self.music.chat = self.chat;
+        self.music.voice = voice;
         self.music.current = message;
         self.music.token = 0;
         self.music.files.clear();
         let mut tracks = Vec::new();
         let mut index = 0;
         for (&id, row) in &self.history.rows {
-            if !playable(row) {
+            if !playable(row, voice) {
                 continue;
             }
             if id == message {
@@ -98,12 +113,14 @@ impl Engine {
             self.music.files.insert(id, n(&media["file"]));
             // An empty title needs a label in the current UI language at display time.
             tracks.push(
-                json!({"id":id,"title":s(&media["title"]),"performer":s(&media["performer"])}),
+                json!({"id":id,"title":s(&media["title"]),"performer":s(&media["performer"]),
+                    "kind":if voice {"voice"} else {"audio"}}),
             );
         }
         self.events.push(
             json!({"event":"musicQueue","chat":self.chat,"generation":self.generation,
-            "session":self.music.session,"index":index,"tracks":tracks}),
+            "session":self.music.session,"index":index,"tracks":tracks,
+            "mode":if voice {"voice"} else {"audio"},"owner":self.me}),
         );
         true
     }
@@ -175,9 +192,12 @@ impl Engine {
                 let id = n(&u["message_id"]);
                 let content = &u["new_content"];
                 if self.music.files.get(&id).is_some_and(|&file| {
-                    ty(content) != "messageAudio"
-                        || content["audio"]["audio"]["id"] != file
-                        || content["is_secret"] == true
+                    let (kind, actual) = if self.music.voice {
+                        ("messageVoiceNote", &content["voice_note"]["voice"]["id"])
+                    } else {
+                        ("messageAudio", &content["audio"]["audio"]["id"])
+                    };
+                    ty(content) != kind || *actual != file || content["is_secret"] == true
                 }) {
                     removed.push(id);
                 } else if id == self.music.current {
@@ -225,7 +245,11 @@ impl Engine {
         };
         if extra[0] == "musicCheck" && self.music.stage == Stage::Checking {
             let content = &u["content"];
-            let audio = &content["audio"]["audio"];
+            let audio = if self.music.voice {
+                &content["voice_note"]["voice"]
+            } else {
+                &content["audio"]["audio"]
+            };
             if ty(u) == "message"
                 && u["chat_id"] == self.music.chat
                 && u["id"] == self.music.current
@@ -233,7 +257,14 @@ impl Engine {
                 && u["self_destruct_type"].is_null()
                 && u["ephemeral_content"].is_null()
                 && u["sending_state"].is_null()
-                && ty(content) == "messageAudio"
+                && u["self_destruct_in"].as_f64().unwrap_or_default() <= 0.0
+                && (!self.music.voice || u["auto_delete_in"].as_f64().unwrap_or_default() <= 0.0)
+                && ty(content)
+                    == if self.music.voice {
+                        "messageVoiceNote"
+                    } else {
+                        "messageAudio"
+                    }
                 && content["is_secret"] != true
                 && audio["id"] == file
                 && n(&audio["size"]).max(n(&audio["expected_size"])) <= LIMIT
@@ -273,6 +304,114 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn voice(id: i64) -> V {
+        json!({"@type":"message","chat_id":77,"id":id,"can_be_saved":true,
+            "content":{"@type":"messageVoiceNote","voice_note":{
+                "voice":{"id":100+id,"size":150}}}})
+    }
+
+    #[test]
+    fn voice_queue_contains_only_voice_and_checks_the_actual_message() {
+        let (mut e, _) = queue();
+        for id in 4..=6 {
+            e.update(&json!({"@type":"updateNewMessage","message":voice(id)}));
+        }
+        e.flush();
+        e.command(&json!({"cmd":"media","playlist":true,"id":5,"chat":77,"generation":3}));
+        let events = e.flush();
+        let queue = events.iter().find(|e| e["event"] == "musicQueue").unwrap();
+        assert_eq!(queue["mode"], "voice");
+        assert_eq!(queue["tracks"].as_array().unwrap().len(), 3);
+        assert_eq!(queue["index"], 1);
+        let session = queue["session"].as_u64().unwrap();
+        e.command(&load(session, 1, 5));
+        e.requests.clear();
+        e.music_response(&json!({"@type":"message","chat_id":77,"id":5,
+            "can_be_saved":true,"content":{"@type":"messageAudio"},
+            "@extra":["musicCheck",session,1]}));
+        assert!(!e.requests.iter().any(|r| r["@type"] == "downloadFile"));
+    }
+
+    fn voice_queue() -> (Engine, u64) {
+        let (mut e, _) = queue();
+        for id in 4..=6 {
+            e.update(&json!({"@type":"updateNewMessage","message":voice(id)}));
+        }
+        e.flush();
+        e.command(&json!({"cmd":"media","playlist":true,"id":5,"chat":77,"generation":3}));
+        let event = e
+            .flush()
+            .into_iter()
+            .find(|e| e["event"] == "musicQueue")
+            .unwrap();
+        (e, event["session"].as_u64().unwrap())
+    }
+
+    #[test]
+    fn voice_never_downloads_expiring_unsavable_or_changed_messages() {
+        for reason in [
+            "unsavable",
+            "destruct",
+            "ephemeral",
+            "auto_delete",
+            "large",
+            "changed",
+        ] {
+            let (mut e, session) = voice_queue();
+            e.command(&load(session, 1, 5));
+            e.requests.clear();
+            let mut msg = voice(5);
+            msg["@extra"] = json!(["musicCheck", session, 1]);
+            match reason {
+                "unsavable" => msg["can_be_saved"] = json!(false),
+                "destruct" => {
+                    msg["self_destruct_type"] = json!({"@type":"messageSelfDestructTypeTimer"})
+                }
+                "ephemeral" => {
+                    msg["ephemeral_content"] = json!({"@type":"ephemeralMessageContent"})
+                }
+                "auto_delete" => msg["auto_delete_in"] = json!(0.5),
+                "large" => {
+                    msg["content"]["voice_note"]["voice"]["expected_size"] = json!(LIMIT + 1)
+                }
+                _ => msg["content"]["voice_note"]["voice"]["id"] = json!(999),
+            }
+            e.music_response(&msg);
+            assert!(
+                !e.requests.iter().any(|r| r["@type"] == "downloadFile"),
+                "{reason}"
+            );
+            assert!(
+                e.flush()
+                    .iter()
+                    .any(|r| r["event"] == "musicFile" && r["path"] == ""),
+                "{reason}"
+            );
+        }
+    }
+
+    #[test]
+    fn deleting_a_voice_during_download_rejects_late_file_results() {
+        let (mut e, session) = voice_queue();
+        e.command(&load(session, 1, 5));
+        let mut msg = voice(5);
+        msg["@extra"] = json!(["musicCheck", session, 1]);
+        e.music_response(&msg);
+        assert!(e.requests.iter().any(|r| r["@type"] == "downloadFile"));
+        e.requests.clear();
+        e.flush();
+        e.update(&json!({"@type":"updateDeleteMessages","chat_id":77,"message_ids":[5],"from_cache":false}));
+        assert!(e
+            .requests
+            .iter()
+            .any(|r| r["@type"] == "cancelDownloadFile"));
+        e.music_response(&json!({"@type":"file","id":105,"size":150,
+            "local":{"is_downloading_completed":true,"path":"late.ogg"},"@extra":["musicFile",session,1]}));
+        let events = e.flush();
+        assert!(events.iter().any(|r| r["event"] == "musicStopped"));
+        assert!(!events.iter().any(|r| r["event"] == "musicFile"));
+    }
 
     fn track(id: i64) -> V {
         json!({"@type":"message","chat_id":77,"id":id,"can_be_saved":true,

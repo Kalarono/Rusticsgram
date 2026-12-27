@@ -380,7 +380,10 @@ impl Engine {
         self.error(&clip(msg, 180));
     }
     fn handle_response(&mut self, u: &V) {
-        if self.saved_response(u) || self.message_link_response(u) {
+        if self.quick_response(u) {
+            return;
+        }
+        if self.saved_response(u) || self.message_link_response(u) || self.chat_alerts_response(u) {
             return;
         }
         if self.own_profile_response(u) {
@@ -1254,6 +1257,7 @@ impl Engine {
     }
     pub fn update(&mut self, u: &V) {
         let kind = ty(u);
+        self.update_quick_actions(u);
         self.comment_update(u);
         self.saved_update(u);
         self.own_profile_update(u);
@@ -1380,11 +1384,11 @@ impl Engine {
                         }
                     }
                 }
-                self.events.push(
-                    json!({"event":"alert","group":n(&u["notification_group_id"]),
+                let mut alert = json!({"event":"alert","group":n(&u["notification_group_id"]),
                     "count":n(&u["total_count"]),"added":added,"ids":ids,
-                    "silent":audible_ids.is_empty(),"audibleIds":audible_ids}),
-                );
+                    "silent":audible_ids.is_empty(),"audibleIds":audible_ids});
+                self.quick_target(u, &mut alert);
+                self.events.push(alert);
             }
             "updateConnectionState" => {
                 self.forum_connection(ty(&u["state"]));
@@ -1700,10 +1704,12 @@ impl Engine {
     pub fn flush(&mut self) -> Vec<V> {
         self.guard_secret_media();
         self.guard_clipboard();
+        self.guard_quick_actions();
         if self.idle_requested
             && !self.foreground
             && !self.network_paused
             && !self.music.busy()
+            && !self.quick.busy()
             && self.uploads.is_empty()
             && !self.albums.waiting()
             && !self.scheduling_upload()
