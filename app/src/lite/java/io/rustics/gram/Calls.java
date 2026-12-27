@@ -19,8 +19,10 @@ public final class Calls {
     public boolean active() { return false; }
     public void attach(Activity activity) {}
     public void detach(Activity activity) {}
+    public void foreground(Activity activity,boolean visible) {}
     public void resetAccount() {}
     public void dial(long userId) {}
+    public void dial(long userId,boolean video) {}
     public void update(JSONObject update) {}
     public void permission(Activity host,int code,boolean granted,boolean interrupted) {}
     public void stop() {}

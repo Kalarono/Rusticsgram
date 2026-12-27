@@ -87,7 +87,7 @@ class Ui {
     // At large font scales Android can stack the actions into a clipped
     // button bar. Keep the system font size and fit the actions side by side.
     void fitActions(AlertDialog dialog){
-        for(int id:new int[]{AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_POSITIVE}){
+        for(int id:new int[]{AlertDialog.BUTTON_NEGATIVE,AlertDialog.BUTTON_POSITIVE,AlertDialog.BUTTON_NEUTRAL}){
             Button button=dialog.getButton(id);
             if(button==null)continue;
             button.setAllCaps(false);

@@ -123,12 +123,16 @@ final class Conversation {
         portrait.setOnClickListener(v->host.profile(chat));
         if(secret)bar.addView(ui.icon(R.drawable.ic_more,Texts.get(R.string.ui_secret_chat_settings),this::secretMenu));
         if(user>0 && Calls.available()){
-            callButton=ui.icon(R.drawable.ic_call,Texts.get(R.string.ui_voice_call),()->
-                Dialogs.alert(host).setTitle(Texts.get(R.string.ui_call_2))
-                    .setMessage(title.getText()).setNegativeButton(Texts.get(R.string.ui_cancel),null)
-                    .setPositiveButton(Texts.get(R.string.ui_call_3),(dialog,i)->{
+            callButton=ui.icon(R.drawable.ic_call,Texts.get(R.string.ui_call_3),()->
+                ui.fitActions(Dialogs.alert(host).setTitle(Texts.get(R.string.ui_call_2))
+                    .setMessage(title.getText()+"\n\n"+Texts.get(R.string.video_call_choice))
+                    .setNegativeButton(Texts.get(R.string.ui_cancel),null)
+                    .setNeutralButton(Texts.get(R.string.video_call_start),(dialog,i)->{
+                        if(host.showsConversation(this) && canCall(user))host.microphone(user,true);
+                    })
+                    .setPositiveButton(Texts.get(R.string.video_call_audio),(dialog,i)->{
                         if(host.showsConversation(this) && canCall(user))host.microphone(user);
-                    }).show());
+                    }).show()));
             bar.addView(callButton);
         }
         if(!secret)bar.addView(ui.icon(R.drawable.ic_more,Texts.get(R.string.ui_chat_actions),this::chatMenu));
