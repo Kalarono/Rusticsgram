@@ -1,7 +1,5 @@
 # Rusticsgram
 
-Спасибо [@Kalarono](https://github.com/Kalarono) за PR #16–25.
-
 Лёгкий неофициальный клиент Telegram для Android 6+ с упором на слабые устройства, экономию памяти, батареи и трафика. Rust отвечает за обработку событий, TDLib — за сеть и базу данных, Java — за нативный интерфейс.
 
 **Седьмая альфа 0.5.0-alpha.7 · versionCode 11** · [Скачать APK](https://github.com/artkovalsky/Rusticsgram/releases/tag/v0.5.0-alpha.7)
