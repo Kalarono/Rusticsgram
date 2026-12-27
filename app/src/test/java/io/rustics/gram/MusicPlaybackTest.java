@@ -105,7 +105,11 @@ public class MusicPlaybackTest {
     }
 
     private void start(){
-        host.onEvent(queue(2,3));
+        start(queue(2,3));
+    }
+
+    private void start(JSONObject items){
+        host.onEvent(items);
         Intent service=Shadow.<ShadowActivity>extract(host).getNextStartedService();
         player=Robolectric.buildService(Player.class).create().get();
         ShadowMediaPlayer.setCreateListener((mp,s)->audio=mp);
@@ -133,6 +137,37 @@ public class MusicPlaybackTest {
 
     private Intent action(int index){
         return Shadow.<ShadowPendingIntent>extract(notification().actions[index].actionIntent).getSavedIntent();
+    }
+
+    @Test public void untitledTrackFollowsLanguageButALiteralTitleIsPreserved() throws Exception {
+        JSONObject items=queue(2,3);
+        items.getJSONArray("tracks").getJSONObject(0).put("title","Аудио");
+        items.getJSONArray("tracks").getJSONObject(1).put("title","");
+        start(items);
+        assertEquals("Аудио",notification().extras.getCharSequence(Notification.EXTRA_TITLE));
+        try {
+            AppSettings.preferences(host).edit().putString("ui.language","en").apply();
+            Texts.configure(host);
+            MusicService.refreshLanguage();
+            assertEquals("Audio",notification().extras.getCharSequence(Notification.EXTRA_TITLE));
+            host.onEvent(obj("event","chats","items",new JSONArray(),"query",""));
+            View root=host.findViewById(android.R.id.content);
+            assertNotNull(find(root,"Audio"));
+            assertTrue(find(root,"Playback queue").performClick());
+            ShadowLooper.idleMainLooper();
+            AlertDialog dialog=ShadowAlertDialog.getLatestAlertDialog();
+            ListView list=(ListView)find(dialog.getWindow().getDecorView(),"Tracks");
+            int first=list.getHeaderViewsCount();
+            assertNotNull(find(list.getAdapter().getView(first,null,list),"1.  Аудио"));
+            assertNotNull(find(list.getAdapter().getView(first+1,null,list),"2.  Audio\nИсполнитель"));
+            dialog.dismiss();
+            assertEquals(1,player.commands.size());
+            player.select(0);
+            assertEquals("Аудио",notification().extras.getCharSequence(Notification.EXTRA_TITLE));
+        } finally {
+            AppSettings.preferences(host).edit().remove("ui.language").apply();
+            Texts.configure(host);
+        }
     }
 
     @Test public void changingLanguageUpdatesActivePlayerControlsWithoutReloadingTheTrack(){

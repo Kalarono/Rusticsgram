@@ -37,8 +37,10 @@ public class MusicService extends Service {
     static MusicService current(){return active;}
     static void refreshLanguage(){
         if(active==null || active.controls==null)return;
-        try{active.publish();}
-        catch(RuntimeException unavailable){
+        try{
+            active.controls.queue(active.tracks);
+            active.publish();
+        }catch(RuntimeException unavailable){
             // The next playback update will retry with the current language.
         }
     }
@@ -171,6 +173,10 @@ public class MusicService extends Service {
     int index(){return index;}
     int size(){return tracks.size();}
     JSONObject track(int i){return tracks.get(i);}
+    static String title(JSONObject track){
+        String title=track.optString("title");
+        return title.isEmpty()?Texts.get(R.string.ui_audio):title;
+    }
     boolean wantsPlay(){return wantsPlay;}
     boolean loading(){return loading;}
     String caption(){return caption;}
