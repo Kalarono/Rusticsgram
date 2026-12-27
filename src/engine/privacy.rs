@@ -29,12 +29,16 @@ fn privacy_parts(rules: &V) -> Option<(usize, &'static str)> {
         "userPrivacySettingRuleRestrictAll",
     ]) {
         (&types[..types.len() - 2], "contacts")
+    } else if types.ends_with(&["userPrivacySettingRuleAllowContacts"]) {
+        (&types[..types.len() - 1], "contacts")
     } else if types.ends_with(&["userPrivacySettingRuleAllowAll"]) {
         (&types[..types.len() - 1], "all")
     } else if types.ends_with(&["userPrivacySettingRuleRestrictAll"]) {
         (&types[..types.len() - 1], "nobody")
     } else {
-        return None;
+        // TDLib denies unmatched users, even when the rules array is empty.
+        // Only a sequence of recognized exceptions is safe to preserve here.
+        (&types[..], "nobody")
     };
     if prefix.iter().all(|t| {
         matches!(
@@ -52,9 +56,6 @@ fn privacy_parts(rules: &V) -> Option<(usize, &'static str)> {
     } else {
         None
     }
-}
-fn privacy_base(rules: &V) -> &'static str {
-    privacy_parts(rules).map(|p| p.1).unwrap_or("")
 }
 fn privacy_replace(rules: &V, base: &str) -> Option<V> {
     let (prefix, old) = privacy_parts(rules)?;
@@ -193,9 +194,10 @@ impl Engine {
         self.privacy
             .snapshots
             .insert(key, (revision, rules.clone()));
+        let (exceptions, base) = privacy_parts(rules).unwrap_or((0, ""));
         self.events.push(
             json!({"event":"privacy","kind":"rules","token":token,"key":key,
-            "revision":revision,"base":privacy_base(rules),"rules":rules}),
+            "revision":revision,"base":base,"exceptions":exceptions>0,"rules":rules}),
         );
     }
     pub(super) fn privacy_update(&mut self, u: &V) {
@@ -572,6 +574,32 @@ mod tests {
 mod response_tests {
     use super::*;
     #[test]
+    fn unmatched_users_are_denied_even_without_an_explicit_final_rule() {
+        for (rules, base) in [
+            (json!([]), "nobody"),
+            (
+                json!([{"@type":"userPrivacySettingRuleAllowUsers","user_ids":[12]}]),
+                "nobody",
+            ),
+            (
+                json!([{"@type":"userPrivacySettingRuleAllowContacts"}]),
+                "contacts",
+            ),
+        ] {
+            let mut engine = Engine::new(&json!({}));
+            engine.auth = "Ready".into();
+            engine.requests.clear();
+            engine.command(&json!({"cmd":"privacyOpen","token":42}));
+            let extra = engine.requests[0]["@extra"].clone();
+            engine.update(&json!({"@type":"userPrivacySettingRules","@extra":extra,"rules":rules}));
+            let events = engine.flush();
+            let event = events.iter().find(|e| e["event"] == "privacy").unwrap();
+            assert_eq!(event["base"], base);
+            assert_eq!(event["rules"], rules);
+        }
+    }
+
+    #[test]
     fn server_rules_are_displayed_in_order() {
         let mut engine = Engine::new(&json!({}));
         engine.auth = "Ready".into();
@@ -590,6 +618,7 @@ mod response_tests {
         assert_eq!(event["token"], 42);
         assert_eq!(event["key"], "phone");
         assert_eq!(event["base"], "contacts");
+        assert_eq!(event["exceptions"], true);
         assert_eq!(event["rules"][0]["user_ids"][0], 123);
     }
 }

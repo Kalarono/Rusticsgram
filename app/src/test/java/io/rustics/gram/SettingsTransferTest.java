@@ -59,6 +59,7 @@ public class SettingsTransferTest {
         @Override public boolean onCreate(){return true;}
         @Override public android.os.ParcelFileDescriptor openFile(android.net.Uri uri,String mode)
                 throws java.io.FileNotFoundException {
+            if("/missing".equals(uri.getPath()))throw new java.io.FileNotFoundException();
             return android.os.ParcelFileDescriptor.open(file,android.os.ParcelFileDescriptor.parseMode(mode));
         }
         @Override public android.database.Cursor query(android.net.Uri u,String[] p,String s,String[] a,String o){return null;}
@@ -68,8 +69,24 @@ public class SettingsTransferTest {
         @Override public int update(android.net.Uri u,android.content.ContentValues v,String s,String[] a){return 0;}
     }
     @Test public void rejectsUnknownFieldsFromSelectedDocument() throws Exception {
-        org.robolectric.Robolectric.setupContentProvider(Documents.class,"transfer-test");
         document("{\"format\":\"rusticsgram.settings\",\"version\":1,\"interface\":{\"session\":\"secret\"}}");
+        rejectedImport("settings");
+    }
+
+    @Test public void refusesToApplyAnOversizedButOtherwiseValidFile() throws Exception {
+        char[] spaces=new char[8192];
+        java.util.Arrays.fill(spaces,' ');
+        document(validDocument()+new String(spaces));
+        rejectedImport("settings");
+    }
+
+    @Test public void reportsAnUnavailableDocumentWithoutApplyingSettings() throws Exception {
+        document(validDocument());
+        rejectedImport("missing");
+    }
+
+    private void rejectedImport(String path) throws Exception {
+        org.robolectric.Robolectric.setupContentProvider(Documents.class,"transfer-test");
         ActivityController<Host> controller=Robolectric.buildActivity(Host.class).setup();
         try {
             Host host=controller.get();
@@ -77,12 +94,13 @@ public class SettingsTransferTest {
             transfer.show();
             ShadowAlertDialog.getLatestAlertDialog().getListView().performItemClick(null,1,1);
             assertTrue(transfer.result(5102,android.app.Activity.RESULT_OK,
-                    new android.content.Intent().setData(android.net.Uri.parse("content://transfer-test/settings"))));
+                    new android.content.Intent().setData(android.net.Uri.parse("content://transfer-test/"+path))));
             for(int i=0;i<200 && host.notice==null;i++){
                 Thread.sleep(10);
                 org.robolectric.shadows.ShadowLooper.idleMainLooper();
             }
             assertEquals(Texts.get(R.string.transfer_settings_error),host.notice);
+            assertFalse(host.recreated);
             assertFalse(ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).isShown());
         } finally { controller.pause().stop().destroy(); }
     }

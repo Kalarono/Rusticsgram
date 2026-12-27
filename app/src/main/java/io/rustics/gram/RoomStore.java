@@ -185,8 +185,10 @@ final class RoomStore {
                 sending.put(token,key);
             }else if("save".equals(action)){
                 JSONObject draft=c.getJSONObject("draft");
-                if(draft.optString("text").isEmpty() && draft.optLong("reply")==0)room.remove("draft");
-                else room.put("draft",draft);
+                if(draft.optString("text").isEmpty() && draft.optLong("reply")==0){
+                    if(!room.has("draft"))return null;
+                    room.remove("draft");
+                }else room.put("draft",draft);
                 rooms.put(key,room.length()==0?null:room);
                 write(rooms);
             }

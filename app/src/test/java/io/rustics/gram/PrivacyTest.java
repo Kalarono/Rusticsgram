@@ -44,6 +44,19 @@ public class PrivacyTest {
         assertEquals("privacyClose",host.lastCommand);
     }
 
+    @Test public void summaryWarnsAboutExceptionsToTheDefaultRule() {
+        Host host=Robolectric.buildActivity(Host.class).setup().get();
+        Privacy privacy=new Privacy(host);
+        privacy.show();
+        privacy.event(obj("event","privacy","kind","rules","token",host.lastPrivacy.optLong("token"),"key","phone",
+            "revision",10,"base","nobody","exceptions",true,"rules",new JSONArray().put(
+                obj("@type","userPrivacySettingRuleAllowUsers","user_ids",new JSONArray().put(123)))));
+        AlertDialog page=ShadowAlertDialog.getLatestAlertDialog();
+        android.widget.Button phone=page.getWindow().getDecorView().findViewWithTag("privacy_phone");
+        assertTrue(phone.getText().toString().contains("с исключениями"));
+        privacy.close();
+    }
+
     @Test public void changingBaseRequiresExplicitConfirmation() {
         Host host=Robolectric.buildActivity(Host.class).setup().get();
         Privacy privacy=new Privacy(host);

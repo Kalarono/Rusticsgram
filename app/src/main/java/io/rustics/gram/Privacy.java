@@ -127,6 +127,7 @@ final class Privacy {
             String key=KEYS[i];
             JSONObject value=rules.get(key);
             String summary=value==null?text(R.string.privacy_loading):base(value.optString("base"));
+            if(value!=null && value.optBoolean("exceptions"))summary+=" · "+text(R.string.privacy_exceptions);
             if(states.containsKey(key)) summary=stateText(states.get(key));
             addButton(text(LABELS[i])+"\n"+summary,"privacy_"+key,!offline,()->{detail=key; move();});
         }
@@ -160,6 +161,7 @@ final class Privacy {
         }
         String current=value.optString("base");
         if(!current.isEmpty()) {
+            if(rows!=null && rows.length()==0)line(text(R.string.privacy_nobody),false);
             line(text(R.string.privacy_change),true);
             for(String choice:new String[]{"all","contacts","nobody"}) {
                 if(choice.equals(current)) continue;

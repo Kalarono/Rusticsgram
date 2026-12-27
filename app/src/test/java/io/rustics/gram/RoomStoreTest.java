@@ -134,6 +134,33 @@ public class RoomStoreTest {
         assertNotNull(cleared.optJSONObject("draft"));
     }
 
+    @Test public void logoutRemovesTheLocalJournalAndLateCommandsCannotRecreateIt(){
+        RoomStore before=session(1,123);
+        read(before,1,123,8);
+        assertNull(dispatch(before,71));
+        assertNull(save(before,8,"later text"));
+        before.event(obj("event","auth","stage","LoggingOut"));
+        before.event(obj("event","sent","chat",-77,"token",71,"ok",false));
+        save(before,8,"stale");
+        JSONObject data=read(session(1,123),1,123,8);
+        assertTrue(data.isNull("uncertain"));
+        assertTrue(data.isNull("draft"));
+    }
+
+    @Test public void aSecretRoomOrAnExpiredEpochCannotStartALocalJournal(){
+        RoomStore store=session(1,123);
+        store.event(obj("event","history","chat",obj("id",-77,"secret",1),"topic",8));
+        assertNull(store.command(obj("action","read","slot",1,"epoch",3,"owner",123,
+                "chat",-77,"topic",8,"request",17)));
+        assertTrue(dispatch(store,77).optBoolean("error"));
+        read(store,1,123,8);
+        store.command(obj("action","save","slot",1,"epoch",2,"owner",123,"chat",-77,
+                "topic",8,"request",17,"draft",obj("text","previous session")));
+        JSONObject data=read(session(1,123),1,123,8);
+        assertTrue(data.isNull("uncertain"));
+        assertTrue(data.isNull("draft"));
+    }
+
     @Test public void reopeningTheSessionRecoversEachDraftOnlyForItsProfileAndTopic(){
         RoomStore first=session(1,123);
         read(first,1,123,8);

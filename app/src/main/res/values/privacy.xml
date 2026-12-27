@@ -13,7 +13,8 @@
     <string name="privacy_nobody">Никто</string>
     <string name="privacy_custom">Особые правила</string>
     <string name="privacy_rules">Правила сервера по порядку</string>
-    <string name="privacy_rules_hint">Первое подходящее правило определяет результат.</string>
+    <string name="privacy_rules_hint">Действует первое подходящее правило. Если ни одно не подошло, доступ закрыт.</string>
+    <string name="privacy_exceptions">с исключениями</string>
     <string name="privacy_change">Изменить основное правило</string>
     <string name="privacy_confirm">Подтвердить изменение</string>
     <string name="privacy_change_question">Изменить основное правило? Особые правила будут сохранены.</string>

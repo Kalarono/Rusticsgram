@@ -97,6 +97,22 @@ public class DraftTest {
         assertNull(host.write);
     }
 
+    @Test public void waitingForAccountIdentityDoesNotDropEarlyTyping(){
+        host.onEvent(obj("event","me","id",0));
+        open(8);
+        input().setText("while connecting");
+        host.onLowMemory();
+        assertNull(host.write);
+        assertNull(host.read);
+        host.onEvent(obj("event","me","id",123,"name","Me"));
+        assertNotNull(host.read);
+        restore(host.read,obj("text","previous"));
+        assertEquals("while connecting",input().getText().toString());
+        assertNotNull(host.write);
+        assertEquals(123,host.write.optLong("owner"));
+        assertEquals("while connecting",host.write.optJSONObject("draft").optString("text"));
+    }
+
     @Test public void memoryPressureFlushesUnsavedInputButNeverPersistsSecretText(){
         open(8);
         restore(host.read,null);

@@ -752,6 +752,8 @@ final class Conversation {
         roomEpoch=host.client.epoch();
         roomRequest=++nextRoomRequest;
         roomCommand("read",null);
+        // A debounce or memory callback can run before the first account event.
+        if(modified && (pending==null || editedWhileSending))saveDraft();
     }
 
     private void roomCommand(String action,JSONObject content){

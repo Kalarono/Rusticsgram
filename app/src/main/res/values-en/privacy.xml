@@ -13,7 +13,8 @@
     <string name="privacy_nobody">Nobody</string>
     <string name="privacy_custom">Custom rules</string>
     <string name="privacy_rules">Server rules in order</string>
-    <string name="privacy_rules_hint">The first matching rule determines the result.</string>
+    <string name="privacy_rules_hint">The first matching rule applies. If none match, access is denied.</string>
+    <string name="privacy_exceptions">with exceptions</string>
     <string name="privacy_change">Change the base rule</string>
     <string name="privacy_confirm">Confirm change</string>
     <string name="privacy_change_question">Change the base rule? Existing exceptions will be preserved.</string>
