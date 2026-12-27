@@ -450,6 +450,7 @@ fn send_to_topic(e: &mut Engine) {
     reply(e, "searchPublicChat", direct(91));
     reply(e, "getUser", bot());
     reply(e, "getChat", group_chat());
+    current_member(e);
     let review = event(e, "review");
     assert_eq!(review["targetType"], "group");
     assert_eq!(review["topic"], 2);
@@ -581,6 +582,7 @@ fn media_only_groups_allow_photos_and_stickers_but_not_text_results() {
         reply(&mut e, "searchPublicChat", direct(91));
         reply(&mut e, "getUser", bot());
         reply(&mut e, "getChat", chat.clone());
+        current_member(&mut e);
         event(&mut e, "review");
         query(&mut e);
         let mut p = page("89", "");
@@ -1059,6 +1061,104 @@ fn channel_switch_requires_an_identifiable_bot_on_first_render_and_after_edits()
             reply(&mut e, "getMessage", m);
             assert_eq!(take(&mut e, "getUser")["user_id"], 91);
         }
+        no_request(&e);
+    }
+}
+
+fn current_member(e: &mut Engine) {
+    reply(
+        e,
+        "getSupergroup",
+        json!({"@type":"supergroup","id":42,"is_channel":false,
+        "is_forum":true,"status":{"@type":"chatMemberStatusMember"}}),
+    );
+    assert_eq!(
+        reply(e, "getForumTopic", current_topic())["forum_topic_id"],
+        2
+    );
+}
+
+fn current_topic() -> V {
+    json!({"@type":"forumTopic","info":{"chat_id":77,"forum_topic_id":2,"name":"Topic",
+        "is_closed":false,"is_hidden":false}})
+}
+
+#[test]
+fn current_chat_cannot_disclose_queries_based_on_default_permissions_alone() {
+    for case in [
+        "basic",
+        "channel",
+        "supergroup",
+        "closed",
+        "changed",
+        "draft",
+        "fee",
+        "not_member",
+    ] {
+        let mut e = if matches!(case, "basic" | "channel") {
+            room()
+        } else {
+            forum()
+        };
+        let mut chat = group_chat();
+        if matches!(case, "basic" | "channel") {
+            chat["view_as_topics"] = json!(false);
+            let row = e.chats.get_mut(&77).unwrap();
+            row["user"] = json!(0);
+            row["write"] = json!(true);
+            if case == "channel" {
+                row["supergroup"] = json!(42);
+                row["channel"] = json!(true);
+                chat["type"]["is_channel"] = json!(true);
+            } else {
+                row["basic"] = json!(42);
+                chat["type"] = json!({"@type":"chatTypeBasicGroup","basic_group_id":42});
+            }
+        }
+        e.command(&prepare(&e));
+        reply(&mut e, "searchPublicChat", direct(91));
+        reply(&mut e, "getUser", bot());
+        reply(&mut e, "getChat", chat);
+        assert!(
+            !e.events.iter().any(|v| v["stage"] == "review"),
+            "early review: {case}"
+        );
+        let restricted = json!({"@type":"chatMemberStatusRestricted","is_member":true,
+            "permissions":{"can_send_basic_messages":true,"can_send_other_messages":false}});
+        let mut g = json!({"@type":"supergroup","id":42,"is_channel":case=="channel",
+            "is_forum":case!="channel","status":{"@type":"chatMemberStatusMember"}});
+        match case {
+            "basic" => {
+                g = json!({"@type":"basicGroup","id":42,"is_active":true,"status":restricted});
+            }
+            "channel" => {
+                g["status"] = json!({"@type":"chatMemberStatusAdministrator","rights":{"can_post_messages":false}})
+            }
+            "supergroup" => g["status"] = restricted,
+            "fee" => g["paid_message_star_count"] = json!(7),
+            "not_member" => g["status"] = json!({"@type":"chatMemberStatusLeft"}),
+            _ => {}
+        }
+        reply(
+            &mut e,
+            if case == "basic" {
+                "getBasicGroup"
+            } else {
+                "getSupergroup"
+            },
+            g,
+        );
+        if matches!(case, "closed" | "changed" | "draft") {
+            let mut t = current_topic();
+            match case {
+                "closed" => t["info"]["is_closed"] = json!(true),
+                "changed" => t["info"]["name"] = json!("Changed"),
+                _ => t["draft_message"] = json!({"@type":"draftMessage"}),
+            }
+            reply(&mut e, "getForumTopic", t);
+        }
+        event(&mut e, "error");
+        query(&mut e);
         no_request(&e);
     }
 }

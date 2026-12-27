@@ -28,7 +28,14 @@ impl Session {
         if !self.elevated && !self.permissions.as_ref().is_some_and(|p| self.permits(p)) {
             return Err(forbidden());
         }
-        if self.target != self.chat
+        if self.target == self.chat && self.topic != 0 {
+            self.request(
+                e,
+                Step::ChosenTopic,
+                json!({"@type":"getForumTopic","chat_id":self.target,"forum_topic_id":self.topic}),
+            );
+            Ok(())
+        } else if self.target != self.chat
             && self.group > 0
             && latest.as_ref().unwrap_or(u)["is_forum"] == true
         {
@@ -71,7 +78,7 @@ impl Session {
     pub(super) fn topic_response(&mut self, e: &mut Engine, u: &V) -> Checked {
         if self.step == Step::ChosenTopic {
             let (id, name) = topic_info(u, self.target).ok_or_else(forbidden)?;
-            if id != self.destination_topic_id
+            if id != self.destination_topic()
                 || name != self.destination_name
                 || !u["draft_message"].is_null()
             {

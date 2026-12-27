@@ -198,9 +198,9 @@ impl Session {
     }
 
     pub(super) fn review(&mut self, e: &mut Engine, kind: &'static str) -> Checked {
-        if !self.elevated
-            && kind != "channel"
-            && !self.permissions.as_ref().is_some_and(|p| self.permits(p))
+        if (self.group != 0 && !self.group_checked)
+            || (kind == "channel" && !self.elevated)
+            || (!self.elevated && !self.permissions.as_ref().is_some_and(|p| self.permits(p)))
         {
             return Err(forbidden());
         }
@@ -278,18 +278,13 @@ impl Session {
             {
                 self.kind = "group";
                 self.group = -n(&kind["basic_group_id"]);
-                if self.target == self.chat
-                    && self.permissions.as_ref().is_some_and(|p| self.permits(p))
-                {
-                    self.review(e, "group")
-                } else {
-                    self.request(
-                        e,
-                        Step::TargetGroup,
-                        json!({"@type":"getBasicGroup","basic_group_id":-self.group}),
-                    );
-                    Ok(())
-                }
+                // Default chat permissions do not describe the current member.
+                self.request(
+                    e,
+                    Step::TargetGroup,
+                    json!({"@type":"getBasicGroup","basic_group_id":-self.group}),
+                );
+                Ok(())
             }
             "chatTypeSupergroup"
                 if n(&kind["supergroup_id"]) > 0 && kind["is_channel"].is_boolean() =>
@@ -300,12 +295,6 @@ impl Session {
                     "group"
                 };
                 self.group = n(&kind["supergroup_id"]);
-                if self.target == self.chat
-                    && (self.kind == "channel"
-                        || self.permissions.as_ref().is_some_and(|p| self.permits(p)))
-                {
-                    return self.review(e, self.kind);
-                }
                 self.request(
                     e,
                     Step::TargetGroup,
