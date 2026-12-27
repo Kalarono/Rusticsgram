@@ -538,6 +538,7 @@ mod cache;
 mod document_viewer;
 mod proxy_list;
 mod quick_reaction;
+mod resource_policy;
 mod secret_media;
 mod sign_in;
 mod transfers;

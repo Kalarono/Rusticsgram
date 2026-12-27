@@ -77,6 +77,12 @@ final class EmojiThumb {
             return any;
         }
     }
+    static void budget(boolean small){
+        cache.resize((small?512:2048)*1024);
+        frames.resize((small?256:3072)*1024);
+        if(small)frames.evictAll();
+    }
+
     static void reset(){
         for(Request request:requests.values())request.cancelled=true;
         frames.evictAll();stillOnly.evictAll();

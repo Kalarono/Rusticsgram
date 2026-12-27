@@ -97,6 +97,8 @@ pub struct Engine {
     sign_in: sign_in::SignIn,
     params: V,
     foreground: bool,
+    lightweight: bool,
+    stories_off: bool,
     alerts: bool,
     quick: quick_actions::QuickActions,
     // TDLib has separate subscriptions for Simple Push and Web Push.
@@ -205,6 +207,8 @@ impl Engine {
         let mut engine = Self {
             params,
             foreground: c["background"] != true,
+            lightweight: c["lightweight"] == true,
+            stories_off: c["storiesOff"] == true,
             alerts: c["alerts"] == true,
             quick: quick_actions::QuickActions::new(c["actions"] == true),
             recovering: array(&c["pending"])
@@ -367,7 +371,26 @@ impl Engine {
             self.inbox_started = true;
             self.send(json!({"@type":"getMe","@extra":["me"]}));
             self.load_list();
-            self.send(json!({"@type":"loadActiveStories","story_list":{"@type":"storyListMain"},"@extra":["quiet"]}));
+            if !self.lightweight && !self.stories_off {
+                self.send(json!({"@type":"loadActiveStories","story_list":{"@type":"storyListMain"},"@extra":["quiet"]}));
+            }
+        }
+    }
+
+    fn history_window(&self) -> usize {
+        if self.lightweight {
+            WINDOW / 2
+        } else {
+            WINDOW
+        }
+    }
+
+    fn history_page_size(&self) -> i32 {
+        let window = self.history.window.unwrap_or_else(|| self.history_window());
+        if window < WINDOW {
+            20
+        } else {
+            40
         }
     }
     fn load_list(&mut self) {
@@ -396,7 +419,7 @@ impl Engine {
         self.request_history(
             from,
             0,
-            40,
+            self.history_page_size(),
             json!(["history", self.generation, self.history.page, from]),
         );
     }
@@ -474,6 +497,7 @@ impl Engine {
 
     fn open_history(&mut self, open_unread: bool) {
         let id = self.chat;
+        self.history.window = Some(self.history_window());
         self.history.read = n(&self.chats[&id]["readInbox"]);
         if !open_unread || !self.seek_unread() {
             self.history_page(0);
@@ -839,6 +863,14 @@ impl Engine {
             return;
         }
         match cmd {
+            "resourcePolicy" => {
+                if let Some(value) = c["lightweight"].as_bool() {
+                    self.lightweight = value;
+                }
+                if let Some(value) = c["storiesOff"].as_bool() {
+                    self.stories_off = value;
+                }
+            }
             "language" => {
                 if crate::language::set(value) {
                     for (id, alternate) in &mut self.alternate_previews {
@@ -1254,16 +1286,16 @@ impl Engine {
                 self.send(json!({"@type":"getMessageProperties","chat_id":self.chat,"message_id":id,
                     "@extra":["saveCheck",self.media_token,id,c["file"],c["ticket"],self.generation,self.chat,self.topic_id()]}));
             }
-            "stories" => {
+            "stories" if !self.stories_off => {
                 self.dirty_stories=true;
                 self.send(json!({"@type":"loadActiveStories","story_list":{"@type":"storyListMain"},"@extra":["quiet"]}));
             }
-            "story" => {
+            "story" if !self.stories_off => {
                 self.cancel_media();
                 self.send(json!({"@type":"getStory","story_poster_chat_id":id,"story_id":c["story"],
                     "only_local":false,"@extra":["story",self.media_token]}));
             }
-            "shown"|"hidden" if n(&c["story"])>0 => {
+            "shown"|"hidden" if n(&c["story"])>0 && (cmd == "hidden" || !self.stories_off) => {
                 self.send(json!({"@type":if cmd=="shown" {"openStory"}else{"closeStory"},
                     "story_poster_chat_id":c["chat"],"story_id":c["story"],"@extra":["quiet"]}));
             }

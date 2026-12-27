@@ -69,7 +69,7 @@ public class ReactionAnimationTest {
     }
 
     @After public void finish(){
-        AppSettings.preferences(host).edit().remove("accessibility.reduceMotion").apply();
+        AppSettings.preferences(host).edit().remove("accessibility.reduceMotion").remove(ResourcePolicy.MODE).apply();
         saver(false);
         Settings.Global.putFloat(host.getContentResolver(),Settings.Global.ANIMATOR_DURATION_SCALE,scale);
         controller.pause().stop().destroy();
@@ -144,6 +144,21 @@ public class ReactionAnimationTest {
         Bitmap frame=image(view,ID);
         ShadowLooper.idleMainLooper(250,TimeUnit.MILLISECONDS);
         assertNotSame(frame,image(view,ID));
+    }
+
+    @Test public void switchingToUltralightReleasesAnimationButKeepsItsStillPoster() throws Exception {
+        assertNull(image(view,ID));
+        File sticker=StickerAnimationTest.animatedSticker(files);
+        deliver(sticker,"stickerFormatTgs");
+        assertAnimated();
+        AppSettings.preferences(host).edit().putString(ResourcePolicy.MODE,"ultra").apply();
+        assertStill();
+        assertNull(request());
+        AppSettings.preferences(host).edit().remove(ResourcePolicy.MODE).apply();
+        assertNotNull(image(view,ID));
+        assertNotNull(request());
+        deliver(sticker,"stickerFormatTgs");
+        assertAnimated();
     }
 
     @Test public void savingPowerFromFirstDisplayDoesNotFetchMotionOrPoisonTheNextTry() throws Exception {

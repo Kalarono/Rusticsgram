@@ -396,10 +396,11 @@ impl Engine {
         self.history.loading = true;
         self.chat_search.pending_jump = true;
         self.history.deleted.clear();
+        let limit = self.history_page_size();
         self.request_history(
             id,
-            -20,
-            40,
+            -(limit / 2),
+            limit,
             json!(["history", self.generation, self.history.page, id, true]),
         );
         self.dirty_history = true;

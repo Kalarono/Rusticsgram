@@ -594,6 +594,7 @@ impl Engine {
     }
 
     pub(super) fn open_topic_with_unread(&mut self, id: i64, open_unread: bool) {
+        let window = self.history_window();
         self.clear_chat_search();
         self.clear_shared_media();
         self.selection = None;
@@ -602,6 +603,7 @@ impl Engine {
             return;
         };
         self.history = History {
+            window: Some(window),
             read: n(&topic["read"]),
             ..Default::default()
         };

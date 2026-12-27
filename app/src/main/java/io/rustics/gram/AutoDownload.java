@@ -162,7 +162,8 @@ class AutoDownload {
         boolean mobile="mobile".equals(network);
         int mask=wifi || mobile?types(wifi):0;
         int size=wifi || mobile?size(wifi):SIZES[1];
-        if(mask==0) network="off";
+        size=host.resourcePolicy.automaticLimit(mobile,size);
+        if(mask==0 || size==0) network="off";
         String signature="off".equals(network)?"off":network+":"+mask+":"+size;
         if(!force && signature.equals(sent)) return;
         sent=signature;

@@ -433,6 +433,14 @@ final class StickerThumb {
         } else wake();
     }
 
+    static void budget(boolean small) {
+        images.resize((small ? 1 : 4) * 1024 * 1024);
+        compositions.resize(small ? 1 : 3);
+        videos.resize(small ? 1 : 4);
+        sources.resize(small ? 16 : 48);
+        if (small) compositions.evictAll();
+    }
+
     static void reset() {
         generation++;
         epoch = -1;
