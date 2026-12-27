@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pane_title">Two panes</string>
+    <string name="pane_hint">Show the chat list next to a conversation on wide screens. Secret chats, topics and Ultralight keep one pane.</string>
+    <string name="pane_list">Chats in this folder</string>
+    <string name="pane_current">Current chat</string>
+    <string name="pane_all">Back to chat list</string>
+    <string name="pane_busy">Finish the current action in this chat first.</string>
+    <string name="pane_empty">No available chats in this folder yet</string>
+</resources>

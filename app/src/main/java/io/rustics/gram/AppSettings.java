@@ -119,6 +119,8 @@ final class AppSettings {
         row(Texts.get(R.string.ui_interface_scale),SCALE_LABELS[scaleIndex(prefs)],this::chooseScale);
         row(Texts.get(R.string.ui_message_text),sizes[sizeIndex(prefs)],()->chooseSize(signedIn));
         toggle(Texts.get(R.string.ui_chat_pattern),"chat.pattern");
+        toggle(Texts.get(R.string.pane_title),ChatPane.SETTING,false);
+        hint(Texts.get(R.string.pane_hint));
         section(Texts.get(R.string.ui_accessibility));
         toggle(Texts.get(R.string.ui_high_contrast),"accessibility.highContrast",false);
         hint(Texts.get(R.string.ui_increases_contrast_for_text_icons_and_dividers));
@@ -385,7 +387,10 @@ final class AppSettings {
                 prefs.edit().putBoolean(key,checked).apply();
                 dialog.dismiss();
                 host.recreate();
-            }else prefs.edit().putBoolean(key,checked).apply();
+            }else{
+                prefs.edit().putBoolean(key,checked).apply();
+                if(key.equals(ChatPane.SETTING))host.refreshChatPane();
+            }
         });
         rows.addView(control,FILL,WRAP);
     }

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pane_title">Две панели</string>
+    <string name="pane_hint">На широком экране список чатов появится рядом с перепиской. В секретных чатах, темах и режиме Ультралайт останется одна панель.</string>
+    <string name="pane_list">Чаты в текущей папке</string>
+    <string name="pane_current">Открыт</string>
+    <string name="pane_all">К списку чатов</string>
+    <string name="pane_busy">Сначала завершите текущее действие в чате.</string>
+    <string name="pane_empty">В этой папке пока нет доступных чатов</string>
+</resources>

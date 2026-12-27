@@ -1782,24 +1782,11 @@ impl Engine {
         self.flush_comments();
         self.flush_forum();
         self.flush_pins();
+        self.flush_chat_pane();
         if self.dirty_list && self.chat == 0 && self.auth == "Ready" {
             let mut list: Vec<&V>;
             if self.query.is_empty() {
-                let order = |c: &V| {
-                    array(&c["positions"])
-                        .iter()
-                        .find(|p| match self.folder_id {
-                            -1 => ty(&p["list"]) == "chatListArchive",
-                            0 => ty(&p["list"]) == "chatListMain",
-                            id => {
-                                ty(&p["list"]) == "chatListFolder"
-                                    && n(&p["list"]["chat_folder_id"]) == id
-                            }
-                        })
-                        .map_or(0, |p| n(&p["order"]))
-                };
-                list = self.chats.values().filter(|c| order(c) > 0).collect();
-                list.sort_unstable_by_key(|c| std::cmp::Reverse((order(c), n(&c["id"]))));
+                list = self.folder_chats();
                 list.truncate(CHAT_LIMIT);
             } else {
                 list = self

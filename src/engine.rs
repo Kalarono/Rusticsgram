@@ -6,6 +6,9 @@ mod auto_download;
 mod cache;
 pub(crate) mod cards;
 mod chat_alerts;
+mod chat_pane;
+#[cfg(test)]
+mod chat_pane_tests;
 mod chat_pins;
 mod chat_search;
 mod comments;
@@ -163,6 +166,7 @@ pub struct Engine {
     ads: Vec<V>,
     ad_interval: usize,
     dirty_list: bool,
+    chat_pane_token: Option<i64>,
     dirty_history: bool,
     dirty_stories: bool,
     list_end: bool,
@@ -436,6 +440,7 @@ impl Engine {
         self.send(req);
     }
     fn leave(&mut self) {
+        self.chat_pane_token = None;
         self.cancel_share();
         self.stop_picture();
         self.composer = Default::default();
@@ -866,6 +871,9 @@ impl Engine {
             "resourcePolicy" => {
                 if let Some(value) = c["lightweight"].as_bool() {
                     self.lightweight = value;
+                    if value {
+                        self.chat_pane_token = None;
+                    }
                 }
                 if let Some(value) = c["storiesOff"].as_bool() {
                     self.stories_off = value;
@@ -907,9 +915,12 @@ impl Engine {
                 }
             }
             "close" => { self.stop_picture(); self.close_proxies(); self.diagnostics_invalidate(); self.stop_music(); self.clear_transient_views(); self.send(json!({"@type":"close"})); },
-            "logout" => { self.stop_picture(); self.close_proxies(); self.diagnostics_invalidate(); self.stop_music(); self.clear_transient_views(); self.send(json!({"@type":"logOut"})); },
+            "logout" => { self.chat_pane_token=None; self.stop_picture(); self.close_proxies(); self.diagnostics_invalidate(); self.stop_music(); self.clear_transient_views(); self.send(json!({"@type":"logOut"})); },
             "idle" if !self.foreground && self.auth=="Ready" => self.idle_requested=true,
             "foreground" => {
+                if c["active"] != true {
+                    self.chat_pane_token = None;
+                }
                 if c["active"] != true {self.dismiss_secret_media(); self.pause_picture_check();}
                 if c["active"]==true { self.resume_network(); }
                 if self.chat!=0 && self.foreground!=(c["active"]==true) && self.auth=="Ready" {
@@ -1067,6 +1078,7 @@ impl Engine {
                 }
             }
             "open" => self.open_with_unread(id,c["openUnread"]==true),
+            "chatPane" | "chatPaneOpen" => self.chat_pane_command(c),
             "inlineButton" => self.click_inline(c),
             "back" => { if !self.back_from_topic() { self.leave(); } }
             "forumPage" if self.chat==n(&c["chat"]) && self.generation==c["generation"].as_u64().unwrap_or_default() =>
