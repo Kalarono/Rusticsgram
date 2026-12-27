@@ -214,6 +214,9 @@ public final class Calls implements CallAudio.Listener {
             public void frame(byte[] data,int width,int height,int rotation){
                 if(frames!=null)frames.frame(data,width,height,rotation);
             }
+            public void captured(byte[] data,int width,int height,int rotation){
+                if(frames!=null)frames.captured(data,width,height,rotation);
+            }
             public void remoteCameraOff(){if(frames!=null)frames.remoteCameraOff();}
             public void signaling(byte[] data){
                 main.post(()->{

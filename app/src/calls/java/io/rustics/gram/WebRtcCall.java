@@ -44,7 +44,8 @@ final class WebRtcCall implements CallMedia {
         engine=new NTgCalls();
         engine.onSignalingData((ignored,data)->events.signaling(data));
         engine.onFrames((id,mode,device,frames)->{
-            if(id!=user || mode!=StreamMode.PLAYBACK || device!=StreamDevice.CAMERA || frames==null)return;
+            if(id!=user || (mode!=StreamMode.PLAYBACK && mode!=StreamMode.CAPTURE)
+                    || device!=StreamDevice.CAMERA || frames==null)return;
             // JNI copies the I420 planes into a Java-owned array. Keep only the newest frame.
             for(int i=frames.size()-1;i>=0;i--){
                 Frame frame=frames.get(i);
@@ -57,7 +58,8 @@ final class WebRtcCall implements CallMedia {
                     case VIDEO_ROTATION_270:rotation=270;break;
                     default:rotation=0;
                 }
-                events.frame(frame.data,info.width,info.height,rotation);
+                if(mode==StreamMode.CAPTURE)events.captured(frame.data,info.width,info.height,rotation);
+                else events.frame(frame.data,info.width,info.height,rotation);
                 return;
             }
         });
@@ -97,7 +99,7 @@ final class WebRtcCall implements CallMedia {
             // Negotiate reception before connecting. The controller handles a failed
             // video writer separately from the already active voice channel.
             try{playback(true);}
-            catch(RuntimeException | LinkageError unavailable){playback(false);}
+            catch(Exception | LinkageError unavailable){playback(false);}
         }
         engine.connectP2p(userId, servers, libs, state.optBoolean("allow_p2p"), state.optString("custom_parameters", null));
     }

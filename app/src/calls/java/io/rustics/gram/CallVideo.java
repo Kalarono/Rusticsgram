@@ -6,6 +6,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -24,7 +25,10 @@ final class CallVideo {
     private final Runnable fail;
     private final Handler main=new Handler(Looper.getMainLooper());
     private Activity host;
-    private CallVideoView screen,output;
+    private CallVideoView screen,output,thumbnail;
+    private Capture capture;
+    private boolean transmitting;
+    private static final long FRAME_TIMEOUT_MS=8000;
     private TextView hint,local,status;
     private Button first,second;
     private int permission=-1;
@@ -54,6 +58,16 @@ final class CallVideo {
         hint=ui.text(Texts.get(R.string.video_call_waiting),15,Color.WHITE,false);
         hint.setGravity(Gravity.CENTER);
         display.addView(hint,MATCH_PARENT,MATCH_PARENT);
+        thumbnail=new CallVideoView(activity,true);
+        android.graphics.drawable.GradientDrawable outline=ui.rounded(Color.TRANSPARENT,2);
+        outline.setStroke(ui.dp(1),Color.WHITE);
+        thumbnail.setForeground(outline);
+        thumbnail.setContentDescription(Texts.get(R.string.video_call_preview));
+        thumbnail.setVisibility(View.INVISIBLE);
+        int edge=ui.dp(side || width<320?56:76);
+        FrameLayout.LayoutParams corner=new FrameLayout.LayoutParams(edge,edge*3/4,Gravity.BOTTOM|Gravity.END);
+        corner.bottomMargin=corner.rightMargin=ui.dp(4);
+        display.addView(thumbnail,corner);
         int preview=side?height-156:(height<520?height/3:height*2/5);
         container.addView(display,new LinearLayout.LayoutParams(side?0:MATCH_PARENT,
                 ui.dp(Math.max(100,Math.min(360,preview))),side?1:0));
@@ -73,6 +87,9 @@ final class CallVideo {
         ui.gap(body,side?2:8);
         CallVideoView bound=screen;
         bound.onFirstFrame=()->{if(screen==bound && active)hint.setVisibility(View.GONE);};
+        thumbnail.onFirstFrame=()->{
+            if(screen==bound && capture!=null)thumbnail.setVisibility(View.VISIBLE);
+        };
         first=ui.button("",true,()->{
             if(screen!=bound || !canChangeCamera())return;
             if(lens!=Lens.OFF)sources(true,Lens.OFF);
@@ -120,8 +137,10 @@ final class CallVideo {
     private void controls(){
         if(host==null)return;
         boolean allowed=permitted();
-        local.setText(Texts.get(lens==Lens.OFF?R.string.video_call_muted:
-                lens==Lens.FRONT?R.string.video_call_live_front:R.string.video_call_live_back));
+        int label=R.string.video_call_muted;
+        if(lens==Lens.FRONT)label=transmitting?R.string.video_call_live_front:R.string.video_call_starting_front;
+        if(lens==Lens.BACK)label=transmitting?R.string.video_call_live_back:R.string.video_call_starting_back;
+        local.setText(Texts.get(label));
         first.setText(Texts.get(lens!=Lens.OFF?R.string.video_call_off:
                 allowed?R.string.video_call_front:R.string.video_call_permission));
         second.setVisibility(allowed?View.VISIBLE:View.GONE);
@@ -144,6 +163,7 @@ final class CallVideo {
 
     private void sources(boolean receive,Lens next){
         if(next!=Lens.OFF && (!canChangeCamera() || !permitted()))return;
+        clearCapture();
         if(!receive)hide();
         try{
             media.video(receive,next);
@@ -163,8 +183,53 @@ final class CallVideo {
         }
         active=receive;
         lens=next;
-        synchronized(this){output=receive?screen:null;}
+        synchronized(this){
+            output=receive?screen:null;
+            if(lens!=Lens.OFF){
+                thumbnail.setScaleX(lens==Lens.FRONT?-1f:1f);
+                capture=new Capture();
+                main.postDelayed(capture,FRAME_TIMEOUT_MS);
+            }
+        }
         controls();
+    }
+
+    // NTgCalls opens the Android camera asynchronously. The first captured frame
+    // confirms that opening worked. A stalled stream also needs to be released.
+    private final class Capture implements Runnable {
+        volatile long last=SystemClock.uptimeMillis();
+        boolean seen;
+        public void run(){
+            if(capture!=this)return;
+            long remaining=last+FRAME_TIMEOUT_MS-SystemClock.uptimeMillis();
+            if(remaining>0 && permitted()){main.postDelayed(this,remaining);return;}
+            sources(true,Lens.OFF);
+            if(active)sink.error(Texts.get(R.string.video_call_capture_failed));
+        }
+    }
+
+    synchronized void captured(byte[] data,int width,int height,int rotation){
+        Capture current=capture;
+        if(current==null || !thumbnail.offer(data,width,height,rotation))return;
+        current.last=SystemClock.uptimeMillis();
+        if(current.seen)return;
+        current.seen=true;
+        main.post(()->{
+            if(capture!=current)return;
+            if(!permitted()){sources(true,Lens.OFF);return;}
+            transmitting=true;
+            controls();
+        });
+    }
+
+    private synchronized void clearCapture(){
+        if(capture!=null)main.removeCallbacks(capture);
+        capture=null;
+        transmitting=false;
+        if(thumbnail!=null){
+            thumbnail.clear();
+            thumbnail.setVisibility(View.INVISIBLE);
+        }
     }
 
     synchronized void frame(byte[] data,int width,int height,int rotation){
@@ -185,10 +250,12 @@ final class CallVideo {
 
     void unbind(boolean ending){
         if(active && !ending)sources(false,Lens.OFF);
+        clearCapture();
         hide();
         main.removeCallbacksAndMessages(null);
         if(screen!=null)screen.close();
-        screen=null;
+        if(thumbnail!=null)thumbnail.close();
+        screen=thumbnail=null;
         host=null;
         status=hint=local=null;
         first=second=null;

@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="video_call_preview">Your camera preview</string>
+    <string name="video_call_starting_front">Starting front camera…</string>
+    <string name="video_call_starting_back">Starting rear camera…</string>
+    <string name="video_call_capture_failed">No image from your camera. The camera is off. Your call will continue.</string>
     <string name="video_note_camera_denied">Allow camera access to record a video message or choose an existing video.</string>
     <string name="video_call_title">Video call</string>
     <string name="video_call_start">Video call</string>

@@ -449,6 +449,98 @@ public class CallSessionTest {
         screen.resume();
     }
 
+    private void captureFrame(){
+        peer.events.captured(new byte[]{80,80,80,80,(byte)128,(byte)128},2,2,0);
+        ShadowLooper.idleMainLooper();
+    }
+
+    private boolean visibleLabel(String label){
+        ArrayList<View> matches=new ArrayList<>();
+        ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView()
+                .findViewsWithText(matches,label,View.FIND_VIEWS_WITH_TEXT);
+        for(View match:matches)if(match.isShown() && match instanceof android.widget.TextView
+                && label.contentEquals(((android.widget.TextView)match).getText()))return true;
+        return false;
+    }
+
+    @Test public void cameraIsOnlyReportedLiveAfterItsFirstFrameAndStopsIfOpeningFails()throws Exception{
+        Shadow.<ShadowApplication>extract(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.CAMERA);
+        connectVideo(87);
+        videoButton("Включить переднюю камеру").performClick();
+        assertTrue(visibleLabel("Запуск передней камеры…"));
+        assertFalse(visibleLabel("Передняя камера включена"));
+        ShadowLooper.shadowMainLooper().idleFor(java.time.Duration.ofSeconds(10));
+        assertEquals("true/OFF",picture());
+        assertTrue(visibleLabel("Ваша камера выключена"));
+        assertTrue(owner.active());
+        assertEquals(1,errors.size());
+        captureFrame();
+        assertFalse(visibleLabel("Передняя камера включена"));
+        videoButton("Включить заднюю камеру").performClick();
+        captureFrame();
+        assertTrue(visibleLabel("Задняя камера включена"));
+        ShadowLooper.shadowMainLooper().idleFor(java.time.Duration.ofSeconds(4));
+        captureFrame();
+        ShadowLooper.shadowMainLooper().idleFor(java.time.Duration.ofSeconds(4));
+        assertTrue(visibleLabel("Задняя камера включена"));
+        ShadowLooper.shadowMainLooper().idleFor(java.time.Duration.ofSeconds(6));
+        assertEquals("true/OFF",picture());
+        assertTrue(owner.active());
+    }
+
+    @Test public void brokenFramesNeverCountAsCameraStartAndBackPreviewClearsOnSwitch()throws Exception{
+        Shadow.<ShadowApplication>extract(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.CAMERA);
+        connectVideo(67);
+        videoButton("Включить заднюю камеру").performClick();
+        ArrayList<View> previews=new ArrayList<>();
+        peer.events.captured(new byte[1],640,480,0);
+        ShadowLooper.idleMainLooper();
+        assertTrue(visibleLabel("Запуск задней камеры…"));
+        captureFrame();
+        long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+        do{
+            Thread.sleep(5);
+            ShadowLooper.idleMainLooper();
+            previews.clear();
+            ShadowAlertDialog.getLatestAlertDialog().getWindow().getDecorView().findViewsWithText(previews,
+                    Texts.get(R.string.video_call_preview),View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+        }while((previews.isEmpty() || !previews.get(0).isShown()) && System.nanoTime()<deadline);
+        assertEquals(1,previews.size());
+        View preview=previews.get(0);
+        assertTrue(preview.isShown());
+        videoButton("Переключить на переднюю камеру").performClick();
+        assertFalse(preview.isShown());
+        assertTrue(visibleLabel("Запуск передней камеры…"));
+        videoButton("Выключить камеру").performClick();
+        captureFrame();
+        assertFalse(preview.isShown());
+    }
+
+    @Test public void cameraTimeoutAndFramesCannotLeakAcrossPauseOrRedial()throws Exception{
+        Shadow.<ShadowApplication>extract(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.CAMERA);
+        connectVideo(88);
+        CallMedia.Events previous=peer.events;
+        videoButton("Включить переднюю камеру").performClick();
+        captureFrame();
+        assertTrue(visibleLabel("Передняя камера включена"));
+        screen.pause().resume();
+        ShadowLooper.idleMainLooper();
+        captureFrame();
+        assertTrue(visibleLabel("Ваша камера выключена"));
+        owner.stop();
+        connectVideo(89);
+        videoButton("Включить заднюю камеру").performClick();
+        previous.captured(new byte[]{70,70,70,70,(byte)128,(byte)128},2,2,0);
+        ShadowLooper.idleMainLooper();
+        assertFalse(visibleLabel("Задняя камера включена"));
+        captureFrame();
+        assertTrue(visibleLabel("Задняя камера включена"));
+        videoButton("Выключить камеру").performClick();
+        ShadowLooper.shadowMainLooper().idleFor(java.time.Duration.ofSeconds(12));
+        assertTrue(errors.toString(),errors.isEmpty());
+        assertTrue(owner.active());
+    }
+
     @Test public void cameraNeedsBothAndroidAccessAndAnExplicitTapAndNeverRestartsOnResume()throws Exception{
         ShadowApplication app=Shadow.extract(RuntimeEnvironment.getApplication());
         app.denyPermissions(Manifest.permission.CAMERA);

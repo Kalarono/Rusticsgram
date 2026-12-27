@@ -19,10 +19,9 @@ import java.util.concurrent.TimeUnit;
 /** Displays packed I420 frames. Offered arrays must remain immutable after delivery. */
 final class CallVideoView extends View {
     private static final long MAX_PIXELS = 1920L * 1080;
-    private static final long FRAME_INTERVAL_MS = 50;
-    private static final int MAX_RENDER_EDGE = 640;
+    private final int intervalMs, maxEdge;
     private static final ThreadPoolExecutor CONVERTER = new ThreadPoolExecutor(
-            1, 1, 10, TimeUnit.SECONDS, new ArrayBlockingQueue<>(16),
+            2, 2, 10, TimeUnit.SECONDS, new ArrayBlockingQueue<>(16),
             runnable -> new Thread(runnable, "CallVideoConverter"));
     static {
         CONVERTER.allowCoreThreadTimeOut(true);
@@ -46,20 +45,26 @@ final class CallVideoView extends View {
     Runnable onFirstFrame;
 
     CallVideoView(Context context) {
+        this(context, false);
+    }
+
+    CallVideoView(Context context, boolean miniature) {
         super(context);
+        maxEdge = miniature ? 160 : 640;
+        intervalMs = miniature ? 100 : 50;
     }
 
     /** Called from a decoder thread. Replaces any frame waiting for conversion. */
-    void offer(byte[] packedI420, int width, int height, int rotationDegrees) {
+    boolean offer(byte[] packedI420, int width, int height, int rotationDegrees) {
         if (packedI420 == null || width <= 0 || height <= 0 || width > 4096 || height > 4096 ||
                 (rotationDegrees != 0 && rotationDegrees != 90 &&
-                 rotationDegrees != 180 && rotationDegrees != 270)) return;
+                 rotationDegrees != 180 && rotationDegrees != 270)) return false;
         long pixels = (long) width * height;
-        if (pixels > MAX_PIXELS) return;
+        if (pixels > MAX_PIXELS) return false;
         long chroma = ((width + 1L) / 2) * ((height + 1L) / 2);
-        if (pixels + 2 * chroma != packedI420.length) return;
+        if (pixels + 2 * chroma != packedI420.length) return false;
         synchronized (lock) {
-            if (closed) return;
+            if (closed) return false;
             pending = new Frame(packedI420, width, height, rotationDegrees, generation);
             if (!working) {
                 working = true;
@@ -68,8 +73,10 @@ final class CallVideoView extends View {
                 } catch (RejectedExecutionException full) {
                     working = false;
                     pending = null;
+                    return false;
                 }
             }
+            return true;
         }
     }
 
@@ -112,7 +119,7 @@ final class CallVideoView extends View {
                     working = false;
                     return;
                 }
-                delay = Math.max(0, lastStart + FRAME_INTERVAL_MS - SystemClock.uptimeMillis());
+                delay = Math.max(0, lastStart + intervalMs - SystemClock.uptimeMillis());
             }
             if (delay > 0) {
                 try {
@@ -180,9 +187,9 @@ final class CallVideoView extends View {
     private Bitmap convert(Frame frame) {
         int cw = (frame.width + 1) / 2, ch = (frame.height + 1) / 2;
         int uOffset = frame.width * frame.height, vOffset = uOffset + cw * ch;
-        int edge = Math.max(MAX_RENDER_EDGE, Math.max(frame.width, frame.height));
-        int w = Math.max(1, frame.width * MAX_RENDER_EDGE / edge);
-        int h = Math.max(1, frame.height * MAX_RENDER_EDGE / edge);
+        int edge = Math.max(maxEdge, Math.max(frame.width, frame.height));
+        int w = Math.max(1, frame.width * maxEdge / edge);
+        int h = Math.max(1, frame.height * maxEdge / edge);
         int outWidth = frame.rotation == 90 || frame.rotation == 270 ? h : w;
         int outHeight = frame.rotation == 90 || frame.rotation == 270 ? w : h;
         int[] pixels;

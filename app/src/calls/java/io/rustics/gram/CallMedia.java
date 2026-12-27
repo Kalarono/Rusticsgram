@@ -12,6 +12,7 @@ interface CallMedia {
         void connected();
         void failed();
         void frame(byte[] i420,int width,int height,int rotation);
+        void captured(byte[] i420,int width,int height,int rotation);
         void remoteCameraOff();
     }
 

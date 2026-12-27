@@ -10,6 +10,10 @@
     <string name="video_call_confirm">Начать видеозвонок?</string>
     <string name="video_call_failed">Не удалось установить видеозвонок</string>
     <string name="video_call_remote">Видео собеседника</string>
+    <string name="video_call_preview">Видео с вашей камеры</string>
+    <string name="video_call_starting_front">Запуск передней камеры…</string>
+    <string name="video_call_starting_back">Запуск задней камеры…</string>
+    <string name="video_call_capture_failed">С камеры нет изображения. Камера выключена, разговор продолжается.</string>
     <string name="video_call_waiting">Ожидание видео собеседника</string>
     <string name="video_call_permission">Разрешить камеру</string>
     <string name="video_call_denied">Нет доступа к камере. Звонок продолжается без вашей камеры.</string>
