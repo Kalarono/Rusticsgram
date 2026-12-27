@@ -3391,6 +3391,24 @@ fn language_changes_local_labels_without_translating_telegram_content() {
 }
 
 #[test]
+fn chat_preview_tracks_the_last_messages_own_protection() {
+    let mut e = active();
+    let mut last = msg(77, 42);
+    last["can_be_saved"] = json!(false);
+    e.remember_chat(&json!({"id":77,"has_protected_content":false,"last_message":last}));
+    assert_eq!(e.chats[&77]["lastProtected"], true);
+    assert_eq!(e.chats[&77]["protected"], false);
+    for allowed in [true, false] {
+        last["can_be_saved"] = json!(allowed);
+        e.update(&json!({"@type":"updateChatLastMessage","chat_id":77,"last_message":last,"positions":[]}));
+        assert_eq!(e.chats[&77]["lastProtected"], !allowed);
+        assert_eq!(e.chats[&77]["protected"], false);
+    }
+    e.update(&json!({"@type":"updateChatLastMessage","chat_id":77,"positions":[]}));
+    assert_eq!(e.chats[&77]["lastProtected"], false);
+}
+
+#[test]
 fn language_changes_cached_previews_and_keeps_secret_and_custom_names_private() {
     let mut e = Engine::new(&json!({"uiLanguage":"ru"}));
     let photo = json!({"content":{"@type":"messagePhoto","caption":{"text":"Фото"}}});

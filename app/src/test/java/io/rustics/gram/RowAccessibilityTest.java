@@ -328,13 +328,16 @@ public class RowAccessibilityTest {
                     .put(obj("id",1,"title","Чат","text","Личные данные","secret",1))
                     .put(obj("id",2,"title","Чат","text","Личные данные","protected",true))
                     .put(obj("id",3,"title","Чат","text","Личные данные","spoiler",true))
-                    .put(obj("id",4,"title","Чат","text","Личные данные","timed",true)));
+                    .put(obj("id",4,"title","Чат","text","Личные данные","timed",true))
+                    .put(obj("id",5,"title","Чат","text","Личные данные","lastProtected",true)));
             FrameLayout parent=new FrameLayout(activity);
             View row=null;
             for(int i=0;i<rows.getCount();i++){
                 row=rows.getView(i,row,parent);
                 assertFalse(String.valueOf(row.getContentDescription()).contains("Личные данные"));
             }
+            rows.set(new JSONArray().put(obj("id",5,"title","Чат","text","Обычное сообщение","lastProtected",false)));
+            assertTrue(String.valueOf(rows.getView(0,row,parent).getContentDescription()).contains("Обычное сообщение"));
         } finally {
             controller.pause().stop().destroy();
         }
