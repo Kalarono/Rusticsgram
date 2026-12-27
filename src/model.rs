@@ -655,6 +655,19 @@ pub fn message(m: &V, sender: &str) -> V {
     if row["media"]["kind"] == "audio" {
         row["backgroundAudio"] = json!(m["can_be_saved"] == true);
     }
+    if row["media"]["kind"] == "video"
+        && row["pending"] != true
+        && row["spoiler"] != true
+        && m["can_be_saved"] == true
+        && m["self_destruct_type"].is_null()
+        && m["ephemeral_content"].is_null()
+        && m["scheduling_state"].is_null()
+        && m["self_destruct_in"].as_f64().unwrap_or_default() <= 0.0
+        && m["auto_delete_in"].as_f64().unwrap_or_default() <= 0.0
+        && n(&m["paid_message_star_count"]) == 0
+    {
+        row["picture"] = json!(true);
+    }
     row["reactions"] = m["interaction_info"]["reactions"]["reactions"].clone();
     row["canViewReactors"] =
         json!(m["interaction_info"]["reactions"]["can_get_added_reactions"] == true);

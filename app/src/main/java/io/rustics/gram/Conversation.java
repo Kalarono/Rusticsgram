@@ -649,6 +649,33 @@ final class Conversation {
         return true;
     }
     JSONObject currentItem(long id){return rows.getItem(rows.index(id));}
+    private boolean visibleAlbumItem(JSONObject item){
+        if(item==null || item.optLong("id")<=0 || item.optBoolean("ad")
+                || item.optBoolean("timed") || item.optBoolean("ephemeral")
+                || item.optBoolean("spoiler") || item.optBoolean("pending")
+                || item.optBoolean("failed"))return false;
+        JSONObject media=item.optJSONObject("media");
+        return media!=null && media.optLong("file")>0 &&
+                ("photo".equals(media.optString("kind")) || "video".equals(media.optString("kind")));
+    }
+    JSONObject albumNeighbor(long mid,int direction){
+        if(secret || protectedContent || Math.abs(direction)!=1)return null;
+        int from=rows.index(mid);
+        JSONObject item=rows.getItem(from);
+        if(!visibleAlbumItem(item))return null;
+        String album=item.optString("albumId","");
+        if(album.isEmpty() || "0".equals(album))return null;
+        for(int i=from+direction;i>=0 && i<rows.getCount();i+=direction){
+            JSONObject next=rows.getItem(i);
+            if(visibleAlbumItem(next) && album.equals(next.optString("albumId","")))return next;
+        }
+        return null;
+    }
+    boolean canShowPicture(long mid){
+        JSONObject row=currentItem(mid);
+        return !secret && !protectedContent && timer==0 && visibleAlbumItem(row)
+                && row.optBoolean("picture") && "video".equals(row.optJSONObject("media").optString("kind"));
+    }
     void afterExtraSend(){
         if(detached)host.cmd("latest");
         clearReply();
@@ -1135,8 +1162,8 @@ final class Conversation {
         protectedContent=chat.optBoolean("protected");
         boolean writable=chat.optBoolean("write");
         if(callButton!=null)callButton.setVisibility(chat.has("bot")&&!chat.optBoolean("bot")?View.VISIBLE:View.GONE);
+        timer=chat.optInt("timer");
         if(secret){
-            timer=chat.optInt("timer");
             keyHash=e.optString("keyHash","");
             String state=e.optString("secretState");
             boolean ready="secretChatStateReady".equals(state);

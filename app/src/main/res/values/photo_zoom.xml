@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="photo_zoom_in">Увеличить фото</string>
+    <string name="photo_zoom_out">Уменьшить фото</string>
+    <string name="photo_zoom_reset">Исходный масштаб</string>
+</resources>

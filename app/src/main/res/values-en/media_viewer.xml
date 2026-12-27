@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="viewer_previous">Previous album item</string>
+    <string name="viewer_next">Next album item</string>
+    <string name="viewer_picture">Picture-in-picture</string>
+    <string name="viewer_unavailable">Could not open video in a separate window</string>
+    <string name="viewer_changed">This attachment changed or is no longer available</string>
+</resources>

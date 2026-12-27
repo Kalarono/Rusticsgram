@@ -39,6 +39,11 @@ import java.util.zip.GZIPInputStream;
 /** Local media viewer. Call show and close on the main thread. */
 public final class Media {
     public interface ErrorSink { void error(String text); }
+    interface Controls {
+        Runnable previous();
+        Runnable next();
+        Runnable picture();
+    }
     private static final long IMAGE_LIMIT = 16L * 1024 * 1024;
     private static final long TGS_LIMIT = 2L * 1024 * 1024;
     static final ExecutorService DECODER = Executors.newSingleThreadExecutor();
@@ -72,6 +77,11 @@ public final class Media {
         show(kind, path, caption, "", "", displayed);
     }
     public void show(String kind, String path, String caption, String title, String performer, Runnable displayed) {
+        show(kind,path,caption,title,performer,displayed,null);
+    }
+
+    void show(String kind, String path, String caption, String title, String performer,
+              Runnable displayed, Controls controls) {
         close();
         File file = path == null ? null : new File(path);
         if (file == null || !file.isFile() || !file.canRead()) {
@@ -111,7 +121,11 @@ public final class Media {
         body.setGravity(Gravity.CENTER);
         body.setPadding(dp(16), dp(12), dp(16), dp(12));
         FrameLayout frame = new FrameLayout(activity);
-        int height = Math.min(dp(320), activity.getResources().getDisplayMetrics().heightPixels / 2);
+        int screen = activity.getResources().getDisplayMetrics().heightPixels;
+        int height = Math.min(dp(320), screen / 2);
+        if (photo || "video".equals(kind)) {
+            height = Math.min(height, Math.max(dp(96),screen-dp(234)));
+        }
         if (audio) {
             if (!performer.isEmpty()) {
                 TextView artist = new TextView(activity);
@@ -126,13 +140,18 @@ public final class Media {
             TextView label = new TextView(activity);
             label.setText(caption);
             label.setPadding(0, dp(12), 0, 0);
+            if (photo || "video".equals(kind)) {
+                label.setMaxHeight(Math.max(dp(44),Math.min(dp(112),screen-height-dp(202))));
+                label.setMovementMethod(android.text.method.ScrollingMovementMethod.getInstance());
+            }
             body.addView(label);
         }
         if (silentLoop) {
             gifViewer = new GifViewer(activity);
             frame.addView(gifViewer, new FrameLayout.LayoutParams(-1, -1));
         } else if (photo || webp) {
-            image = new ImageView(activity);
+            image = photo ? new ZoomPhoto(activity) : new ImageView(activity);
+            if (photo) image.setContentDescription(Texts.get(R.string.ui_photo));
             image.setScaleType(ImageView.ScaleType.FIT_CENTER);
             frame.addView(image, new FrameLayout.LayoutParams(-1, -1));
         } else if (tgs) {
@@ -189,6 +208,7 @@ public final class Media {
                 } catch (IllegalStateException ignored) { }
             });
         }
+        if (photo || "video".equals(kind)) addTools(body, controls, token);
         dialog = new AlertDialog.Builder(activity)
                 .setTitle(audio ? (title.isEmpty() ? Texts.get(R.string.ui_audio) : title)
                         : gif || gifVideo ? "GIF" : photo ? Texts.get(R.string.ui_photo) : movie ? Texts.get(R.string.ui_video) : voice ? Texts.get(R.string.ui_voice_message) : Texts.get(R.string.ui_sticker))
@@ -262,6 +282,38 @@ public final class Media {
             }
         } catch (Exception e) { fail(token); }
     }
+    boolean visible() { return dialog != null && dialog.isShowing(); }
+
+    int videoPosition() {
+        return video == null || !visible() ? -1 : Math.max(0, video.getCurrentPosition());
+    }
+
+    private void addTools(LinearLayout body, Controls actions, int token) {
+        LinearLayout tools = new LinearLayout(activity);
+        tools.setGravity(Gravity.CENTER);
+        Ui ui = new Ui(activity);
+        if (actions != null) {
+            tool(ui,tools,R.drawable.ic_album_previous,R.string.viewer_previous,actions.previous(),token);
+        }
+        if (image instanceof ZoomPhoto) {
+            ZoomPhoto zoom = (ZoomPhoto) image;
+            tool(ui,tools,R.drawable.ic_photo_zoom_out,R.string.photo_zoom_out,zoom::zoomOut,token);
+            tool(ui,tools,R.drawable.ic_photo_zoom_in,R.string.photo_zoom_in,zoom::zoomIn,token);
+        }
+        if (actions != null) {
+            tool(ui,tools,R.drawable.ic_picture,R.string.viewer_picture,actions.picture(),token);
+            tool(ui,tools,R.drawable.ic_album_next,R.string.viewer_next,actions.next(),token);
+        }
+        if (tools.getChildCount() != 0) body.addView(tools,1,new LinearLayout.LayoutParams(-1, dp(48)));
+    }
+
+    private void tool(Ui ui,LinearLayout bar,int icon,int desc,Runnable action,int token) {
+        if (action == null) return;
+        bar.addView(ui.icon(icon, Texts.get(desc), () -> {
+            if (token == generation && visible()) action.run();
+        }),dp(48),dp(48));
+    }
+
     private final class MusicControls {
         private final int token;
         private final Runnable count;

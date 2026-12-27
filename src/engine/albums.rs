@@ -46,6 +46,10 @@ pub(crate) fn annotate(row: &mut V, message: &V) {
         return;
     }
     row["album"] = json!(true);
+    if matches!(s(&row["media"]["kind"]), "photo" | "video") {
+        // TDLib serializes int64 as decimal strings. Don't round through a double on Android.
+        row["albumId"] = json!(n(&message["media_album_id"]).to_string());
+    }
     if ty(&message["sending_state"]) != "messageSendingStatePending" {
         return;
     }
@@ -112,6 +116,30 @@ pub(super) fn input(kind: &str, item: &V, chat: &V, markdown: bool) -> Option<V>
 }
 
 impl Engine {
+    pub(super) fn album_move_allowed(&self, source: &V, target: i64, file: &V) -> bool {
+        let from = n(&source["fromAlbum"]);
+        let album = s(&source["albumId"]);
+        let member = |id| {
+            self.history.rows.get(&id).is_some_and(|r| {
+                r["albumId"] == album
+                    && r["pending"] != true
+                    && r["ephemeral"] != true
+                    && r["timed"] != true
+                    && r["spoiler"] != true
+                    && matches!(s(&r["media"]["kind"]), "photo" | "video")
+                    && n(&r["media"]["file"]) > 0
+                    && (id != target || r["media"]["file"] == *file)
+            })
+        };
+        from != target
+            && from > 0
+            && target > 0
+            && !album.is_empty()
+            && self.export_allowed()
+            && member(from)
+            && member(target)
+    }
+
     pub(super) fn album_progress(&mut self, file: &V) {
         let id = n(&file["id"]);
         if id <= 0 || (self.uploads.is_empty() && !self.albums.waiting()) {
@@ -259,6 +287,113 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const ALBUM: &str = "-9223372036854775789";
+
+    fn clip_message(id: i64) -> V {
+        json!({"@type":"message","id":id,"chat_id":77,"can_be_saved":true,"media_album_id":ALBUM,
+        "content":{"@type":"messageVideo","video":{"video":{"id":100+id,"size":4096}}}})
+    }
+
+    #[test]
+    fn viewer_preserves_64_bit_album_identity_and_restricts_picture_mode() {
+        let v = clip_message(1);
+        let row = message(&v, "");
+        assert_eq!(row["albumId"], ALBUM);
+        assert_eq!(row["picture"], true);
+        for (field, invalid) in [
+            ("can_be_saved", json!(false)),
+            ("auto_delete_in", json!(0.125)),
+            (
+                "self_destruct_type",
+                json!({"@type":"messageSelfDestructTypeTimer"}),
+            ),
+            ("paid_message_star_count", json!(2)),
+            (
+                "sending_state",
+                json!({"@type":"messageSendingStatePending"}),
+            ),
+        ] {
+            let mut denied = v.clone();
+            denied[field] = invalid;
+            assert_ne!(message(&denied, "")["picture"], true, "{field}");
+        }
+        let mut secret = v;
+        secret["content"]["is_secret"] = json!(true);
+        assert!(message(&secret, "")["albumId"].is_null());
+        secret["content"]["is_secret"] = json!(false);
+        secret["content"]["has_spoiler"] = json!(true);
+        assert_ne!(message(&secret, "")["picture"], true);
+    }
+
+    fn move_to_next() -> V {
+        json!({"cmd":"media","chat":77,"id":2,"generation":3,"fromAlbum":1,"albumId":ALBUM,"file":102})
+    }
+
+    #[test]
+    fn viewer_rechecks_album_members_and_does_not_open_a_replaced_or_hidden_file() {
+        for field in ["albumId", "spoiler", "pending", "ephemeral", "file"] {
+            let mut e = engine();
+            e.put_message(&clip_message(1), true);
+            e.put_message(&clip_message(2), true);
+            let mut row = e.history.rows[&2].clone();
+            match field {
+                "file" => row["media"]["file"] = json!(666),
+                "albumId" => row[field] = json!("17"),
+                _ => row[field] = json!(true),
+            }
+            e.history.rows.insert(2, row.clone());
+            e.command(&move_to_next());
+            assert!(
+                !e.requests.iter().any(|r| ty(r) == "downloadFile"),
+                "{field}"
+            );
+            e.history.rows.insert(2, message(&clip_message(2), ""));
+            e.command(&move_to_next());
+            let request = e.requests.pop().unwrap();
+            assert_eq!(ty(&request), "downloadFile");
+            e.history.rows.insert(2, row);
+            e.update(
+                &json!({"@type":"file","id":102,"local":{"is_downloading_completed":true,
+                "path":"/private/movie.mp4"},"@extra":request["@extra"]}),
+            );
+            assert!(!e.events.iter().any(|r| r["event"] == "media"), "{field}");
+        }
+    }
+
+    #[test]
+    fn viewer_does_not_expose_a_hidden_caption_through_the_dialog() {
+        let mut e = engine();
+        let mut movie = clip_message(2);
+        movie["content"]["caption"] = json!({"@type":"formattedText","text":"hidden text",
+            "entities":[{"@type":"textEntity","offset":0,"length":6,"type":{"@type":"textEntityTypeSpoiler"}}]});
+        e.put_message(&movie, true);
+        e.command(&json!({"cmd":"media","chat":77,"generation":3,"id":2}));
+        let request = e.requests.pop().unwrap();
+        e.update(
+            &json!({"@type":"file","id":102,"local":{"is_downloading_completed":true,
+            "path":"/private/movie.mp4"},"@extra":request["@extra"]}),
+        );
+        let ready = e.events.iter().find(|r| r["event"] == "media").unwrap();
+        assert_eq!(ready["source"]["caption"], "");
+    }
+
+    #[test]
+    fn viewer_identifies_the_exact_downloaded_video_in_its_chat() {
+        let mut e = engine();
+        e.put_message(&clip_message(1), true);
+        e.put_message(&clip_message(2), true);
+        e.command(&move_to_next());
+        let request = e.requests.pop().unwrap();
+        assert_eq!(ty(&request), "downloadFile");
+        e.update(
+            &json!({"@type":"file","id":102,"local":{"is_downloading_completed":true,
+            "path":"/private/movie.mp4"},"@extra":request["@extra"]}),
+        );
+        let source = &e.events.iter().find(|r| r["event"] == "media").unwrap()["source"];
+        assert_eq!(source["file"], 102);
+        assert_eq!(source["message"], 2);
+    }
 
     fn engine() -> Engine {
         let mut e = Engine {

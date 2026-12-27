@@ -76,7 +76,7 @@ final class Native {
     void playerChanged(){if(listener!=null)listener.onEvent(obj("event","player"));}
     boolean audioBusy(){
         Calls calls=backgroundCall.get();
-        return Calls.ringing() || (listener!=null && listener.audioBusy()) || (calls!=null && calls.active());
+        return VideoPicture.active() || Calls.ringing() || (listener!=null && listener.audioBusy()) || (calls!=null && calls.active());
     }
     boolean alertsEnabled(){return prefs.getBoolean("alerts",false);}
     boolean readyForPush(int account){
@@ -90,7 +90,7 @@ final class Native {
     private void suspendNetwork(){
         if(listener!=null || switching || !started || !Push.active(app) || Delivery.direct(app))return;
         Calls calls=backgroundCall.get();
-        if((calls!=null && calls.active()) || Calls.ringing()){
+        if(VideoPicture.active() || (calls!=null && calls.active()) || Calls.ringing()){
             main.postDelayed(idle,15000);
             return;
         }
@@ -189,6 +189,7 @@ final class Native {
 
     void change(int selected, boolean logout) {
         if (switching) return;
+        VideoPicture.stopAll();
         MusicService.stopAll();
         if(logout){
             VoicePlaybackPositions.clear(app,slot);
@@ -220,6 +221,9 @@ final class Native {
     private void deliver(JSONObject e, int generation) {
         if (generation != epoch) return;
         String type = e.optString("event");
+        if("picture".equals(type) && "stop".equals(e.optString("state")))VideoPicture.revoke(e.optLong("token"));
+        if("call".equals(type) && e.optJSONObject("value")!=null &&
+                "updateCall".equals(e.optJSONObject("value").optString("@type")))VideoPicture.stopAll();
         if(type.equals("musicFile") || type.equals("musicStopped") || type.equals("musicRemoved")
                 || type.equals("musicCaption")){
             if(!switching)MusicService.event(e,epoch);
@@ -268,6 +272,7 @@ final class Native {
         }
         Calls calls = backgroundCall.get();
         if (type.equals("failure") || (type.equals("auth") && !"Ready".equals(e.optString("stage")))) {
+            VideoPicture.stopAll();
             MusicService.stopAll();
             deferredSent = deferredSticker = deferredSelection = null;
             Portrait.reset();

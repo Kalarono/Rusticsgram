@@ -39,7 +39,7 @@ public class MainActivity extends Activity implements Native.Listener {
     Calls calls;
     Voice voice;
     Media media;
-    private JSONObject displayedSource;
+    private ViewerSession viewer;
     Attachments attachments;
     final MessageCards.Picker cardPicker=new MessageCards.Picker();
     final Handler main = new Handler(Looper.getMainLooper());
@@ -198,6 +198,7 @@ public class MainActivity extends Activity implements Native.Listener {
         if(Delivery.direct(this))Delivery.start(this);
     }
     @Override protected void onPause(){
+        if(viewer!=null)viewer.cancelCheck();
         if(conversation!=null){
             conversation.closeSecret();
             conversation.saveDraft();
@@ -320,6 +321,7 @@ public class MainActivity extends Activity implements Native.Listener {
     }
 
     private void reset(String name,boolean secure){
+        if(viewer!=null)media.close();
         if(signIn!=null){signIn.close();signIn=null;}
         closeAccountSettings();
         closeCommunity();
@@ -1050,15 +1052,17 @@ public class MainActivity extends Activity implements Native.Listener {
     private void endDownload(){
         if(downloading!=null){downloading.dismiss();downloading=null;}
     }
-    private boolean ordinarySource(Conversation room,JSONObject source){
+    boolean ordinarySource(Conversation room,JSONObject source){
         if(room==null || !showsConversation(room) || room.id!=source.optLong("chat")
                 || room.attachmentGeneration()!=source.optLong("generation")
                 || room.attachmentTopic()!=source.optLong("topic"))return false;
         JSONObject row=room.currentItem(source.optLong("message"));
-        return row!=null && !row.optBoolean("ephemeral") && !row.optBoolean("timed");
+        if(row==null || row.optBoolean("ephemeral") || row.optBoolean("timed"))return false;
+        JSONObject media=row.optJSONObject("media");
+        return !source.has("file") || (media!=null && media.optLong("file")==source.optLong("file"));
     }
     void checkMedia(Conversation room){
-        if(displayedSource!=null && !ordinarySource(room,displayedSource))media.close();
+        if(viewer!=null)viewer.check(room);
     }
     private void viewMedia(JSONObject e){
         endDownload();
@@ -1071,15 +1075,17 @@ public class MainActivity extends Activity implements Native.Listener {
         }
         long chat=src.optLong("chat"), story=src.optLong("story");
         boolean[] viewed={false};
+        ViewerSession session=story>0?null:new ViewerSession(this,conversation,e);
         media.show(e.optString("kind"),e.optString("path"),src.optString("caption"),
                 src.optString("title"),src.optString("performer"),()->{
             viewed[0]=true;
             cmd("shown","chat",chat,"message",src.optLong("message"),"story",story);
-        });
+        },session);
+        if(!media.visible())return;
         if(story>0)media.onClosed=()->{if(viewed[0])cmd("hidden","chat",chat,"story",story);};
         else{
-            displayedSource=src;
-            media.onClosed=()->displayedSource=null;
+            viewer=session;
+            media.onClosed=()->{session.cancelCheck();if(viewer==session)viewer=null;};
         }
     }
     @Override public boolean retryUpload(JSONObject event, java.io.File file){
@@ -1217,6 +1223,10 @@ public class MainActivity extends Activity implements Native.Listener {
                 if(e.optBoolean("transfers"))downloading.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->transfers.show());
                 break;
             case "mediaCancelled":endDownload();break;
+            case "picture":
+                if("stop".equals(e.optString("state")))VideoPicture.revoke(e.optLong("token"));
+                if(viewer!=null)viewer.result(e);
+                break;
             case "media":viewMedia(e);break;
         }
     }

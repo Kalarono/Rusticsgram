@@ -25,6 +25,7 @@ mod message_links;
 mod message_pins;
 mod music;
 mod own_profile;
+mod picture;
 pub(crate) mod polls;
 mod privacy;
 mod profile;
@@ -176,6 +177,7 @@ pub struct Engine {
     media_token: u64,
     secret_view: Option<secret_media::Viewer>,
     music: music::Music,
+    picture: picture::Picture,
     cache: cache::Cache,
     auto: auto_download::AutoDownload,
     uploads: HashMap<(i64, i64), String>,
@@ -409,6 +411,7 @@ impl Engine {
     }
     fn leave(&mut self) {
         self.cancel_share();
+        self.stop_picture();
         self.composer = Default::default();
         self.cancel_emoji_motion(None);
         self.close_cache();
@@ -853,11 +856,11 @@ impl Engine {
                     self.events.push(json!({"event":"avatar","id":id,"file":file,"token":c["token"],"path":""}));
                 }
             }
-            "close" => { self.close_proxies(); self.diagnostics_invalidate(); self.stop_music(); self.clear_transient_views(); self.send(json!({"@type":"close"})); },
-            "logout" => { self.close_proxies(); self.diagnostics_invalidate(); self.stop_music(); self.clear_transient_views(); self.send(json!({"@type":"logOut"})); },
+            "close" => { self.stop_picture(); self.close_proxies(); self.diagnostics_invalidate(); self.stop_music(); self.clear_transient_views(); self.send(json!({"@type":"close"})); },
+            "logout" => { self.stop_picture(); self.close_proxies(); self.diagnostics_invalidate(); self.stop_music(); self.clear_transient_views(); self.send(json!({"@type":"logOut"})); },
             "idle" if !self.foreground && self.auth=="Ready" => self.idle_requested=true,
             "foreground" => {
-                if c["active"] != true {self.dismiss_secret_media();}
+                if c["active"] != true {self.dismiss_secret_media(); self.pause_picture_check();}
                 if c["active"]==true { self.resume_network(); }
                 if self.chat!=0 && self.foreground!=(c["active"]==true) && self.auth=="Ready" {
                     self.send(json!({"@type":if c["active"]==true {"openChat"}else{"closeChat"},"chat_id":self.chat,"@extra":["quiet"]}));
@@ -1186,9 +1189,11 @@ impl Engine {
                 }
                 self.recipient_forward(target,id);
             }
+            "picture" => self.picture_command(c),
             "secretMedia" => self.secret_media_command(c),
             "media" if self.foreground && self.chat != 0 && c["chat"] == self.chat
                 && c["generation"] == self.generation && n(&c["topic"]) == self.topic_id() => {
+                if !c["fromAlbum"].is_null() && !self.album_move_allowed(c,id,&c["file"]) {return;}
                 self.cancel_media();
                 if c["playlist"] == true && self.start_music(id) { return; }
                 if let Some(row)=self.history.rows.get(&id) {
@@ -1209,7 +1214,12 @@ impl Engine {
                         self.download(row["media"].clone(),json!({"chat":self.chat,"message":id,
                             "title":row["media"]["title"],"performer":row["media"]["performer"],"caption":caption}));
                     } else {
-                        self.download(row["media"].clone(),json!({"chat":self.chat,"message":id,"caption":row["text"]}));
+                        let mut source=json!({"chat":self.chat,"message":id,"caption":row["text"]});
+                        if !c["fromAlbum"].is_null() {
+                            source["fromAlbum"]=c["fromAlbum"].clone();
+                            source["albumId"]=c["albumId"].clone();
+                        }
+                        self.download(row["media"].clone(),source);
                     }
                 }
             }
