@@ -268,6 +268,13 @@ impl Engine {
                 80
             ));
         }
+        if n(&m["via_bot_user_id"]) > 0 {
+            row["viaInlineBot"] = json!(true);
+        }
+        if n(&m["sender_business_bot_user_id"]) != 0 {
+            row["businessBot"] = json!(true);
+        }
+        bot_inline::restrict_switch(&mut row);
         self.history.rows.insert(id, row);
         if !history {
             self.history.trim(false);
@@ -1745,6 +1752,7 @@ impl Engine {
                         row["edited"] = json!(true);
                         row["inlineKeyboard"] = inline_keyboard(&u["reply_markup"]);
                     }
+                    bot_inline::restrict_switch(row);
                     self.dirty_history = true;
                 }
             }
