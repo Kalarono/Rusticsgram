@@ -19,6 +19,7 @@ import org.robolectric.annotation.Config;
 import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowActivity;
+import org.robolectric.shadows.ShadowApplication;
 import org.robolectric.shadows.ShadowAlertDialog;
 import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.shadows.ShadowMediaPlayer;
@@ -857,6 +858,86 @@ public class ScreenTest {
                     android.provider.MediaStore.ACTION_PICK_IMAGES,picker.intent.getAction());
             assertEquals("image/*",picker.intent.getType());
         }
+    }
+
+    private void recordVideoNote(OfflineActivity host){
+        host.attachments.offer(ReflectionHelpers.getField(host,"conversation"));
+        android.app.AlertDialog choices=ShadowAlertDialog.getLatestAlertDialog();
+        android.widget.ListView items=choices.getListView();
+        String action=Texts.get(R.string.ui_record_video_message);
+        for(int i=0;i<items.getCount();i++)if(action.equals(items.getItemAtPosition(i))){
+            Shadow.<ShadowAlertDialog>extract(choices).clickOnItem(i);
+            ShadowLooper.idleMainLooper();
+            return;
+        }
+        fail(action);
+    }
+
+    private ShadowActivity.PermissionsRequest videoNoteRequest(ShadowActivity screen){
+        ShadowActivity.PermissionsRequest asked=screen.getLastRequestedPermission();
+        assertNotNull(asked);
+        assertArrayEquals(new String[]{android.Manifest.permission.CAMERA},asked.requestedPermissions);
+        ShadowActivity.IntentForResult request=screen.getNextStartedActivityForResult();
+        if(request!=null)assertEquals("android.content.pm.action.REQUEST_PERMISSIONS",request.intent.getAction());
+        assertNull(screen.getNextStartedActivityForResult());
+        return asked;
+    }
+
+    @Test public void videoNoteUsesSystemCameraAndOnlyCallsNeedsAnAndroidGrant(){
+        OfflineActivity host=controller.get();
+        ShadowActivity screen=Shadow.extract(host);
+        ShadowApplication app=Shadow.extract(host.getApplication());
+        String camera=android.Manifest.permission.CAMERA;
+        app.denyPermissions(camera);
+        JSONObject chat=obj("id",7,"title","Диалог","user",42,"write",true);
+        host.onEvent(obj("event","history","chat",chat,"items",new JSONArray(),"generation",1));
+        recordVideoNote(host);
+        if(Calls.available()){
+            ShadowActivity.PermissionsRequest asked=videoNoteRequest(screen);
+            app.grantPermissions(camera);
+            host.onRequestPermissionsResult(asked.requestCode,asked.requestedPermissions,new int[]{0});
+            assertNull(screen.getNextStartedActivityForResult());
+            android.app.AlertDialog confirm=ShadowAlertDialog.getLatestAlertDialog();
+            assertTrue(confirm.isShowing());
+            confirm.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            ShadowLooper.idleMainLooper();
+        }else assertNull(screen.getLastRequestedPermission());
+        assertEquals(android.provider.MediaStore.ACTION_VIDEO_CAPTURE,
+                screen.getNextStartedActivityForResult().intent.getAction());
+        assertEquals(0,host.uploads);
+    }
+
+    @Test public void decliningVideoNotePermissionDoesNotOpenCamera(){
+        if(!Calls.available())return;
+        OfflineActivity host=controller.get();
+        ShadowActivity screen=Shadow.extract(host);
+        Shadow.<ShadowApplication>extract(host.getApplication()).denyPermissions(android.Manifest.permission.CAMERA);
+        host.onEvent(obj("event","history","chat",obj("id",7,"title","Чат","user",42,"write",true),
+                "items",new JSONArray(),"generation",1));
+        recordVideoNote(host);
+        ShadowActivity.PermissionsRequest asked=videoNoteRequest(screen);
+        host.onRequestPermissionsResult(asked.requestCode,asked.requestedPermissions,new int[]{-1});
+        assertNull(screen.getNextStartedActivityForResult());
+        assertFalse(ShadowAlertDialog.getLatestAlertDialog().isShowing());
+        assertEquals(0,host.uploads);
+    }
+
+    @Test public void grantingVideoNotePermissionAfterLeavingCannotOpenCamera(){
+        if(!Calls.available())return;
+        OfflineActivity host=controller.get();
+        ShadowActivity screen=Shadow.extract(host);
+        ShadowApplication app=Shadow.extract(host.getApplication());
+        String camera=android.Manifest.permission.CAMERA;
+        app.denyPermissions(camera);
+        host.onEvent(obj("event","history","chat",obj("id",7,"title","Чат","user",42,"write",true),
+                "items",new JSONArray(),"generation",1));
+        recordVideoNote(host);
+        ShadowActivity.PermissionsRequest asked=videoNoteRequest(screen);
+        host.onEvent(obj("event","chats","items",new JSONArray(),"query",""));
+        app.grantPermissions(camera);
+        host.onRequestPermissionsResult(asked.requestCode,asked.requestedPermissions,new int[]{0});
+        assertNull(screen.getNextStartedActivityForResult());
+        assertFalse(ShadowAlertDialog.getLatestAlertDialog().isShowing());
     }
 
     @Test public void documentPickerRequiresConfirmationAndCannotSendToAnotherChat(){

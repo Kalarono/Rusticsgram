@@ -1,0 +1,199 @@
+package io.rustics.gram;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import io.rustics.gram.CallMedia.Lens;
+import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+
+/** A single peer's video. A new Activity gets a fresh surface with the camera off. */
+final class CallVideo {
+    private final CallMedia media;
+    private final Calls.Sink sink;
+    private final Runnable fail;
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private Activity host;
+    private CallVideoView screen,output;
+    private TextView hint,local,status;
+    private Button first,second;
+    private int permission=-1;
+    private Lens lens=Lens.OFF;
+    private boolean active,connected,receiveFailed;
+
+    CallVideo(CallMedia media,Calls.Sink sink,Runnable fail){
+        this.media=media;
+        this.sink=sink;
+        this.fail=fail;
+    }
+
+    View bind(Activity activity){
+        host=activity;
+        Ui ui=new Ui(activity);
+        ScrollView scroll=new ScrollView(activity);
+        int height=activity.getResources().getConfiguration().screenHeightDp;
+        int width=activity.getResources().getConfiguration().screenWidthDp;
+        boolean side=width>=480 && height<440;
+        LinearLayout container=side?ui.row():ui.col();
+        ui.pad(container,side?10:16,6);
+        scroll.addView(container,MATCH_PARENT,WRAP_CONTENT);
+        FrameLayout display=new FrameLayout(activity);
+        screen=new CallVideoView(activity);
+        screen.setContentDescription(Texts.get(R.string.video_call_remote));
+        display.addView(screen,MATCH_PARENT,MATCH_PARENT);
+        hint=ui.text(Texts.get(R.string.video_call_waiting),15,Color.WHITE,false);
+        hint.setGravity(Gravity.CENTER);
+        display.addView(hint,MATCH_PARENT,MATCH_PARENT);
+        int preview=side?height-156:(height<520?height/3:height*2/5);
+        container.addView(display,new LinearLayout.LayoutParams(side?0:MATCH_PARENT,
+                ui.dp(Math.max(100,Math.min(360,preview))),side?1:0));
+        LinearLayout body=ui.col();
+        if(side){
+            body.setPadding(ui.dp(10),0,0,0);
+            ui.flex(container,body);
+        }else container.addView(body,MATCH_PARENT,WRAP_CONTENT);
+        status=ui.text("",15,ui.ink,false);
+        status.setGravity(Gravity.CENTER);
+        ui.pad(status,0,side?1:6);
+        body.addView(status,MATCH_PARENT,WRAP_CONTENT);
+        local=ui.text("",15,ui.ink,true);
+        local.setGravity(Gravity.CENTER);
+        local.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        body.addView(local,MATCH_PARENT,WRAP_CONTENT);
+        ui.gap(body,side?2:8);
+        CallVideoView bound=screen;
+        bound.onFirstFrame=()->{if(screen==bound && active)hint.setVisibility(View.GONE);};
+        first=ui.button("",true,()->{
+            if(screen!=bound || !canChangeCamera())return;
+            if(lens!=Lens.OFF)sources(true,Lens.OFF);
+            else if(permitted())sources(true,Lens.FRONT);
+            else requestCamera();
+        });
+        second=ui.button("",false,()->{
+            if(screen!=bound || !canChangeCamera())return;
+            if(!permitted()){sources(true,Lens.OFF);return;}
+            sources(true,lens==Lens.BACK?Lens.FRONT:Lens.BACK);
+        });
+        body.addView(first,MATCH_PARENT,WRAP_CONTENT);
+        body.addView(second,MATCH_PARENT,WRAP_CONTENT);
+        for(Button button:new Button[]{first,second}){
+            button.setSingleLine(false);
+            button.setMinWidth(ui.dp(48));
+            if(side)ui.pad(button,4,4);
+        }
+        controls();
+        return scroll;
+    }
+
+    private boolean permitted(){
+        return host!=null && host.checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestCamera(){
+        permission=MainActivity.mediaPermissionCode();
+        controls();
+        try{host.requestPermissions(new String[]{Manifest.permission.CAMERA},permission);}
+        catch(RuntimeException denied){permission=-1;controls();sink.error(Texts.get(R.string.video_call_denied));}
+    }
+
+    boolean permission(Activity activity,int code,boolean interrupted){
+        if(permission<0 || permission!=code || host!=activity)return false;
+        permission=-1;
+        // A permission grant only enables the buttons. It never enables capture.
+        controls();
+        if(!permitted() && !interrupted)sink.error(Texts.get(R.string.video_call_denied));
+        return true;
+    }
+
+    private boolean canChangeCamera(){return active && connected && permission==-1;}
+
+    private void controls(){
+        if(host==null)return;
+        boolean allowed=permitted();
+        local.setText(Texts.get(lens==Lens.OFF?R.string.video_call_muted:
+                lens==Lens.FRONT?R.string.video_call_live_front:R.string.video_call_live_back));
+        first.setText(Texts.get(lens!=Lens.OFF?R.string.video_call_off:
+                allowed?R.string.video_call_front:R.string.video_call_permission));
+        second.setVisibility(allowed?View.VISIBLE:View.GONE);
+        second.setText(Texts.get(lens==Lens.OFF?R.string.video_call_back:
+                lens==Lens.FRONT?R.string.video_call_switch_back:R.string.video_call_switch_front));
+        first.setEnabled(canChangeCamera());
+        second.setEnabled(canChangeCamera());
+    }
+
+    void update(String label,boolean enabled,boolean connected){
+        if(host==null)return;
+        this.connected=connected;
+        if(!enabled)receiveFailed=false;
+        if(receiveFailed)enabled=false;
+        hint.setText(Texts.get(receiveFailed?R.string.video_call_unavailable_rx:R.string.video_call_waiting));
+        status.setText(label);
+        if(active!=enabled || (lens!=Lens.OFF && !permitted()))sources(enabled,Lens.OFF);
+        else controls();
+    }
+
+    private void sources(boolean receive,Lens next){
+        if(next!=Lens.OFF && (!canChangeCamera() || !permitted()))return;
+        if(!receive)hide();
+        try{
+            media.video(receive,next);
+        }catch(Exception | LinkageError unavailable){
+            if(!receive || (next==Lens.OFF && lens!=Lens.OFF)){fail.run();return;}
+            // A missing camera must not interrupt the voice channel or leave a previous lens open.
+            if(next==Lens.OFF){
+                receive=false;
+                receiveFailed=true;
+                hide();
+                hint.setText(Texts.get(R.string.video_call_unavailable_rx));
+            }
+            try{media.video(receive,Lens.OFF);}
+            catch(Exception | LinkageError cannotStop){fail.run();return;}
+            sink.error(Texts.get(next==Lens.OFF?R.string.video_call_unavailable_rx:R.string.video_call_unavailable));
+            next=Lens.OFF;
+        }
+        active=receive;
+        lens=next;
+        synchronized(this){output=receive?screen:null;}
+        controls();
+    }
+
+    synchronized void frame(byte[] data,int width,int height,int rotation){
+        if(output!=null)output.offer(data,width,height,rotation);
+    }
+
+    synchronized void remoteCameraOff(){
+        CallVideoView expected=output;
+        if(expected!=null)main.post(()->{
+            if(screen==expected && active){expected.clear();hint.setVisibility(View.VISIBLE);}
+        });
+    }
+
+    private synchronized void hide(){
+        output=null;
+        if(screen!=null){screen.clear();hint.setVisibility(View.VISIBLE);}
+    }
+
+    void unbind(boolean ending){
+        if(active && !ending)sources(false,Lens.OFF);
+        hide();
+        main.removeCallbacksAndMessages(null);
+        if(screen!=null)screen.close();
+        screen=null;
+        host=null;
+        status=hint=local=null;
+        first=second=null;
+        active=connected=receiveFailed=false;
+        lens=Lens.OFF;
+        permission=-1;
+    }
+}

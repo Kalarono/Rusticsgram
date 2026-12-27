@@ -143,13 +143,13 @@ def verify(flavor, abi, build_type):
                      "name='android.permission.FOREGROUND_SERVICE'"]:
         if required not in manifest:
             sys.exit(f"{apk}: missing {required}")
-    for forbidden in ["application-debuggable", "android.permission.CAMERA", "android.permission.READ_CONTACTS",
+    for forbidden in ["application-debuggable", "android.permission.FOREGROUND_SERVICE_CAMERA", "android.permission.READ_CONTACTS",
                       "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE",
                       "android.permission.READ_MEDIA_", "android.permission.MANAGE_EXTERNAL_STORAGE"]:
         if forbidden in manifest:
             sys.exit(f"{apk}: unexpected {forbidden}")
     native = {"libtdjson.so", "librustics.so"}
-    for permission in ["FOREGROUND_SERVICE_MICROPHONE"]:
+    for permission in ["FOREGROUND_SERVICE_MICROPHONE", "CAMERA"]:
         present = f"name='android.permission.{permission}'" in manifest
         if present != (flavor == "calls"):
             sys.exit(f"{apk}: check {permission} for {flavor}")

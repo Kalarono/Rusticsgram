@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_note_camera_denied">Allow camera access to record a video message or choose an existing video.</string>
+    <string name="video_call_title">Video call</string>
+    <string name="video_call_start">Video call</string>
+    <string name="video_call_audio">Voice call</string>
+    <string name="video_call_choice">Choose a call type. You can turn on your camera after connecting.</string>
+    <string name="video_call_incoming">Incoming video call</string>
+    <string name="video_call_accept">Accept video call? Your camera stays off until you turn it on.</string>
+    <string name="video_call_confirm">Start video call?</string>
+    <string name="video_call_failed">Could not connect the video call</string>
+    <string name="video_call_remote">Other participant’s video</string>
+    <string name="video_call_waiting">Waiting for video</string>
+    <string name="video_call_permission">Allow camera access</string>
+    <string name="video_call_denied">Camera access denied. Your camera will stay off during the call.</string>
+    <string name="video_call_front">Turn on front camera</string>
+    <string name="video_call_back">Turn on rear camera</string>
+    <string name="video_call_off">Turn off camera</string>
+    <string name="video_call_switch_front">Switch to front camera</string>
+    <string name="video_call_switch_back">Switch to rear camera</string>
+    <string name="video_call_live_front">Front camera on</string>
+    <string name="video_call_live_back">Rear camera on</string>
+    <string name="video_call_muted">Your camera is off</string>
+    <string name="video_call_unavailable">Could not start the camera. Check camera access and try again.</string>
+    <string name="video_call_unavailable_rx">Unable to display video. Audio is still available.</string>
+</resources>

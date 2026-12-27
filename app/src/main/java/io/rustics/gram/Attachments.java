@@ -31,6 +31,8 @@ final class Attachments {
     private Conversation room;
     private volatile int generation;
     private int epoch, picker;
+    private int cameraRequest=-1;
+    private Runnable confirmCamera;
     private long owner, checkToken;
     private int checkEpoch;
     private AlertDialog dialog;
@@ -89,7 +91,7 @@ final class Attachments {
         if(target.canSendSticker())items.put(Texts.get(R.string.ui_recent_stickers),()->host.cmd("stickers"));
         if(target.canUpload("videoNote")){
             items.put(Texts.get(R.string.ui_choose_video_message),()->choose(VIDEO,target,0));
-            items.put(Texts.get(R.string.ui_record_video_message),()->choose(CAMERA,target,0));
+            items.put(Texts.get(R.string.ui_record_video_message),()->recordCamera(target));
         }
         if(!limited || target.canSendSticker())items.put(Texts.get(R.string.ui_sticker_catalog),()->target.openStickerCatalog(false));
         if(limited && target.canUpload("voice"))items.put(Texts.get(R.string.ui_record_voice_message),()->host.microphone(0));
@@ -133,6 +135,43 @@ final class Attachments {
         dialog.setOnDismissListener(d->{if(dialog==d)dialog=null;});
         dialog.show();
     }
+    private boolean cameraAllowed(){
+        return host.checkSelfPermission(android.Manifest.permission.CAMERA)
+                ==android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void recordCamera(Conversation target){
+        // ACTION_VIDEO_CAPTURE also needs a grant when the app declares CAMERA (Calls only).
+        if(!Calls.available() || cameraAllowed()){choose(CAMERA,target,0);return;}
+        reset();
+        int account=host.client.epoch(),ticket=generation;
+        long opened=target.attachmentGeneration(),reply=target.attachmentReply();
+        cameraRequest=MainActivity.mediaPermissionCode();
+        confirmCamera=()->{
+            if(ticket!=generation || account!=host.client.epoch() || !target.sameAttachmentContext(opened,reply)
+                    || !target.canUpload("videoNote"))return;
+            target.showDialog(Dialogs.alert(host).setTitle(Texts.get(R.string.ui_record_video_message))
+                .setMessage(target.destination()).setNegativeButton(Texts.get(R.string.ui_cancel),null)
+                .setPositiveButton(Texts.get(R.string.ui_continue),(d,w)->{
+                    if(ticket==generation && account==host.client.epoch() && cameraAllowed()
+                            && target.sameAttachmentContext(opened,reply) && target.canUpload("videoNote"))
+                        choose(CAMERA,target,0);
+                }));
+        };
+        try{host.requestPermissions(new String[]{android.Manifest.permission.CAMERA},cameraRequest);}
+        catch(RuntimeException denied){reset();host.notice(Texts.get(R.string.video_note_camera_denied));}
+    }
+
+    boolean cameraPermission(int code,boolean granted){
+        if(code!=cameraRequest || confirmCamera==null)return false;
+        Runnable confirm=confirmCamera;
+        cameraRequest=-1;
+        confirmCamera=null;
+        if(granted && cameraAllowed())confirm.run();
+        else host.notice(Texts.get(R.string.video_note_camera_denied));
+        return true;
+    }
+
     private void choose(int code,Conversation target,long author){
         reset();
         room=target;
@@ -159,13 +198,15 @@ final class Attachments {
     void pause(){
         checkToken=0;
         // The system picker temporarily stops our Activity.
-        if(picker==0 && (album==null || !album.choosing()) && (quality==null || !quality.choosing()))reset();
+        if(picker==0 && confirmCamera==null && (album==null || !album.choosing()) && (quality==null || !quality.choosing()))reset();
     }
     void reset(){clear(false);}
     private void clear(boolean keepPermit){
         if(textViewer!=null)textViewer.dismiss();
         if(!keepPermit)permit=null;
         generation++;
+        confirmCamera=null;
+        cameraRequest=-1;
         if(album!=null){album.cancel();album=null;}
         if(quality!=null){quality.cancel();quality=null;}
         if(cancelVideo!=null){cancelVideo.run();cancelVideo=null;}

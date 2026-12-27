@@ -69,7 +69,7 @@ public final class CallService extends Service {
             Notification.Builder builder = Build.VERSION.SDK_INT >= 26
                     ? new Notification.Builder(this, AlertChannel.CALLS.id) : new Notification.Builder(this);
             Notification notification = builder.setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                    .setContentTitle(Texts.get(R.string.ui_voice_call))
+                    .setContentTitle(Texts.get(owner.videoCall()?R.string.video_call_title:R.string.ui_voice_call))
                     .setContentText(Texts.get(R.string.ui_tap_to_return_to_the_call))
                     .setContentIntent(content).setOngoing(true)
                     .addAction(android.R.drawable.ic_menu_close_clear_cancel, Texts.get(R.string.ui_end), action)

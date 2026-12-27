@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_note_camera_denied">Для записи видеокружка разрешите доступ к камере или выберите готовое видео.</string>
+    <string name="video_call_title">Видеозвонок</string>
+    <string name="video_call_start">С видео</string>
+    <string name="video_call_audio">Только звук</string>
+    <string name="video_call_choice">Выберите тип звонка. Камеру можно включить отдельно после соединения.</string>
+    <string name="video_call_incoming">Входящий видеозвонок</string>
+    <string name="video_call_accept">Принять видеозвонок? Ваша камера останется выключенной, пока вы её не включите.</string>
+    <string name="video_call_confirm">Начать видеозвонок?</string>
+    <string name="video_call_failed">Не удалось установить видеозвонок</string>
+    <string name="video_call_remote">Видео собеседника</string>
+    <string name="video_call_waiting">Ожидание видео собеседника</string>
+    <string name="video_call_permission">Разрешить камеру</string>
+    <string name="video_call_denied">Нет доступа к камере. Звонок продолжается без вашей камеры.</string>
+    <string name="video_call_front">Включить переднюю камеру</string>
+    <string name="video_call_back">Включить заднюю камеру</string>
+    <string name="video_call_off">Выключить камеру</string>
+    <string name="video_call_switch_front">Переключить на переднюю камеру</string>
+    <string name="video_call_switch_back">Переключить на заднюю камеру</string>
+    <string name="video_call_live_front">Передняя камера включена</string>
+    <string name="video_call_live_back">Задняя камера включена</string>
+    <string name="video_call_muted">Ваша камера выключена</string>
+    <string name="video_call_unavailable">Не удалось включить камеру. Проверьте доступ и попробуйте ещё раз.</string>
+    <string name="video_call_unavailable_rx">Не удалось показать видео. Звук остаётся доступен.</string>
+</resources>

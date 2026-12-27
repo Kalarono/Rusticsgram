@@ -24,7 +24,7 @@ import android.widget.ListView;
 import org.json.*;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 
 public final class Calls implements CallAudio.Listener {
     public interface Sink {
@@ -49,7 +49,7 @@ public final class Calls implements CallAudio.Listener {
             clearIncoming(app);
             return;
         }
-        if (call.optBoolean("is_outgoing") || call.optBoolean("is_video")
+        if (call.optBoolean("is_outgoing")
                 || !"callStatePending".equals(type) || call.optLong("user_id") <= 0) return;
         if (incomingId == id || !app.getSharedPreferences("private", Context.MODE_PRIVATE).getBoolean("alerts",false)) return;
         incomingId = id;
@@ -72,16 +72,17 @@ public final class Calls implements CallAudio.Listener {
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(context, AlertChannel.INCOMING.id) : new Notification.Builder(context);
         boolean hidden = DeviceLock.enabled(context);
+        String kind=Texts.get(call.optBoolean("is_video")?R.string.video_call_incoming:R.string.ui_incoming_voice_call);
         builder.setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                .setContentTitle(hidden ? Texts.get(R.string.ui_incoming_voice_call)
+                .setContentTitle(hidden ? kind
                         : update.optString("caller", "ID " + call.optLong("user_id")))
-                .setContentText(Texts.get(R.string.ui_incoming_voice_call))
+                .setContentText(kind)
                 .setCategory(Notification.CATEGORY_CALL).setPriority(Notification.PRIORITY_MAX)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setPublicVersion((Build.VERSION.SDK_INT >= 26
                         ? new Notification.Builder(context, AlertChannel.INCOMING.id) : new Notification.Builder(context))
                         .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                        .setContentTitle("Rusticsgram").setContentText(Texts.get(R.string.ui_incoming_voice_call))
+                        .setContentTitle("Rusticsgram").setContentText(kind)
                         .setCategory(Notification.CATEGORY_CALL).setContentIntent(action).build())
                 .setContentIntent(action).setAutoCancel(true);
         if (!hidden) builder.addAction(android.R.drawable.ic_menu_call, Texts.get(R.string.ui_open_and_accept), action);
@@ -119,14 +120,15 @@ public final class Calls implements CallAudio.Listener {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Sink sink;
     private final CallMedia media;
-    private final LinkedHashSet<String> cancelledCreates = new LinkedHashSet<>();
+    private final LinkedHashMap<String,Boolean> cancelledCreates = new LinkedHashMap<>();
     private final ArrayList<JSONObject> beforeId = new ArrayList<>();
     private final ArrayList<byte[]> signals = new ArrayList<>();
     private JSONObject waitingForAudio;
     private Activity activity;
     private AlertDialog dialog, routesDialog;
     private CallAudio audio;
-    private boolean live, started, incoming, accepted;
+    private boolean live, started, incoming, accepted, videoCall, resumed;
+    private CallVideo picture;
     private int permissionCode=-1;
     private String pending, caller;
     private long userId, session, sequence, connectedAt;
@@ -155,12 +157,14 @@ public final class Calls implements CallAudio.Listener {
     static boolean ringing(){return incomingId!=0 && SystemClock.elapsedRealtime()<incomingDeadline;}
     public static boolean available(){return true;}
     public boolean active(){return live;}
+    boolean videoCall(){return videoCall;}
     Class<? extends Activity> activityClass(){return MainActivity.class;}
     void serviceFailed(){fail();}
 
     public void attach(Activity next) {
         if(activity==next)return;
         dismissWindows();
+        resumed=false;
         activity=next;
         if(!live)return;
         if(incoming && !accepted){
@@ -171,13 +175,20 @@ public final class Calls implements CallAudio.Listener {
 
     public void detach(Activity old) {
         if(activity!=old)return;
+        resumed=false;
         dismissWindows();
         activity=null;
         if(!live || !incoming || accepted || old.isChangingConfigurations())return;
         // Switching away must not decline the offer on the user's other devices.
         backgroundUpdate(app,obj("@type","updateCall","caller",caller,"call",obj(
-                "id",callId,"user_id",userId,"is_outgoing",false,"state",obj("@type","callStatePending"))));
+                "id",callId,"user_id",userId,"is_video",videoCall,"is_outgoing",false,"state",obj("@type","callStatePending"))));
         release();
+    }
+
+    public void foreground(Activity host,boolean visible){
+        if(host!=activity)return;
+        resumed=visible;
+        if(picture!=null)refresh();
     }
 
     public void resetAccount() {
@@ -192,11 +203,18 @@ public final class Calls implements CallAudio.Listener {
         sink.send(request);
     }
 
-    private void init(long id) throws Exception {
+    private void init(long id,boolean video) throws Exception {
         long ticket=++session;
+        videoCall=video;
         userId=id;
         live=true;
+        CallVideo frames=video?new CallVideo(media,sink,this::fail):null;
+        picture=frames;
         media.open(id,new CallMedia.Events(){
+            public void frame(byte[] data,int width,int height,int rotation){
+                if(frames!=null)frames.frame(data,width,height,rotation);
+            }
+            public void remoteCameraOff(){if(frames!=null)frames.remoteCameraOff();}
             public void signaling(byte[] data){
                 main.post(()->{
                     if(!live || session!=ticket || callId==0)return;
@@ -226,13 +244,16 @@ public final class Calls implements CallAudio.Listener {
     }
 
     public void dial(long id) {
+        dial(id,false);
+    }
+    public void dial(long id,boolean video) {
         if(activity==null || live || id<=0 || !prepare())return;
         try{
-            init(id);
+            init(id,video);
             startAudio();
             pending=prefix()+(++sequence);
             sink.send(obj("@type","createCall","user_id",id,"protocol",media.protocol(),
-                    "is_video",false,"@extra",pending));
+                    "is_video",videoCall,"@extra",pending));
             show();
         }catch(Exception | LinkageError failure){fail();}
     }
@@ -242,6 +263,7 @@ public final class Calls implements CallAudio.Listener {
     }
 
     private void dismissWindows(){
+        if(picture!=null)picture.unbind(false);
         if(routesDialog!=null){routesDialog.dismiss();routesDialog=null;}
         if(dialog!=null){dialog.dismiss();dialog=null;}
     }
@@ -250,27 +272,35 @@ public final class Calls implements CallAudio.Listener {
         if(!visible())return;
         dismissWindows();
         dialog=Dialogs.alert(activity).setTitle(caller)
-                .setMessage(Texts.get(R.string.ui_accept_voice_call))
+                .setMessage(Texts.get(videoCall?R.string.video_call_accept:R.string.ui_accept_voice_call))
                 .setPositiveButton(Texts.get(R.string.ui_accept),(d,w)->{
                     if(d!=dialog || !visible() || !live || !incoming || accepted)return;
                     if(app.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)
                         answer(true);
                     else{
-                        permissionCode=MainActivity.microphoneCode();
+                        permissionCode=MainActivity.mediaPermissionCode();
                         activity.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},permissionCode);
                     }
                 }).setNegativeButton(Texts.get(R.string.ui_decline),(d,w)->{if(d==dialog)stop();})
                 .setOnCancelListener(d->{if(d==dialog)stop();}).show();
+        new Ui(activity).fitActions(dialog);
     }
 
     private void show(){
         if(!visible())return;
         dismissWindows();
-        dialog=Dialogs.alert(activity).setTitle(Texts.get(R.string.ui_voice_call))
-                .setMessage(status())
+        AlertDialog.Builder builder=Dialogs.alert(activity)
+                .setTitle(Texts.get(videoCall?R.string.video_call_title:R.string.ui_voice_call))
                 .setNeutralButton(Texts.get(R.string.call_audio_output),null)
                 .setNegativeButton(Texts.get(R.string.ui_end),(d,w)->{if(d==dialog)stop();})
-                .setOnCancelListener(d->{if(d==dialog)stop();}).show();
+                .setOnCancelListener(d->{if(d==dialog)stop();});
+        if(picture!=null)builder.setView(picture.bind(activity));
+        else builder.setMessage(status());
+        dialog=builder.create();
+        if(picture!=null)dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE
+                |android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        dialog.show();
+        new Ui(activity).fitActions(dialog);
         AlertDialog owner=dialog;
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
             if(owner==dialog && visible() && live && audio!=null)chooseRoute();
@@ -291,8 +321,9 @@ public final class Calls implements CallAudio.Listener {
         if(selected!=0)for(CallRoutes.Route route:audio.routes.options()){
             if(route.id==selected)label+="\n"+routeName(route);
         }
-        dialog.setMessage(label);
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(audio.available());
+        if(picture!=null)picture.update(label,started && resumed && visible() && audio.available(),connectedAt!=0);
+        else dialog.setMessage(label);
     }
 
     private String routeName(CallRoutes.Route route){
@@ -373,6 +404,8 @@ public final class Calls implements CallAudio.Listener {
         try{
             if(available && app.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
                 throw new SecurityException();
+            if(!available && picture!=null)picture.update(status(),false,false);
+            if(!live)return;
             if(started)media.audio(available);
             else if(available && waitingForAudio!=null)connect(waitingForAudio);
             if(!available && routesDialog!=null){routesDialog.dismiss();routesDialog=null;}
@@ -391,7 +424,7 @@ public final class Calls implements CallAudio.Listener {
         waitingForAudio=null;
         if(app.checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
             throw new SecurityException();
-        media.start(state,!incoming);
+        media.start(state,!incoming,videoCall && resumed && visible());
         started=true;
         for(byte[] signal:signals)media.signal(signal);
         signals.clear();
@@ -403,8 +436,9 @@ public final class Calls implements CallAudio.Listener {
         try{
             String type=update.optString("@type");
             String extra=update.optString("@extra");
-            if(cancelledCreates.remove(extra)){
-                if("callId".equals(type))discard(update.optInt("id"),0);
+            Boolean cancelledVideo=cancelledCreates.remove(extra);
+            if(cancelledVideo!=null){
+                if("callId".equals(type))discard(update.optInt("id"),0,cancelledVideo);
                 return;
             }
             if(extra.startsWith("rustics-call-")){
@@ -450,10 +484,10 @@ public final class Calls implements CallAudio.Listener {
             JSONObject state=call.getJSONObject("state");
             String st=state.optString("@type");
             if(id==incomingId && !"callStatePending".equals(st))clearIncoming(app);
-            if(!live && visible() && !out && !call.optBoolean("is_video") && id!=0 && uid>0
+            if(!live && visible() && !out && id!=0 && uid>0
                     && "callStatePending".equals(st)){
                 if(!prepare())return;
-                init(uid);
+                init(uid,call.optBoolean("is_video"));
                 callId=id;
                 incoming=true;
                 caller=update.optString("caller","ID "+uid);
@@ -471,6 +505,7 @@ public final class Calls implements CallAudio.Listener {
     }
 
     public void permission(Activity host,int code,boolean granted,boolean interrupted){
+        if(picture!=null && picture.permission(host,code,interrupted))return;
         if(host!=activity || permissionCode<0 || permissionCode!=code)return;
         permissionCode=-1;
         // Android can interrupt a request, for example when another prompt
@@ -492,13 +527,15 @@ public final class Calls implements CallAudio.Listener {
     }
 
     private void fail(){
+        int message=videoCall?R.string.video_call_failed:R.string.ui_couldnt_establish_voice_call;
         stop();
-        sink.error(Texts.get(R.string.ui_couldnt_establish_voice_call));
+        sink.error(Texts.get(message));
     }
 
     private void release(){
         boolean wasLive=live;
         live=false;
+        if(picture!=null){picture.unbind(true);picture=null;}
         if(wasLive)media.stop();
         if(audio!=null){audio.close();audio=null;}
         CallService.finish(this,app);
@@ -506,7 +543,7 @@ public final class Calls implements CallAudio.Listener {
         callId=0;
         userId=connectedAt=0;
         pending=caller=null;
-        incoming=accepted=started=false;
+        incoming=accepted=started=videoCall=false;
         permissionCode=-1;
         waitingForAudio=null;
         beforeId.clear();
@@ -515,19 +552,20 @@ public final class Calls implements CallAudio.Listener {
 
     public void stop(){
         int id=callId;
+        boolean video=videoCall;
         int seconds=connectedAt==0?0:(int)((SystemClock.elapsedRealtime()-connectedAt)/1000);
         if(pending!=null && id==0){
-            if(cancelledCreates.size()>=64)cancelledCreates.remove(cancelledCreates.iterator().next());
-            cancelledCreates.add(pending);
+            if(cancelledCreates.size()>=64)cancelledCreates.remove(cancelledCreates.keySet().iterator().next());
+            cancelledCreates.put(pending,video);
         }
         release();
-        discard(id,seconds);
+        discard(id,seconds,video);
     }
 
-    private void discard(int id,int seconds){
+    private void discard(int id,int seconds,boolean video){
         if(id==0)return;
         sink.send(obj("@type","discardCall","call_id",id,"is_disconnected",false,
-                "invite_link","","duration",seconds,"is_video",false,"connection_id","0",
+                "invite_link","","duration",seconds,"is_video",video,"connection_id","0",
                 "@extra","rustics-call-end-"+(++sequence)));
     }
 }
