@@ -17,6 +17,7 @@ struct CheckedShare {
     path: String,
     step: &'static str,
     group: i64,
+    default_documents: bool,
     deadline: Instant,
 }
 
@@ -29,12 +30,17 @@ impl Engine {
             && share.generation == self.generation
             && !share.title.is_empty()
             && Instant::now() < share.deadline
+            && self
+                .forward_destination(share.chat)
+                .is_some_and(|row| s(&row["title"]) == share.title && row["channel"] != true)
+    }
+
+    fn allow_default_documents(&self, share: &CheckedShare) -> bool {
+        share.default_documents
             && self.forward_destination(share.chat).is_some_and(|row| {
-                s(&row["title"]) == share.title
-                    && row["channel"] != true
-                    && !array(&row["deniedMedia"])
-                        .iter()
-                        .any(|v| v == "can_send_documents")
+                !array(&row["deniedMedia"])
+                    .iter()
+                    .any(|v| v == "can_send_documents")
             })
     }
 
@@ -92,6 +98,7 @@ impl Engine {
             path: path.to_owned(),
             step: "",
             group: 0,
+            default_documents: false,
             deadline: Instant::now() + Duration::from_secs(30),
         };
         if share.token <= self.shares.last
@@ -121,16 +128,26 @@ impl Engine {
             || n(&u["id"]) != share.chat
             || clip(s(&u["title"]), 128) != share.title
             || u["view_as_topics"] == true
-            || u["permissions"]["can_send_documents"] != true
             || (!sender.is_null()
                 && (ty(sender) != "messageSenderUser" || n(&sender["user_id"]) != self.me))
         {
             self.reject_share(share);
             return;
         }
+        // Group defaults apply to ordinary members. The authenticated member check
+        // below determines whether the sender is an administrator.
+        share.default_documents = u["permissions"]["can_send_documents"] == true;
+        self.transfers.expect_upload(share.chat);
+        if !self.chats.contains_key(&share.chat) {
+            self.remember_chat(u);
+        }
         let kind = &u["type"];
         match ty(kind) {
-            "chatTypePrivate" if n(&kind["user_id"]) == share.chat && share.chat > 0 => {
+            "chatTypePrivate"
+                if n(&kind["user_id"]) == share.chat
+                    && share.chat > 0
+                    && self.allow_default_documents(&share) =>
+            {
                 if share.chat == self.me {
                     self.send_shared_file(share);
                 } else {
@@ -196,7 +213,12 @@ impl Engine {
         }
         match share.step {
             "chat" => self.share_chat(share, u),
-            "user" if ty(u) == "canSendMessageToUserResultOk" => self.send_shared_file(share),
+            "user"
+                if ty(u) == "canSendMessageToUserResultOk"
+                    && self.allow_default_documents(&share) =>
+            {
+                self.send_shared_file(share)
+            }
             "group"
                 if ty(u) == "supergroup"
                     && n(&u["id"]) == share.group
@@ -207,7 +229,9 @@ impl Engine {
             {
                 self.share_member(share)
             }
-            "member" if can_send_document(u, self.me) => self.send_shared_file(share),
+            "member" if can_send_document(u, self.me, self.allow_default_documents(&share)) => {
+                self.send_shared_file(share)
+            }
             _ => self.reject_share(share),
         }
         true
@@ -222,7 +246,7 @@ impl Engine {
     }
 }
 
-fn can_send_document(member: &V, owner: i64) -> bool {
+fn can_send_document(member: &V, owner: i64, default_allowed: bool) -> bool {
     if ty(member) != "chatMember"
         || ty(&member["member_id"]) != "messageSenderUser"
         || n(&member["member_id"]["user_id"]) != owner
@@ -231,10 +255,13 @@ fn can_send_document(member: &V, owner: i64) -> bool {
     }
     let status = &member["status"];
     match ty(status) {
-        "chatMemberStatusMember" | "chatMemberStatusAdministrator" => true,
+        "chatMemberStatusMember" => default_allowed,
+        "chatMemberStatusAdministrator" => true,
         "chatMemberStatusCreator" => status["is_member"] == true,
         "chatMemberStatusRestricted" => {
-            status["is_member"] == true && status["permissions"]["can_send_documents"] == true
+            default_allowed
+                && status["is_member"] == true
+                && status["permissions"]["can_send_documents"] == true
         }
         _ => false,
     }
@@ -337,15 +364,43 @@ mod tests {
     #[test]
     fn successful_offscreen_upload_is_visible_in_transfers_without_exposing_a_path() {
         let mut e = setup(&private());
-        e.command(&command());
-        answer(&mut e, "getChat", private());
+        verify_upload(&mut e);
+    }
+
+    #[test]
+    fn recipient_only_search_survives_chat_cache_pressure_during_upload() {
+        let mut e = setup(&private());
+        e.chats.remove(&43);
+        for id in 100..100 + CHAT_LIMIT as i64 {
+            e.chats.insert(
+                id,
+                json!({"id":id,"positions":[{"list":{"@type":"chatListMain"},"order":id}]}),
+            );
+        }
+        e.recipients_search(&json!({"session":1,"serial":1,"query":"","forward":true}));
         answer(
             &mut e,
+            "searchChats",
+            json!({"@type":"chats","chat_ids":[43]}),
+        );
+        answer(&mut e, "getChat", private());
+        e.recipients_close(1);
+        assert!(!e.chats.contains_key(&43));
+        assert!(e.forward_destination(43).is_some());
+        verify_upload(&mut e);
+    }
+
+    fn verify_upload(e: &mut Engine) {
+        e.command(&command());
+        answer(e, "getChat", private());
+        e.remember_chat(&json!({"id":9099,"title":"Other","positions":[]}));
+        answer(
+            e,
             "canSendMessageToUser",
             json!({"@type":"canSendMessageToUserResultOk"}),
         );
         answer(
-            &mut e,
+            e,
             "sendMessage",
             json!({"@type":"message","id":400,"chat_id":43,"is_outgoing":true,
             "sender_id":{"@type":"messageSenderUser","user_id":8},
@@ -468,6 +523,44 @@ mod tests {
     }
 
     #[test]
+    fn group_defaults_do_not_override_the_current_administrator_or_a_late_revocation() {
+        for (role, default_allowed, revoked, expected) in [
+            ("chatMemberStatusAdministrator", false, false, true),
+            ("chatMemberStatusCreator", false, false, true),
+            ("chatMemberStatusMember", false, false, false),
+            ("chatMemberStatusMember", true, true, false),
+            ("chatMemberStatusRestricted", false, false, false),
+        ] {
+            let mut raw = recipient(json!({"@type":"chatTypeBasicGroup","basic_group_id":32}));
+            raw["permissions"]["can_send_documents"] = json!(default_allowed);
+            let mut e = setup(&raw);
+            e.command(&command());
+            answer(&mut e, "getChat", raw);
+            if revoked {
+                e.update(
+                    &json!({"@type":"updateChatPermissions","chat_id":43,"permissions":{
+                    "can_send_basic_messages":true,"can_send_documents":false}}),
+                );
+            }
+            answer(
+                &mut e,
+                "getChatMember",
+                json!({"@type":"chatMember","member_id":{"@type":"messageSenderUser","user_id":8},
+                "status":{"@type":role,"is_member":true,"permissions":{"can_send_documents":true}}}),
+            );
+            assert_eq!(
+                e.requests.iter().any(|r| ty(r) == "sendMessage"),
+                expected,
+                "{role}"
+            );
+            if !expected {
+                rejected(&e);
+            }
+        }
+    }
+
+    #[test]
+
     fn group_membership_and_document_rights_are_checked_before_the_only_send() {
         for (member, status, ok) in [
             (8, json!({"@type":"chatMemberStatusMember"}), true),

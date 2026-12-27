@@ -120,6 +120,7 @@ impl Engine {
                     key != self.chat
                         && key != id
                         && !self.results.contains(&key)
+                        && !self.transfers.needs_chat(key)
                         && !array(&v["positions"]).iter().any(|p| n(&p["order"]) > 0)
                 })
                 .min_by_key(|(_, v)| n(&v["order"]))
@@ -156,8 +157,12 @@ impl Engine {
         }
         let current = self.chat;
         let search = &self.results;
-        self.chats
-            .retain(|id, _| *id == current || keep.contains(id) || search.contains(id));
+        self.chats.retain(|id, _| {
+            *id == current
+                || keep.contains(id)
+                || search.contains(id)
+                || self.transfers.needs_chat(*id)
+        });
         self.alternate_previews
             .retain(|id, _| self.chats.contains_key(id));
     }
