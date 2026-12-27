@@ -172,6 +172,8 @@ final class AppSettings {
         ui.pad(header,12,8);
         ImageView rusty=new ImageView(host);
         rusty.setImageResource(R.mipmap.ic_launcher);
+        rusty.setContentDescription(Texts.get(R.string.rusty_icon));
+        rusty.setOnClickListener(RustyGame.entry(host));
         header.addView(rusty,ui.dp(52),ui.dp(52));
         LinearLayout details=ui.col();
         ui.pad(details,12,0);

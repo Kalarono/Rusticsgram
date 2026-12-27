@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rusty_icon">Расти</string>
+    <string name="rusty_title">Расти-лимитоед</string>
+    <string name="rusty_start">Играть</string>
+    <string name="rusty_resume">Продолжить</string>
+    <string name="rusty_again">Сыграть ещё</string>
+    <string name="rusty_exit">Выйти из игры</string>
+    <string name="rusty_pause">Приостановить игру</string>
+    <string name="rusty_paused">Пауза</string>
+    <string name="rusty_over">Лимит исчерпан</string>
+    <string name="rusty_intro">Лови золотые токены!</string>
+    <string name="rusty_how">Веди краба пальцем или стрелками. Лови токены, пока шкала не опустела.</string>
+    <string name="rusty_reset">Ресет от Тибо</string>
+    <string name="rusty_bonus">Бирюзовый бонус полностью восстанавливает шкалу.</string>
+    <string name="rusty_score">Очки</string>
+    <string name="rusty_record">Рекорд</string>
+    <string name="rusty_level">Уровень</string>
+    <string name="rusty_meter">Лимит %1$d%%</string>
+    <string name="rusty_controls">Перемещать краба влево и вправо</string>
+    <string name="rusty_result">Очки %1$d · Уровень %2$d</string>
+    <string name="rusty_new_best">Новый рекорд!</string>
+    <string name="rusty_record_value">Рекорд %1$d</string>
+    <string name="rusty_paused_note">Шкала и токены на месте.</string>
+    <string name="rusty_reset_caught">Шкала восстановлена</string>
+</resources>
