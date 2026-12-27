@@ -29,6 +29,7 @@ mod message_links;
 mod message_pins;
 mod music;
 mod own_profile;
+mod paid_reaction;
 mod picture;
 pub(crate) mod polls;
 mod privacy;
@@ -161,6 +162,7 @@ pub struct Engine {
     file_consumers: Vec<(i64, V)>,
     polls: polls::Polls,
     quick_reactions: quick_reaction::QuickReactions,
+    paid_reactions: paid_reaction::PaidReactions,
     pin_serial: u64,
     pending_pins: HashMap<(i64, bool), u64>,
     selection: Option<selection::Selection>,
@@ -315,6 +317,7 @@ impl Engine {
         self.attachment_sends.clear();
         self.polls.clear();
         self.quick_reactions.clear();
+        self.clear_paid_reaction();
         self.pending_pins.clear();
     }
     fn clear_panels(&mut self) {
@@ -857,6 +860,10 @@ impl Engine {
         let id = n(&c["id"]);
         let value = s(&c["value"]);
         let cmd = s(&c["cmd"]);
+        if cmd.starts_with("paidReaction") {
+            self.paid_command(c);
+            return;
+        }
         if cmd.starts_with("botMini") {
             self.bot_mini_command(c);
             return;

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pr_title">Paid reaction</string>
+    <string name="pr_balance">Stars balance</string>
+    <string name="pr_amount">Number of Stars</string>
+    <string name="pr_sender">Send as</string>
+    <string name="pr_review">Review</string>
+    <string name="pr_anonymous">Anonymous</string>
+    <string name="pr_profile">Profile</string>
+    <string name="pr_channel">Channel</string>
+    <string name="pr_account">Account</string>
+    <string name="pr_post">Post</string>
+    <string name="pr_visibility">Visibility</string>
+    <string name="pr_warning">This choice changes who can see all your paid reactions on this post. Telegram will remember it for future reactions.</string>
+    <string name="pr_ack">Confirm visibility</string>
+    <string name="pr_charge">Spend</string>
+    <string name="pr_invalid_amount">Enter a whole number in the specified range.</string>
+    <string name="pr_no_balance">Insufficient Stars.</string>
+    <string name="pr_expired">Confirmation expired.</string>
+    <string name="pr_changed">Paid reaction details changed. Start again.</string>
+    <string name="pr_failed">Could not send the paid reaction.</string>
+    <string name="pr_sent">Paid reaction sent.</string>
+    <string name="pr_unknown">Payment result is unknown. Check Stars history before trying again.</string>
+</resources>

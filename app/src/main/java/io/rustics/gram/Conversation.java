@@ -71,6 +71,7 @@ final class Conversation {
     // TDLib can finish after the user has opened another topic of the same chat.
     // The main thread assigns each submission a process-wide ID, including retries.
     private static long nextSendToken;
+    private PaidReaction paidReaction;
     private long typedAt, generation, replyId, token, reactionToken, deleteToken, actionToken;
     private static long nextReplyToken;
     private long replyToken;
@@ -606,6 +607,26 @@ final class Conversation {
                 }));
         }).setNegativeButton(Texts.get(R.string.ui_cancel),null));
     }
+    private boolean paidEligible(long message,long gen,long account,int slot,int epoch){
+        if(!channel || secret || message<=0 || gen<=0 || gen!=generation || account<=0
+                || account!=owner || account!=host.currentUser || slot!=roomSlot || epoch!=roomEpoch
+                || !host.connectionScope(slot,epoch) || !host.showsConversation(this)
+                || !host.botLoginScreen(false))return false;
+        JSONObject row=currentItem(message);
+        return row!=null && !row.optBoolean("ad") && !row.optBoolean("pending")
+                && !row.optBoolean("timed") && !row.optBoolean("ephemeral")
+                && !row.optBoolean("failed") && !row.optBoolean("spoiler");
+    }
+    void closePaidReaction(){
+        if(paidReaction!=null){paidReaction.cancel();paidReaction=null;}
+    }
+    private void startPaidReaction(long message,long gen){
+        long account=owner; int slot=roomSlot,epoch=roomEpoch;
+        if(!paidEligible(message,gen,account,slot,epoch) || (paidReaction!=null && paidReaction.active()))return;
+        paidReaction=new PaidReaction(host,()->paidEligible(message,gen,account,slot,epoch),
+                id,message,gen,account);
+        paidReaction.start();
+    }
     private void chooseReaction(long message){
         host.cmd("reactionChoices","chat",id,"id",message,"token",++reactionToken);
     }
@@ -1107,6 +1128,7 @@ final class Conversation {
     }
 
     void pause(){
+        closePaidReaction();
         closeInline();
         host.botLogin.close();
         botShare.close();
@@ -1353,6 +1375,7 @@ final class Conversation {
         }
         if(focusId!=0 || generation!=updatedGeneration)rows.focus(focusId,list);
         if(generation!=updatedGeneration){
+            closePaidReaction();
             reactionToken++;deleteToken++;scheduled.close();closeSearchPanels();
             if(stickerCatalog!=null){stickerCatalog.close();stickerCatalog=null;}
         }
@@ -1367,6 +1390,7 @@ final class Conversation {
         older.setVisibility(e.optBoolean("older")&&!e.optBoolean("loading")?View.VISIBLE:View.GONE);
         updateNavigation(e,chat.optInt("unread"));
         rows.set(e.optJSONArray("items"));
+        if(paidReaction!=null)paidReaction.validate();
         host.botLogin.validate();
         bindRoom();
         if(secretViewer!=null)secretViewer.validate();
@@ -1415,6 +1439,7 @@ final class Conversation {
                     :Texts.get(R.string.ui_couldnt_schedule_the_attachment));
                 break;
             case "deleteChoices":deleteChoices(e);break;
+            case "paidReaction":if(paidReaction!=null)paidReaction.event(e);break;
             case "reactionPeople":showReactionPeople(e);break;
             case "reactionChoices":
                 if(e.optLong("token")!=reactionToken || e.optLong("generation")!=generation)return;
@@ -1424,7 +1449,8 @@ final class Conversation {
                 Reactions.show(host,e.optJSONObject("available"),rows.getItem(reactionIndex).optJSONArray("reactions"),(type,remove)->{
                     if(requestToken!=reactionToken || reactionGeneration!=generation || rows.index(reactionMessage)<0)return;
                     host.cmd("reaction","chat",id,"id",reactionMessage,"generation",reactionGeneration,"reaction",type,"remove",remove);
-                });break;
+                },paidEligible(reactionMessage,reactionGeneration,owner,roomSlot,roomEpoch)
+                    ?()->{if(requestToken==reactionToken)startPaidReaction(reactionMessage,reactionGeneration);}:null);break;
             case "forwardChoices":forwardChoices(e);break;
             case "inlineAnswer":
                 if(e.has("copy") && !cardsExportAllowed())break;

@@ -391,7 +391,7 @@ impl Engine {
         self.error(&clip(msg, 180));
     }
     fn handle_response(&mut self, u: &V) {
-        if self.quick_reaction_response(u) {
+        if self.paid_response(u) || self.quick_reaction_response(u) {
             return;
         }
         if self.picture_response(u) {
@@ -1345,6 +1345,7 @@ impl Engine {
     }
     pub fn update(&mut self, u: &V) {
         let kind = ty(u);
+        self.paid_update(u);
         self.bot_mini_update(u);
         self.picture_update(u);
         self.reply_keyboard_update(u);
@@ -1811,6 +1812,7 @@ impl Engine {
         self.guard_secret_media();
         self.expire_share();
         self.expire_quick_reactions();
+        self.expire_paid_reaction();
         self.guard_clipboard();
         self.guard_bot_login();
         self.guard_bot_inline();

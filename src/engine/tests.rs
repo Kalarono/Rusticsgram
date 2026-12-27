@@ -538,6 +538,7 @@ mod bot_inline;
 mod bot_login;
 mod cache;
 mod document_viewer;
+mod paid_reaction;
 mod proxy_list;
 mod quick_reaction;
 mod resource_policy;

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pr_title">Платная реакция</string>
+    <string name="pr_balance">Баланс Stars</string>
+    <string name="pr_amount">Количество Stars</string>
+    <string name="pr_sender">От чьего имени отправить</string>
+    <string name="pr_review">Проверить</string>
+    <string name="pr_anonymous">Анонимно</string>
+    <string name="pr_profile">Профиль</string>
+    <string name="pr_channel">Канал</string>
+    <string name="pr_account">Аккаунт</string>
+    <string name="pr_post">Пост</string>
+    <string name="pr_visibility">Видимость</string>
+    <string name="pr_warning">Этот выбор изменит видимость всех ваших платных реакций на пост. Telegram запомнит его для следующих реакций.</string>
+    <string name="pr_ack">Подтверждаю видимость</string>
+    <string name="pr_charge">Списать</string>
+    <string name="pr_invalid_amount">Введите целое число в указанном диапазоне.</string>
+    <string name="pr_no_balance">Недостаточно Stars.</string>
+    <string name="pr_expired">Время подтверждения истекло.</string>
+    <string name="pr_changed">Данные платной реакции изменились. Начните заново.</string>
+    <string name="pr_failed">Не удалось отправить платную реакцию.</string>
+    <string name="pr_sent">Платная реакция отправлена.</string>
+    <string name="pr_unknown">Результат оплаты неизвестен. Проверьте историю Stars перед новым действием.</string>
+</resources>
