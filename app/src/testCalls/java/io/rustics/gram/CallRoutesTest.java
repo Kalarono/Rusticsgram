@@ -83,6 +83,25 @@ public class CallRoutesTest {
         assertNull(audio.getCommunicationDevice());
     }
 
+    @Test public void followsSystemRerouteWhileBothDevicesStayConnected() throws Exception {
+        AudioDeviceInfo speaker = device(7, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
+        AudioDeviceInfo headset = device(9, AudioDeviceInfo.TYPE_USB_HEADSET);
+        shadow().setAvailableCommunicationDevices(Arrays.asList(speaker, headset));
+        start();
+        assertTrue(routes.select(7));
+        assertEquals(7, routes.selectedId());
+        int before = changes;
+        assertTrue(audio.setCommunicationDevice(headset));
+        shadow().callOnCommunicationDeviceChangedListeners(headset);
+        drain();
+        assertTrue(changes > before);
+        assertEquals(9, routes.selectedId());
+        audio.clearCommunicationDevice();
+        shadow().callOnCommunicationDeviceChangedListeners(null);
+        drain();
+        assertEquals(0, routes.selectedId());
+    }
+
     @Test public void modernRefusalAndCloseDoNotKeepASelection() throws Exception {
         AudioDeviceInfo speaker = device(7, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
         shadow().setAvailableCommunicationDevices(Collections.singletonList(speaker));

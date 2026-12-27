@@ -92,6 +92,15 @@ final class CallRoutes {
         if (Build.VERSION.SDK_INT >= 31) {
             List<AudioDeviceInfo> available = available();
             if (available == null || find(available, selected) == null) return AUTO;
+            // A successful request can be overridden without unplugging the
+            // device. Show the route Android is actually using for this call.
+            try {
+                AudioDeviceInfo actual = audio.getCommunicationDevice();
+                if (actual == null || find(available, actual.getId()) == null) return AUTO;
+                return actual.getId();
+            } catch (RuntimeException ignored) {
+                return AUTO;
+            }
         } else {
             try {
                 if (!audio.isSpeakerphoneOn()) return AUTO;
