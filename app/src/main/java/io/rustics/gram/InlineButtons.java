@@ -93,7 +93,26 @@ final class InlineButtons extends LinearLayout {
         }
     }
 
-    static void answer(MainActivity host,View owner,JSONObject event){
+    private static boolean currentLink(Ui.Rows rows,JSONObject event){
+        JSONObject source=event.optJSONObject("source");
+        if(source==null)return false;
+        JSONObject item=rows.getItem(rows.index(source.optLong("id")));
+        if(item==null || item.optBoolean("timed") || item.optBoolean("ephemeral") || item.optBoolean("pending"))
+            return false;
+        JSONArray keyboard=item.optJSONArray("inlineKeyboard");
+        JSONArray line=keyboard==null?null:keyboard.optJSONArray(source.optInt("row",-1));
+        JSONObject current=line==null?null:line.optJSONObject(source.optInt("column",-1));
+        JSONObject original=source.optJSONObject("button");
+        if(current==null || original==null || !supported(current)
+                || !current.optString("type").equals(original.optString("type"))
+                || !current.optString("text").equals(original.optString("text"))
+                || !current.optString("value").equals(original.optString("value")))return false;
+        String type=current.optString("type");
+        return "inlineKeyboardButtonTypeCallback".equals(type)
+                || ("inlineKeyboardButtonTypeUrl".equals(type) && current.optString("value").equals(event.optString("url")));
+    }
+
+    static void answer(MainActivity host,View owner,Ui.Rows rows,JSONObject event){
         if(!owner.isShown() || !owner.isAttachedToWindow())return;
         if(event.has("copy")){
             host.getSystemService(ClipboardManager.class).setPrimaryClip(
@@ -103,11 +122,13 @@ final class InlineButtons extends LinearLayout {
         }
         String text=event.optString("text"), url=event.optString("url");
         if(RichText.safeUrl(url)){
+            if(!currentLink(rows,event))return;
             new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_open_link))
                     .setMessage(text.isEmpty()?url:text+"\n\n"+url)
                     .setNegativeButton(Texts.get(R.string.ui_cancel),null)
                     .setPositiveButton(Texts.get(R.string.ui_open),(dialog,which)->{
-                        if(owner.isShown() && owner.isAttachedToWindow())RichText.openWebUrl(host,url);
+                        if(owner.isShown() && owner.isAttachedToWindow() && currentLink(rows,event))
+                            RichText.openWebUrl(host,url);
                     }).show();
         }else if(!text.isEmpty() && event.optBoolean("alert")){
             new AlertDialog.Builder(host).setTitle(Texts.get(R.string.ui_bot_response)).setMessage(text)

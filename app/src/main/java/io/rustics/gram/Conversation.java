@@ -887,7 +887,7 @@ final class Conversation {
                 });break;
             case "forwardChoices":forwardChoices(e);break;
             case "inlineAnswer":
-                if(e.optLong("generation")==generation && host.showsConversation(this))InlineButtons.answer(host,list,e);
+                if(e.optLong("generation")==generation && host.showsConversation(this))InlineButtons.answer(host,list,rows,e);
                 break;
             case "forwardResult":host.notice(e.optBoolean("ok")?Texts.get(R.string.ui_message_queued_for_forwarding):Texts.get(R.string.ui_couldnt_forward_the_message));break;
             case "copied":

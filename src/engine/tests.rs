@@ -2388,6 +2388,48 @@ fn inline_keyboard_is_bounded_and_replaced_on_edit() {
 }
 
 #[test]
+fn inline_urls_identify_the_button_and_drop_replaced_callbacks() {
+    let mut e = active();
+    open(&mut e, 77);
+    let mut message = msg(77, 42);
+    message["reply_markup"] = json!({"@type":"replyMarkupInlineKeyboard","rows":[[
+        {"text":"Кнопка","type":{"@type":"inlineKeyboardButtonTypeCallback","data":"YWJj"}},
+        {"text":"Сайт","type":{"@type":"inlineKeyboardButtonTypeUrl","url":"https://example.org"}}
+    ]]});
+    post(&mut e, message);
+    e.flush();
+    let buttons = e.history.rows[&42]["inlineKeyboard"][0].clone();
+    let click = |col: usize| {
+        json!({"cmd":"inlineButton","chat":77,"id":42,"generation":e.generation,
+        "row":0,"column":col,"button":buttons[col]})
+    };
+    let url = click(1);
+    let callback = click(0);
+    e.command(&url);
+    assert!(e
+        .flush()
+        .iter()
+        .any(|event| event["event"] == "inlineAnswer"
+            && event["source"] == json!({"id":42,"row":0,"column":1,"button":buttons[1]})));
+    e.command(&callback);
+    let extra = e.requests.last().unwrap()["@extra"].clone();
+    e.update(&json!({"@type":"callbackQueryAnswer","url":"https://example.org/1","@extra":extra}));
+    assert!(e
+        .flush()
+        .iter()
+        .any(|event| event["source"] == json!({"id":42,"row":0,"column":0,"button":buttons[0]})));
+    e.command(&callback);
+    let extra = e.requests.last().unwrap()["@extra"].clone();
+    e.history.rows.get_mut(&42).unwrap()["inlineKeyboard"] = json!([]);
+    e.update(&json!({"@type":"callbackQueryAnswer","url":"https://example.org/2","@extra":extra}));
+    assert!(!e
+        .flush()
+        .iter()
+        .any(|event| event["event"] == "inlineAnswer"));
+    assert!(e.inline_pending.is_none());
+}
+
+#[test]
 fn inline_callback_uses_current_button_and_ignores_stale_chat() {
     let mut e = active();
     open(&mut e, 77);
@@ -2429,7 +2471,7 @@ fn inline_callback_uses_current_button_and_ignores_stale_chat() {
         .iter()
         .any(|event| event["event"] == "inlineAnswer"));
     assert_eq!(
-        e.inline_pending.map(|(_, _, serial)| serial),
+        e.inline_pending.as_ref().map(|pending| pending.serial),
         request["@extra"][5].as_u64()
     );
     e.command(&json!({"cmd":"open","id":55}));
