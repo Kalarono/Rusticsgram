@@ -730,7 +730,7 @@ class Ui {
                 if(!secret){
                     if(item.optBoolean("ephemeral") || item.optBoolean("timed"))description.add(Texts.get(R.string.ui_disappearing_message));
                     else if(item.optBoolean("spoiler"))description.add(Texts.get(R.string.ui_message_with_spoiler));
-                    else if(item.optBoolean("protected"))description.add(Texts.get(R.string.ui_protected_message));
+                    else if(item.optBoolean("protected") || item.optBoolean("lastProtected"))description.add(Texts.get(R.string.ui_protected_message));
                     else description.add(body.isEmpty()?Texts.get(R.string.ui_no_messages_2):body);
                 }
                 if(h.time.length()>0)description.add(h.time.getText().toString());

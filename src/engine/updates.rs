@@ -1217,6 +1217,7 @@ impl Engine {
                             c["order"] = json!(main_order(&u["positions"]));
                             c["date"] = json!(n(&u["last_message"]["date"]));
                             c["last"] = json!(n(&u["last_message"]["id"]));
+                            c["lastProtected"] = json!(u["last_message"]["can_be_saved"] == false);
                             if n(&c["secret"]) == 0 {
                                 c["text"] = json!(preview(&u["last_message"]));
                                 Self::remember_preview(
