@@ -81,11 +81,7 @@ impl Engine {
                     "source":{"id":message,"row":row_index,"column":column,"button":button}}));
             }
             "inlineKeyboardButtonTypeCopyText" if !value.is_empty() => {
-                if !self.export_allowed()
-                    || !self.chats.get(&chat).is_some_and(|target| {
-                        n(&target["secret"]) == 0 && target["protected"] != true
-                    })
-                {
+                if !self.export_allowed() || (token != 0 && !self.comment_copy_allowed(token)) {
                     self.error(tr!("Копирование запрещено", "Copying is prohibited"));
                     return;
                 }
