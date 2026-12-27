@@ -26,8 +26,9 @@ public final class BenchmarkActivity extends MainActivity {
     }
     @Override void connect() { /* No production transport in the benchmark process. */ }
     @Override boolean connectionScope(int slot,int epoch){
-        // The community fixture has no running TDLib connection.
-        if(recovery!=null || getIntent().getBooleanExtra("communityProbe",false))
+        // Synthetic rooms have no running TDLib connection. cmd() only observes their actions.
+        if(recovery!=null || getIntent().getBooleanExtra("communityProbe",false)
+                || getIntent().getBooleanExtra("actionsProbe",false))
             return !isFinishing() && client!=null && client.slot()==slot && client.epoch()==epoch;
         return super.connectionScope(slot,epoch);
     }
