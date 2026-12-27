@@ -137,7 +137,7 @@ impl Session {
             && (self.target != self.chat
                 || (e.composer_chat().is_some_and(|c| {
                     if c["channel"] == true {
-                        c["write"] == true
+                        c["inlinePost"] == true
                     } else {
                         can_send_composition(&c, "sticker")
                     }

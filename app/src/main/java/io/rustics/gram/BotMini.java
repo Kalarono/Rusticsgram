@@ -140,7 +140,7 @@ final class BotMini {
                 break;
             case "sent":
                 if(p.stage==Stage.SEND || (p.current() && !"keyboard".equals(p.kind))){
-                    close();host.notice(text(R.string.mini_sent));
+                    close();host.notice(text("keyboard".equals(p.kind)?R.string.mini_sent:R.string.mini_chat_sent));
                 }
                 break;
             case "closed":close();break;

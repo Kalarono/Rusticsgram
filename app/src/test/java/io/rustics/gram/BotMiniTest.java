@@ -253,6 +253,13 @@ public class BotMiniTest {
         assertFalse(host.commands.contains("botMiniOpen"));
     }
 
+    @Test public void inlineAppReportsSendingAMessageToTheChat(){
+        pressInline();review("inline");allowBotMessage();click(AlertDialog.BUTTON_POSITIVE);launch("inline");
+        host.onEvent(event("inline","sent"));
+        assertEquals(1,host.page.closed);
+        assertEquals(host.getString(R.string.mini_chat_sent),host.warning);
+    }
+
     @Test public void noSendDataFromInlineButtonsAndCloseOnPause(){
         pressInline();review("inline");allowBotMessage();click(AlertDialog.BUTTON_POSITIVE);launch("inline");
         assertTrue(host.page.events.current());

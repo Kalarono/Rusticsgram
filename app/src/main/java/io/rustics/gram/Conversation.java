@@ -63,6 +63,8 @@ final class Conversation {
     private boolean secretReady;
     private SecretMedia secretViewer;
     private final boolean channel;
+    private boolean inlinePost;
+    private String inlineChatTitle="";
     private final boolean linkableChat;
     private final HashSet<Long> adViews = new HashSet<>();
     private boolean typing, detached, protectedContent;
@@ -848,7 +850,8 @@ final class Conversation {
     long shareBotId(){return user;}
     void botShareEvent(JSONObject event){botShare.receive(event);}
     // TDLib groups permission to use inline bots with stickers and other messages.
-    private boolean canUseInline(){return channel?!composeHidden():allowSticker;}
+    private boolean canUseInline(){return channel?inlinePost:allowSticker;}
+    String inlineDestination(){return inlineChatTitle;}
     boolean inlineReady(JSONObject origin){
         JSONObject button=origin==null?null:origin.optJSONObject("button");
         boolean choose=button!=null && button.optBoolean("choose");
@@ -1302,6 +1305,8 @@ final class Conversation {
         chatBot=chat.optBoolean("bot");
         botMiniMenu=chat.optBoolean("botMiniMenu");
         title.setText(chat.optString("title"));
+        inlineChatTitle=chat.optString("inlineChatTitle",chat.optString("title"));
+        inlinePost=chat.optBoolean("inlinePost");
         portrait.bind(chat);
         rows.readOutbox=chat.optLong("outbox");
         protectedContent=chat.optBoolean("protected");

@@ -1107,8 +1107,7 @@ fn current_chat_cannot_disclose_queries_based_on_default_permissions_alone() {
             row["user"] = json!(0);
             row["write"] = json!(true);
             if case == "channel" {
-                row["supergroup"] = json!(42);
-                row["channel"] = json!(true);
+                approved_publisher(&mut e);
                 chat["type"]["is_channel"] = json!(true);
             } else {
                 row["basic"] = json!(42);
@@ -1159,6 +1158,105 @@ fn current_chat_cannot_disclose_queries_based_on_default_permissions_alone() {
         }
         event(&mut e, "error");
         query(&mut e);
+        no_request(&e);
+    }
+}
+
+fn open_channel(e: &mut Engine) -> V {
+    let c = e.chats.get_mut(&77).unwrap();
+    c["user"] = json!(0);
+    c["write"] = json!(false);
+    c["channel"] = json!(true);
+    c["supergroup"] = json!(42);
+    e.requests.clear();
+    open(e, 77);
+    e.flush();
+    e.requests
+        .iter()
+        .find(|r| ty(r) == "getSupergroup" && r["supergroup_id"] == 42)
+        .expect("current channel membership")["@extra"]
+        .clone()
+}
+
+fn publisher(allowed: bool) -> V {
+    json!({"@type":"supergroup","id":42,"is_channel":true,"is_forum":false,
+        "status":{"@type":"chatMemberStatusAdministrator","rights":{"can_post_messages":allowed}}})
+}
+
+fn approved_publisher(e: &mut Engine) {
+    let mut group = publisher(true);
+    group["@extra"] = open_channel(e);
+    e.update(&group);
+    let events = e.flush();
+    let chat = &events.iter().find(|v| v["event"] == "history").unwrap()["chat"];
+    assert_eq!(chat["inlinePost"], true);
+    assert_eq!(chat["write"], false);
+}
+
+#[test]
+fn current_topic_preserves_the_group_name_used_for_bot_review() {
+    let mut e = forum();
+    e.dirty_history = true;
+    let history = e
+        .flush()
+        .into_iter()
+        .find(|v| v["event"] == "history")
+        .unwrap();
+    assert_eq!(history["chat"]["title"], "Topic");
+    e.command(&prepare(&e));
+    reply(&mut e, "searchPublicChat", direct(91));
+    reply(&mut e, "getUser", bot());
+    reply(&mut e, "getChat", group_chat());
+    current_member(&mut e);
+    let review = event(&mut e, "review");
+    assert_eq!(history["chat"]["inlineChatTitle"], review["title"]);
+    assert_eq!(review["destinationTopicName"], "Topic");
+    assert_eq!(review["title"], "Чат 77");
+}
+
+#[test]
+fn current_channel_accepts_only_live_post_rights_without_enabling_text() {
+    let mut e = room();
+    approved_publisher(&mut e);
+    e.command(&prepare(&e));
+    reply(&mut e, "searchPublicChat", direct(91));
+    reply(&mut e, "getUser", bot());
+    let mut chat = group_chat();
+    chat["type"]["is_channel"] = json!(true);
+    chat["view_as_topics"] = json!(false);
+    reply(&mut e, "getChat", chat);
+    reply(&mut e, "getSupergroup", publisher(true));
+    assert_eq!(event(&mut e, "review")["targetType"], "channel");
+    e.update(&json!({"@type":"updateSupergroup","supergroup":publisher(false)}));
+    query(&mut e);
+    no_request(&e);
+    assert_ne!(e.composer_chat().unwrap()["inlinePost"], true);
+}
+
+#[test]
+fn a_delayed_grant_cannot_override_newer_channel_rights_or_reopening() {
+    for case in ["reopen", "demotion", "paid", "direct", "left", "mismatch"] {
+        let mut e = room();
+        let tag = open_channel(&mut e);
+        let mut response = publisher(true);
+        response["@extra"] = tag;
+        match case {
+            "reopen" => {
+                open_channel(&mut e);
+            }
+            "demotion" => {
+                e.update(&json!({"@type":"updateSupergroup","supergroup":publisher(false)}))
+            }
+            "paid" => response["paid_message_star_count"] = json!(7),
+            "direct" => response["is_direct_messages_group"] = json!(true),
+            "left" => {
+                response["status"] = json!({"@type":"chatMemberStatusCreator","is_member":false})
+            }
+            _ => response["id"] = json!(43),
+        }
+        e.update(&response);
+        assert_ne!(e.composer_chat().unwrap()["inlinePost"], true, "{case}");
+        e.command(&prepare(&e));
         no_request(&e);
     }
 }

@@ -20,6 +20,7 @@
     <string name="mini_review">Отправить данные боту?</string>
     <string name="mini_payload">Данные для отправки</string>
     <string name="mini_sent">Данные отправлены боту.</string>
+    <string name="mini_chat_sent">Мини-приложение отправило сообщение в этот чат от вашего имени.</string>
     <string name="mini_unsupported">Это действие недоступно в мини-приложении.</string>
     <string name="mini_invalid">Бот запросил данные в неподдерживаемом формате.</string>
     <string name="mini_blocked">Переход на другой сайт заблокирован.</string>

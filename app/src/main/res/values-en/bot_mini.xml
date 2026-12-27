@@ -20,6 +20,7 @@
     <string name="mini_review">Send data to the bot?</string>
     <string name="mini_payload">Data to send</string>
     <string name="mini_sent">Data sent to the bot.</string>
+    <string name="mini_chat_sent">The mini app sent a message to this chat on your behalf.</string>
     <string name="mini_unsupported">This action is unavailable in the mini app.</string>
     <string name="mini_invalid">The bot requested data in an unsupported format.</string>
     <string name="mini_blocked">Navigation to a different website was blocked.</string>

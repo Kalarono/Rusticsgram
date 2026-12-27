@@ -1897,6 +1897,7 @@ impl Engine {
                     chat["saved"] = json!(true);
                 }
                 if let Some(topic) = self.topic_snapshot() {
+                    chat["inlineChatTitle"] = chat["title"].clone();
                     chat["title"] = topic["title"].clone();
                     chat["outbox"] = topic["outbox"].clone();
                     chat["readInbox"] = topic["read"].clone();
