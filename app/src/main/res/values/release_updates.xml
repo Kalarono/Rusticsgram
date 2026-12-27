@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="update_title">Обновления приложения</string>
+    <string name="update_summary">Версии Rusticsgram на GitHub</string>
+    <string name="update_installed">Установлено</string>
+    <string name="update_channel">Канал обновлений</string>
+    <string name="update_auto">Проверять раз в сутки</string>
+    <string name="update_intro">Проверка обращается к GitHub без данных Telegram. Загрузка и установка запускаются вручную.</string>
+    <string name="update_alpha">Alpha, beta и стабильные</string>
+    <string name="update_beta">Beta и стабильные</string>
+    <string name="update_stable">Только стабильные</string>
+    <string name="update_check">Проверить обновления</string>
+    <string name="update_checking">Проверяем GitHub Releases…</string>
+    <string name="update_current">Более новых версий в этом канале нет.</string>
+    <string name="update_available">Доступна версия</string>
+    <string name="update_notes">Что нового</string>
+    <string name="update_empty_notes">Автор не добавил описание.</string>
+    <string name="update_download">Скачать и проверить APK</string>
+    <string name="update_cancel">Отменить</string>
+    <string name="update_downloading">Загрузка</string>
+    <string name="update_verifying">Проверяем файл и подпись…</string>
+    <string name="update_verified">Проверено. Android попросит подтвердить установку.</string>
+    <string name="update_install">Перейти к установке</string>
+    <string name="update_preparing">Передаём файл установщику Android…</string>
+    <string name="update_test_build">На тестовой сборке доступен просмотр версий. Для установки нужна релизная подпись. Удаление приложения приведёт к потере локальных данных.</string>
+    <string name="update_permission">Чтобы продолжить, разрешите Android устанавливать обновления из Rusticsgram. Затем вернитесь и нажмите кнопку ещё раз.</string>
+    <string name="update_allow">Открыть разрешения Android</string>
+    <string name="update_network">Не удалось связаться с GitHub. Проверьте подключение и повторите попытку.</string>
+    <string name="update_rate">GitHub временно ограничил запросы. Повторите попытку позже.</string>
+    <string name="update_no_apk">У новой версии нет проверяемого APK для этой сборки и архитектуры.</string>
+    <string name="update_bad">Файл, версия или подпись не прошли проверку. Установка остановлена.</string>
+    <string name="update_no_space">Недостаточно места для обновления. Освободите место и повторите попытку.</string>
+    <string name="update_interrupted">Загрузка прервана. Нажмите «Скачать», чтобы начать заново.</string>
+    <string name="update_cancelled">Действие отменено.</string>
+    <string name="update_failed">Android не смог установить обновление. Проверьте разрешения и свободное место.</string>
+    <string name="update_complete">Обновление установлено.</string>
+    <string name="update_incompatible">Не удалось определить вариант и архитектуру установленного APK.</string>
+    <string name="update_auto_permission">Для периодической проверки включите уведомления об обновлениях в Android.</string>
+    <string name="update_auto_failed">Android не смог запланировать проверку.</string>
+    <string name="update_new_version">Вышла новая версия Rusticsgram</string>
+    <string name="update_details">Нажмите, чтобы посмотреть изменения.</string>
+    <string name="update_unknown">Не удалось проверить список релизов. Повторите попытку позже.</string>
+</resources>

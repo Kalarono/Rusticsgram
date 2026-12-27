@@ -21,6 +21,28 @@ final class AppSettings {
     private static final int[] SCALES={90,100,110,120};
     private static final String[] SCALE_LABELS={"90%","100%","110%","120%"};
 
+    static android.content.res.Configuration configuration(Context base){
+        String mode=AppSettings.preferences(base).getString("theme","system");
+        int scale=AppSettings.interfaceScale(base);
+        Texts.configure(base);
+        android.content.res.Configuration config=new android.content.res.Configuration();
+        config.fontScale=base.getResources().getConfiguration().fontScale;
+        config.setLocale(Texts.locale());
+        if("light".equals(mode) || "dark".equals(mode)){
+            config.uiMode="dark".equals(mode) ? android.content.res.Configuration.UI_MODE_NIGHT_YES
+                    : android.content.res.Configuration.UI_MODE_NIGHT_NO;
+        }
+        if(scale!=100){
+            android.content.res.Configuration system=base.getResources().getConfiguration();
+            float width=system.screenWidthDp;
+            float factor=scale/100f;
+            // Keep controls usable on narrow screens.
+            if(width>0)factor=Math.min(factor,Math.max(1f,width/260f));
+            config.densityDpi=Math.max(1,Math.round(base.getResources().getDisplayMetrics().densityDpi*factor));
+        }
+        return config;
+    }
+
     static SharedPreferences preferences(Context context){
         return context.getSharedPreferences("private",Context.MODE_PRIVATE);
     }
@@ -95,6 +117,10 @@ final class AppSettings {
         row(Texts.get(R.string.ui_connection_diagnostics),Texts.get(R.string.ui_tdlib_status_proxy_and_latency),()->{
             dialog.dismiss();
             host.diagnostics.show();
+        });
+        row(Texts.get(R.string.update_title),Texts.get(R.string.update_summary),()->{
+            dialog.dismiss();
+            host.startActivity(new android.content.Intent(host,ReleaseUpdates.class));
         });
         if(signedIn)row(Texts.get(R.string.ui_notifications_and_calls),Texts.get(R.string.ui_delivery_method_and_android_permissions),()->{
             dialog.dismiss();

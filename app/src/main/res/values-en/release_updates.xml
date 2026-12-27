@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="update_title">App updates</string>
+    <string name="update_summary">Rusticsgram releases on GitHub</string>
+    <string name="update_installed">Installed</string>
+    <string name="update_channel">Release channel</string>
+    <string name="update_auto">Check daily</string>
+    <string name="update_intro">Checks contact GitHub without sending Telegram data. Downloads and installation start only when you choose.</string>
+    <string name="update_alpha">Alpha, beta and stable</string>
+    <string name="update_beta">Beta and stable</string>
+    <string name="update_stable">Stable only</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_checking">Checking GitHub Releases…</string>
+    <string name="update_current">No newer releases on this channel.</string>
+    <string name="update_available">Version available</string>
+    <string name="update_notes">What’s new</string>
+    <string name="update_empty_notes">No release notes were provided.</string>
+    <string name="update_download">Download and verify APK</string>
+    <string name="update_cancel">Cancel</string>
+    <string name="update_downloading">Downloading</string>
+    <string name="update_verifying">Verifying the file and signature…</string>
+    <string name="update_verified">Verified. Android will ask you to confirm installation.</string>
+    <string name="update_install">Continue to installation</string>
+    <string name="update_preparing">Preparing the Android installer…</string>
+    <string name="update_test_build">Test builds can check for updates. Installation requires a release signature. Uninstalling the app will erase local data.</string>
+    <string name="update_permission">Allow installs from Rusticsgram in Android settings. Then come back and tap the button again.</string>
+    <string name="update_allow">Open Android settings</string>
+    <string name="update_network">Could not reach GitHub. Check the connection and try again.</string>
+    <string name="update_rate">GitHub is limiting requests. Try again later.</string>
+    <string name="update_no_apk">No verifiable APK for this build and architecture is available for the new version.</string>
+    <string name="update_bad">File, version or signature verification failed. Installation stopped.</string>
+    <string name="update_no_space">Not enough storage for the update. Free some space and try again.</string>
+    <string name="update_interrupted">Download interrupted. Tap Download to start again.</string>
+    <string name="update_cancelled">Cancelled.</string>
+    <string name="update_failed">Android could not install the update. Check permissions and free space.</string>
+    <string name="update_complete">Update installed.</string>
+    <string name="update_incompatible">Could not identify the installed APK build and architecture.</string>
+    <string name="update_auto_permission">Enable Android update notifications for periodic checks.</string>
+    <string name="update_auto_failed">Android could not schedule the check.</string>
+    <string name="update_new_version">A new version of Rusticsgram is available</string>
+    <string name="update_details">Tap to review the changes.</string>
+    <string name="update_unknown">Could not verify the release list. Try again later.</string>
+</resources>
