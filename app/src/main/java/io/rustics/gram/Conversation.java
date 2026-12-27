@@ -151,7 +151,8 @@ final class Conversation {
             if(selection.active()){selection.toggle(row);return;}
             if(row==null)return;
             long gen=generation;
-            boolean attachment=row.has("media") || row.has("card") || row.has("poll");
+            boolean attachment=row.optJSONObject("media")!=null || row.optJSONObject("card")!=null
+                    || row.optJSONObject("poll")!=null;
             if(rows.tap(v,attachment?()->{
                 if(host.showsConversation(this) && generation==gen && !selection.active()
                         && rows.getItem(rows.index(row.optLong("id")))==row)openItem(row);
