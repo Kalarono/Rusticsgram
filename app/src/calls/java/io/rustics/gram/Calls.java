@@ -29,6 +29,7 @@ import java.util.LinkedHashMap;
 public final class Calls implements CallAudio.Listener {
     public interface Sink {
         void send(JSONObject request);
+        default void group(JSONObject request){}
         void error(String text);
     }
     private static final int INCOMING_NOTIFICATION = 942;
@@ -156,7 +157,21 @@ public final class Calls implements CallAudio.Listener {
 
     static boolean ringing(){return incomingId!=0 && SystemClock.elapsedRealtime()<incomingDeadline;}
     public static boolean available(){return true;}
-    public boolean active(){return live;}
+    private GroupSession group;
+    public boolean active(){return live || group!=null;}
+
+    public void openGroup(long owner,long chat,long generation,String title){
+        if(!resumed || !visible() || active() || ringing() || !(activity instanceof MainActivity)
+                || !((MainActivity)activity).groupCallScreen(owner,chat,generation))return;
+        group=new GroupSession((MainActivity)activity,owner,chat,generation,title,sink,
+                new GroupRtc(),new GroupSession.Platform(),()->group=null);
+        group.open();
+    }
+
+    public void groupEvent(JSONObject event){if(group!=null)group.event(event);}
+    public boolean groupResult(Activity host,int code,int result,android.content.Intent data){
+        return group!=null && group.result(host,code,result,data);
+    }
     boolean videoCall(){return videoCall;}
     Class<? extends Activity> activityClass(){return MainActivity.class;}
     void serviceFailed(){fail();}
@@ -166,6 +181,7 @@ public final class Calls implements CallAudio.Listener {
         dismissWindows();
         resumed=false;
         activity=next;
+        if(group!=null)group.attach(next);
         if(!live)return;
         if(incoming && !accepted){
             permissionCode=-1;
@@ -175,6 +191,7 @@ public final class Calls implements CallAudio.Listener {
 
     public void detach(Activity old) {
         if(activity!=old)return;
+        if(group!=null)group.detach(old);
         resumed=false;
         dismissWindows();
         activity=null;
@@ -188,6 +205,7 @@ public final class Calls implements CallAudio.Listener {
     public void foreground(Activity host,boolean visible){
         if(host!=activity)return;
         resumed=visible;
+        if(group!=null)group.foreground(host,visible);
         if(picture!=null)refresh();
     }
 
@@ -250,7 +268,7 @@ public final class Calls implements CallAudio.Listener {
         dial(id,false);
     }
     public void dial(long id,boolean video) {
-        if(activity==null || live || id<=0 || !prepare())return;
+        if(activity==null || active() || id<=0 || !prepare())return;
         try{
             init(id,video);
             startAudio();
@@ -329,7 +347,7 @@ public final class Calls implements CallAudio.Listener {
         else dialog.setMessage(label);
     }
 
-    private String routeName(CallRoutes.Route route){
+    static String routeName(CallRoutes.Route route){
         if(route.id==0)return Texts.get(R.string.call_audio_auto);
         int label;
         switch(route.type){
@@ -461,6 +479,7 @@ public final class Calls implements CallAudio.Listener {
                 }else if("error".equals(type))fail();
                 return;
             }
+            if(group!=null)return;
             if(activity==null && !live){backgroundUpdate(app,update);return;}
             if(pending!=null){
                 JSONObject call=update.optJSONObject("call");
@@ -508,6 +527,7 @@ public final class Calls implements CallAudio.Listener {
     }
 
     public void permission(Activity host,int code,boolean granted,boolean interrupted){
+        if(group!=null && group.permission(host,code,interrupted))return;
         if(picture!=null && picture.permission(host,code,interrupted))return;
         if(host!=activity || permissionCode<0 || permissionCode!=code)return;
         permissionCode=-1;
@@ -554,6 +574,7 @@ public final class Calls implements CallAudio.Listener {
     }
 
     public void stop(){
+        if(group!=null){group.hangUp();return;}
         int id=callId;
         boolean video=videoCall;
         int seconds=connectedAt==0?0:(int)((SystemClock.elapsedRealtime()-connectedAt)/1000);

@@ -65,7 +65,7 @@ final class Conversation {
     private final boolean channel;
     private boolean inlinePost;
     private String inlineChatTitle="";
-    private final boolean linkableChat;
+    private final boolean linkableChat, groupChat;
     private final HashSet<Long> adViews = new HashSet<>();
     private boolean typing, detached, protectedContent;
     // TDLib can finish after the user has opened another topic of the same chat.
@@ -109,6 +109,8 @@ final class Conversation {
         secret=chat.optInt("secret")!=0;
         channel=chat.optBoolean("channel");
         linkableChat=!secret && (channel || chat.optLong("supergroup")!=0);
+        groupChat=!secret && id<0 && !chat.optBoolean("direct")
+                && (chat.optLong("basicGroup")>0 || chat.optLong("supergroup")>0);
         scheduled=new ScheduledMessages(host,this);
         LinearLayout bar=ui.row();
         ui.pad(bar,4,4);
@@ -349,6 +351,8 @@ final class Conversation {
         SEARCH(R.string.ui_search_chat),
         BOT_SEARCH(R.string.bot_inline_title),
         MINI_APP(R.string.mini_menu),
+        GROUP_CALL(R.string.group_menu),
+        GROUP_STREAM(R.string.group_menu_live),
         ALERTS(R.string.chat_alerts_title),
         TRANSFERS(R.string.transfers_title),
         SHARED_MEDIA(R.string.ui_shared_media),
@@ -400,7 +404,14 @@ final class Conversation {
                         || "voice".equals(media.optString("kind"))));
     }
 
+    private boolean groupReady(){
+        return groupChat && Calls.available() && owner>0 && generation>0 && topic==0
+                && owner==host.currentUser && host.connectionScope(roomSlot,roomEpoch)
+                && host.botShareScreen(this) && !host.audioBusy() && !Calls.ringing();
+    }
+
     private void chatMenu(){
+        long menuGeneration=generation,menuOwner=owner;
         ArrayList<Action> entries=new ArrayList<>();
         entries.add(Action.SCHEDULED);
         if(user>0)entries.add(Action.START_SECRET);
@@ -411,6 +422,7 @@ final class Conversation {
         entries.add(Action.PINNED_MESSAGES);
         entries.add(Action.ALERTS);
         entries.add(Action.TRANSFERS);
+        if(groupReady())entries.add(channel?Action.GROUP_STREAM:Action.GROUP_CALL);
         Action[] actions=entries.toArray(new Action[0]);
         Dialogs.alert(host).setItems(titles(actions),(dialog,index)->{
             if(!host.showsConversation(this))return;
@@ -421,6 +433,10 @@ final class Conversation {
                 case MINI_APP:if(botMiniMenu && miniReady())mini.press("menu",0,0,0,0,null);break;
                 case ALERTS:host.chatAlerts.show(this);break;
                 case TRANSFERS:host.transfers.show();break;
+                case GROUP_CALL:case GROUP_STREAM:
+                    if(menuGeneration==generation && menuOwner==owner && groupReady())
+                        host.calls.openGroup(owner,id,generation,destination());
+                    break;
                 case SHARED_MEDIA:openSharedMedia(false);break;
                 case PINNED_MESSAGES:openSharedMedia(true);break;
                 case START_SECRET:

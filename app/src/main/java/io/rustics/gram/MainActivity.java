@@ -80,7 +80,7 @@ public class MainActivity extends Activity implements Native.Listener {
     private boolean openNotificationSettings;
     private Conversation microphoneRoom;
     private int microphoneSlot, microphoneEpoch, microphoneRequest=-1;
-    private static int nextMediaCode;
+    private static int nextMediaCode,nextProjection;
     private long callTarget, microphoneGeneration;
     private boolean videoTarget;
     private AlertDialog downloading;
@@ -1139,6 +1139,8 @@ public class MainActivity extends Activity implements Native.Listener {
     // Permission results can outlive a screen, chat or incoming call. Use a
     // separate range from the contact and location pickers on this Activity.
     static int mediaPermissionCode(){return 0x4000+(nextMediaCode++ & 0x3fff);}
+    // Activity results use a separate range. AlbumPicker uses 0x5xxx, AttachmentQuality uses 0x6a00.
+    static int projectionCode(){return 0x8000+(nextProjection++ & 0x3fff);}
 
     void microphone(long user){
         microphone(user,false);
@@ -1222,6 +1224,13 @@ public class MainActivity extends Activity implements Native.Listener {
 
     BotMini.Page miniPage(){return new MiniPage(this);}
 
+    boolean groupCallScreen(long owner,long chat,long generation){
+        return currentUser==owner && conversation!=null && conversation.id==chat
+                && conversation.attachmentGeneration()==generation && conversation.attachmentTopic()==0
+                && showsConversation(conversation) && screen.equals("room") && !deviceLock.locked()
+                && profile==null && comments==null && community==null && !voice.recording();
+    }
+
     boolean botShareScreen(Conversation room){
         return showsConversation(room) && screen.equals("room") && !deviceLock.locked()
             && profile==null && comments==null && community==null
@@ -1243,6 +1252,11 @@ public class MainActivity extends Activity implements Native.Listener {
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
         if(deviceLock.result(requestCode,resultCode))return;
+        // A projection grant goes only to the requesting call, never to the deferred picker queue.
+        if(requestCode>=0x8000 && requestCode<0xc000){
+            calls.groupResult(this,requestCode,resultCode,data);
+            return;
+        }
         if(deviceLock.locked()){
             protectedResults.add(()->activityResult(requestCode,resultCode,data));
             return;

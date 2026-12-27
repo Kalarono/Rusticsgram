@@ -23,6 +23,7 @@ mod diagnostics;
 mod diagnostics_tests;
 mod forum;
 mod global_search;
+mod group_call;
 mod inline;
 mod markdown;
 mod message_links;
@@ -165,6 +166,7 @@ pub struct Engine {
     quick_reactions: quick_reaction::QuickReactions,
     paid_reactions: paid_reaction::PaidReactions,
     wallet: wallet::Wallet,
+    group_calls: group_call::GroupCalls,
     pin_serial: u64,
     pending_pins: HashMap<(i64, bool), u64>,
     selection: Option<selection::Selection>,
@@ -864,6 +866,13 @@ impl Engine {
         let id = n(&c["id"]);
         let value = s(&c["value"]);
         let cmd = s(&c["cmd"]);
+        if cmd == "groupCall" {
+            self.group_command(c);
+            return;
+        }
+        if matches!(cmd, "close" | "logout") {
+            self.stop_group_call();
+        }
         if cmd.starts_with("wallet") {
             self.wallet_command(c);
             return;

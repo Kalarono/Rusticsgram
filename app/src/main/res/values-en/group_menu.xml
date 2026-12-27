@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="group_menu">Group call</string>
+    <string name="group_menu_live">Channel live stream</string>
+</resources>
