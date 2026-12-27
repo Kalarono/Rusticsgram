@@ -624,6 +624,10 @@ impl Engine {
             self.bot_share_response(u);
             return;
         }
+        if tag == "miniMenu" {
+            self.mini_menu_response(u);
+            return;
+        }
         if tag == "botMini" {
             self.bot_mini_response(u);
             return;
@@ -1886,6 +1890,9 @@ impl Engine {
             self.check_composer_boost();
             if let Some(chat) = self.composer_chat() {
                 let mut chat = chat.into_owned();
+                if self.has_mini_menu() {
+                    chat["botMiniMenu"] = json!(true);
+                }
                 if self.me != 0 && n(&chat["user"]) == self.me {
                     chat["saved"] = json!(true);
                 }

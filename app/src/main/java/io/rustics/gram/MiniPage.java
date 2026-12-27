@@ -176,6 +176,13 @@ final class MiniPage implements BotMini.Page {
         if(storage!=null){storage.end();storage=null;}
     }
 
+    static WebResourceResponse intercept(String site,String url,boolean top,String method){
+        // A form POST can skip shouldOverrideUrlLoading. Reject the initial
+        // main-frame request before any redirect can forward its body.
+        if((!top || "GET".equals(method)) && allowed(site,url,top))return null;
+        return new WebResourceResponse("text/plain","utf-8",403,"Blocked",null,new ByteArrayInputStream(new byte[0]));
+    }
+
     private final class Client extends WebViewClient {
         private final String site;
         Client(String site){this.site=site;}
@@ -189,13 +196,15 @@ final class MiniPage implements BotMini.Page {
             return block(url,true);
         }
         @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest request){
+            if(request.isForMainFrame() && !"GET".equals(request.getMethod())){
+                notice(R.string.mini_blocked);return true;
+            }
             return block(request.getUrl().toString(),request.isForMainFrame());
         }
 
         // WebView runs this callback on a worker thread. Use only immutable data.
         @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest request){
-            if(allowed(site,request.getUrl().toString(),request.isForMainFrame()))return null;
-            return new WebResourceResponse("text/plain","utf-8",403,"Blocked",null,new ByteArrayInputStream(new byte[0]));
+            return intercept(site,request.getUrl().toString(),request.isForMainFrame(),request.getMethod());
         }
 
         @Override public void onPageStarted(WebView v,String url,Bitmap icon){

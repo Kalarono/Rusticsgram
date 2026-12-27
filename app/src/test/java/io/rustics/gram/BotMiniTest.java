@@ -266,7 +266,38 @@ public class BotMiniTest {
         host.page.events.data("no");
         assertEquals("botMiniClose",host.commands.get(2));
     }
+    @Test public void menuFollowsTheVerifiedAvailabilityAndDoesNotUseAnOldAction(){
+        assertFalse(hasMiniAction(menuItems()));
+        latest().dismiss();
+        menuHistory(true);
+        android.widget.ListView actions=menuItems();
+        assertTrue(hasMiniAction(actions));
+        menuHistory(false);
+        for(int i=0;i<actions.getCount();i++){
+            if(host.getText(R.string.mini_menu).equals(actions.getItemAtPosition(i)))actions.performItemClick(null,i,i);
+        }
+        ShadowLooper.idleMainLooper();
+        assertFalse(host.commands.contains("botMiniPrepare"));
+        assertFalse(hasMiniAction(menuItems()));
+    }
+
+    private void menuHistory(boolean present){
+        host.onEvent(obj("event","history","generation",3,"chat",
+            obj("id",7,"title","Sample bot","user",7,"bot",true,"write",true,"botMiniMenu",present),
+            "items",new JSONArray()));
+    }
+    private android.widget.ListView menuItems(){
+        ReflectionHelpers.callInstanceMethod(room,"chatMenu");
+        return latest().getListView();
+    }
+    private boolean hasMiniAction(android.widget.ListView actions){
+        for(int i=0;i<actions.getCount();i++)
+            if(host.getText(R.string.mini_menu).equals(actions.getItemAtPosition(i)))return true;
+        return false;
+    }
+
     @Test public void onlyDirectBotMenuUrlsAreOfferedForReview(){
+        menuHistory(true);
         ReflectionHelpers.callInstanceMethod(room,"chatMenu");
         android.widget.ListView actions=latest().getListView();
         for(int i=0;i<actions.getCount();i++){

@@ -32,7 +32,7 @@ final class Conversation {
     private final BotShare botShare;
     private final BotMini mini;
     private final InlineSearch inlineSearch;
-    private boolean chatBot;
+    private boolean chatBot,botMiniMenu;
     private final ScheduledMessages scheduled;
     private ChatSearch search;
     private SharedMedia sharedMedia;
@@ -403,7 +403,7 @@ final class Conversation {
         if(user>0)entries.add(Action.START_SECRET);
         entries.add(Action.SEARCH);
         if(inlineReady(null))entries.add(Action.BOT_SEARCH);
-        if(miniReady())entries.add(Action.MINI_APP);
+        if(botMiniMenu && miniReady())entries.add(Action.MINI_APP);
         entries.add(Action.SHARED_MEDIA);
         entries.add(Action.PINNED_MESSAGES);
         entries.add(Action.ALERTS);
@@ -415,7 +415,7 @@ final class Conversation {
                 case SCHEDULED:scheduled.open(generation);break;
                 case SEARCH:openChatSearch();break;
                 case BOT_SEARCH:inlineSearch.open();break;
-                case MINI_APP:mini.press("menu",0,0,0,0,null);break;
+                case MINI_APP:if(botMiniMenu && miniReady())mini.press("menu",0,0,0,0,null);break;
                 case ALERTS:host.chatAlerts.show(this);break;
                 case TRANSFERS:host.transfers.show();break;
                 case SHARED_MEDIA:openSharedMedia(false);break;
@@ -860,7 +860,7 @@ final class Conversation {
     boolean inlineSourceCurrent(JSONObject source){return !protectedContent && InlineButtons.currentSwitch(rows,source);}
     boolean miniReady(){return chatBot && id>0 && user==id && topic==0 && !composeHidden() && inlineReady(null);}
     boolean miniSource(String kind,JSONObject source){
-        if("menu".equals(kind))return source==null;
+        if("menu".equals(kind))return botMiniMenu && source==null;
         if(source==null)return false;
         int r=source.optInt("row",-1),c=source.optInt("column",-1);
         long message=source.optLong("id");
@@ -1300,6 +1300,7 @@ final class Conversation {
     void render(JSONObject e){
         JSONObject chat=e.optJSONObject("chat");
         chatBot=chat.optBoolean("bot");
+        botMiniMenu=chat.optBoolean("botMiniMenu");
         title.setText(chat.optString("title"));
         portrait.bind(chat);
         rows.readOutbox=chat.optLong("outbox");

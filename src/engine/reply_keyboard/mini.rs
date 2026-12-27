@@ -4,10 +4,18 @@ use std::collections::HashSet;
 #[derive(Default)]
 pub(in crate::engine) struct MiniState {
     flow: Option<Flow>,
+    menu: Menu,
     ticket: u64,
     last: Option<(i64, u64, i64)>,
     launches: HashSet<u64>,
     closed: HashSet<i64>,
+}
+
+#[derive(Default)]
+struct Menu {
+    scope: (i64, i64, u64),
+    pending: bool,
+    available: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -236,6 +244,55 @@ impl Flow {
 }
 
 impl Engine {
+    // Cache availability only, never the menu URL or the signed launch address.
+    // The full button is independently verified on tap and after confirmation.
+    fn mini_scope(&self) -> (i64, i64, u64) {
+        (self.me, self.chat, self.generation)
+    }
+
+    pub(in crate::engine) fn has_mini_menu(&mut self) -> bool {
+        if self.closed || !self.can_share_with_bot() {
+            return false;
+        }
+        if self.bot_mini.menu.scope != self.mini_scope() {
+            self.bot_mini.menu = Menu {
+                scope: self.mini_scope(),
+                pending: true,
+                available: false,
+            };
+            self.send(json!({"@type":"getUserFullInfo","user_id":self.chat,
+                "@extra":["miniMenu",self.me,self.chat,self.generation]}));
+        }
+        self.bot_mini.menu.available
+    }
+
+    fn set_mini_menu(&mut self, u: &V) {
+        let button = &u["bot_info"]["menu_button"];
+        let available = ty(u) == "userFullInfo"
+            && ty(button) == "botMenuButton"
+            && bot_web_app_host(s(&button["url"])).is_some()
+            && !safe_label(s(&button["text"])).is_empty();
+        self.dirty_history |= available != self.bot_mini.menu.available
+            || self.bot_mini.menu.scope != self.mini_scope();
+        self.bot_mini.menu = Menu {
+            scope: self.mini_scope(),
+            pending: false,
+            available,
+        };
+    }
+
+    pub(in crate::engine) fn mini_menu_response(&mut self, u: &V) {
+        let extra = &u["@extra"];
+        if self.bot_mini.menu.pending
+            && self.bot_mini.menu.scope == self.mini_scope()
+            && extra[1] == self.me
+            && extra[2] == self.chat
+            && extra[3] == self.generation
+        {
+            self.set_mini_menu(u);
+        }
+    }
+
     fn mini_close_launch(&mut self, launch: i64) {
         if launch == 0 || !self.bot_mini.closed.insert(launch) {
             return;
@@ -462,6 +519,7 @@ impl Engine {
             }
             Step::Source => {
                 if flow.kind == Kind::Menu {
+                    self.set_mini_menu(u);
                     let button = &u["bot_info"]["menu_button"];
                     let url = s(&button["url"]);
                     let label = s(&button["text"]);
@@ -539,6 +597,13 @@ impl Engine {
     }
 
     pub(in crate::engine) fn bot_mini_update(&mut self, u: &V) {
+        if ty(u) == "updateUserFullInfo"
+            && self.chat > 0
+            && n(&u["user_id"]) == self.chat
+            && self.can_share_with_bot()
+        {
+            self.set_mini_menu(&u["user_full_info"]);
+        }
         let Some(flow) = self.bot_mini.flow.as_ref() else {
             return;
         };

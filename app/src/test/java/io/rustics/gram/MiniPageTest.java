@@ -37,6 +37,16 @@ public class MiniPageTest {
         }
     }
 
+    @Test public void aTopLevelFormCannotPostEvenToARedirectOnTheApprovedHost(){
+        assertNotNull(MiniPage.intercept(SITE,ORIGIN+"/form",true,"POST"));
+        assertNotNull(MiniPage.intercept(SITE,ORIGIN+"/form",true,"PUT"));
+        assertNotNull(MiniPage.intercept(SITE,ORIGIN+"/form",true,null));
+        assertNotNull(MiniPage.intercept(SITE,"https://other.example.org",true,"GET"));
+        assertNull(MiniPage.intercept(SITE,URL,true,"GET"));
+        assertNull(MiniPage.intercept(SITE,ORIGIN+"/api",false,"POST"));
+        assertNotNull(MiniPage.intercept(SITE,"file:///etc/hosts",false,"GET"));
+    }
+
     @Test public void pageMessagesUseAnAllowlistAndKeepThePayloadExact(){
         String value=" \n\"🚦\"\\n\n\tend ";
         MiniBridge.Command command=MiniBridge.parse("web_app_data_send\n"+value);

@@ -402,3 +402,66 @@ fn the_bot_may_post_to_the_chat_only_after_separate_consent() {
     check(&mut e, V::Null, true);
     assert_eq!(ty(&e.requests[0]), "openWebApp");
 }
+
+fn mini_history(e: &mut Engine) -> V {
+    e.dirty_history = true;
+    e.flush()
+        .into_iter()
+        .find(|r| r["event"] == "history")
+        .expect("bot chat")
+}
+
+#[test]
+fn offer_the_menu_action_only_for_a_fresh_direct_https_web_app() {
+    for url in [
+        "https://example.com/app",
+        "https://t.me/which_bot/app",
+        "http://example.com/",
+        "",
+    ] {
+        let mut e = room();
+        assert_ne!(mini_history(&mut e)["chat"]["botMiniMenu"], true);
+        assert_ne!(mini_history(&mut e)["chat"]["botMiniMenu"], true);
+        let count = e
+            .requests
+            .iter()
+            .filter(|r| ty(r) == "getUserFullInfo")
+            .count();
+        assert_eq!(count, 1);
+        let button = json!({"@type":"botMenuButton","text":"Menu","url":url});
+        let full =
+            json!({"@type":"userFullInfo","bot_info":{"@type":"botInfo","menu_button":button}});
+        answer(&mut e, "getUserFullInfo", full);
+        let current = mini_history(&mut e);
+        assert_eq!(
+            current["chat"]["botMiniMenu"] == true,
+            url == "https://example.com/app"
+        );
+        assert!(!current.to_string().contains("example.com"));
+        assert!(!e
+            .requests
+            .iter()
+            .any(|r| ty(r) == "getUserFullInfo" || ty(r) == "openWebApp"));
+    }
+}
+
+#[test]
+fn a_new_menu_update_wins_over_the_initial_lookup_and_never_leaks_to_the_next_chat() {
+    let mut e = room();
+    mini_history(&mut e);
+    let req = e.requests.pop().expect("menu request");
+    let full = json!({"@type":"userFullInfo","bot_info":{"@type":"botInfo","menu_button":{
+        "@type":"botMenuButton","text":"App","url":"https://example.com/mini"}}});
+    e.update(&json!({"@type":"updateUserFullInfo","user_id":77,"user_full_info":full}));
+    assert_eq!(mini_history(&mut e)["chat"]["botMiniMenu"], true);
+    e.update(&json!({"@type":"userFullInfo","@extra":req["@extra"]}));
+    assert_eq!(mini_history(&mut e)["chat"]["botMiniMenu"], true);
+    e.update(&json!({"@type":"updateUserFullInfo","user_id":77,
+        "user_full_info":{"@type":"userFullInfo","bot_info":{"@type":"botInfo"}}}));
+    assert_ne!(mini_history(&mut e)["chat"]["botMiniMenu"], true);
+    e.generation += 1;
+    let mut stale = full;
+    stale["@extra"] = req["@extra"].clone();
+    e.update(&stale);
+    assert_ne!(mini_history(&mut e)["chat"]["botMiniMenu"], true);
+}
