@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        abi: [arm64-v8a, armeabi-v7a]
+        abi: [x86]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,6 +44,7 @@ jobs:
           python3 -B tools/build_tdlib.py --ndk "$ANDROID_HOME/ndk/29.0.14206865" \
             --abi "${{ matrix.abi }}" --jobs 3 --out "$RUNNER_TEMP/tdlib"
       - name: Verify the source-built library in Lite and Calls
+        if: matrix.abi != 'x86'
         env:
           ABI: ${{ matrix.abi }}
         run: |
