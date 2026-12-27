@@ -1,6 +1,6 @@
 use super::*;
 
-fn coordinates(v: &V) -> Option<(f64, f64)> {
+pub(super) fn coordinates(v: &V) -> Option<(f64, f64)> {
     let lat = v["latitude"].as_f64()?;
     let lon = v["longitude"].as_f64()?;
     (lat.is_finite()
@@ -16,7 +16,7 @@ fn accuracy(v: &V) -> f64 {
         .unwrap_or_default()
 }
 
-fn label(v: &V, limit: usize) -> String {
+pub(super) fn label(v: &V, limit: usize) -> String {
     s(v).trim()
         .chars()
         .filter(|c| {
@@ -28,7 +28,7 @@ fn label(v: &V, limit: usize) -> String {
         .collect()
 }
 
-fn phone(v: &V) -> Option<String> {
+pub(super) fn phone(v: &V) -> Option<String> {
     let mut result = String::new();
     for ch in s(v).trim().chars() {
         match ch {

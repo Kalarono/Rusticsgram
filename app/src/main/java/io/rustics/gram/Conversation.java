@@ -29,6 +29,8 @@ final class Conversation {
     private final ImageButton action;
     private final ImageButton botToggle, formatButton;
     private final BotReplyKeyboard botKeyboard;
+    private final BotShare botShare;
+    private boolean chatBot;
     private final ScheduledMessages scheduled;
     private ChatSearch search;
     private SharedMedia sharedMedia;
@@ -91,6 +93,8 @@ final class Conversation {
 
     Conversation(MainActivity host,LinearLayout page,JSONObject chat) {
         this.host=host;
+        botShare=new BotShare(host,this);
+        chatBot=chat.optBoolean("bot");
         this.page=page;
         ui=host.ui;
         id=chat.optLong("id");
@@ -779,9 +783,24 @@ final class Conversation {
     private void pressBotKey(long message,long revision,int row,int column){
         if(!host.canAttach(this) || botKeyboard.getVisibility()!=View.VISIBLE || pending!=null || editId!=0
                 || botKeyboard.message()!=message || botKeyboard.revision()!=revision)return;
+        botShare.pressed(message,revision,row,column,botKeyboard.shareKind(row,column));
         host.cmd("replyKeyboardPress","chat",id,"message",message,"generation",generation,
                 "revision",revision,"row",row,"column",column);
     }
+
+    boolean shareContext(int slot,int epoch,long account,long scope,long message,long revision,
+                         int row,int column,String kind,long bot){
+        return host.botShareScreen(this) && host.connectionScope(slot,epoch)
+            && owner==account && account>0 && host.currentUser==account
+            && roomSlot==slot && roomEpoch==epoch && chatBot && user==bot && bot>0
+            && !secret && topic==0 && generation==scope && replyId==0 && editId==0
+            && pending==null && uncertain==null && !selection.active() && !composeHidden()
+            && botKeyboard.message()==message && message>0 && botKeyboard.revision()==revision
+            && kind.equals(botKeyboard.shareKind(row,column)) && !kind.isEmpty();
+    }
+
+    long shareBotId(){return user;}
+    void botShareEvent(JSONObject event){botShare.receive(event);}
     private void toggleBotKeyboard(){
         if(botKeyboard.getVisibility()==View.VISIBLE){
             showBotKeyboard=botKeyboard.persistent();
@@ -1005,6 +1024,7 @@ final class Conversation {
     }
 
     void pause(){
+        botShare.close();
         rows.scrolling(false);
         rows.resetTap();
         host.chatAlerts.close();
@@ -1197,6 +1217,7 @@ final class Conversation {
 
     void render(JSONObject e){
         JSONObject chat=e.optJSONObject("chat");
+        chatBot=chat.optBoolean("bot");
         title.setText(chat.optString("title"));
         portrait.bind(chat);
         rows.readOutbox=chat.optLong("outbox");
@@ -1251,6 +1272,7 @@ final class Conversation {
         topic=e.optLong("topic");
         long keyboardMessage=botKeyboard.message();
         botKeyboard.bind(e.optJSONObject("replyKeyboard"));
+        botShare.validate();
         if(keyboardMessage!=botKeyboard.message())showBotKeyboard=true;
         updateBotKeyboard();
         detached=e.optBoolean("detached");

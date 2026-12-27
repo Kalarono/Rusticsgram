@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bot_share_contact_title">Send your contact?</string>
+    <string name="bot_share_location_title">Send location to bot</string>
+    <string name="bot_share_destination">Recipient:</string>
+    <string name="bot_share_contact_data">Your account name and phone number will be sent.</string>
+</resources>

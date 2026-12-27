@@ -18,6 +18,15 @@ final class BotReplyKeyboard extends ScrollView {
     private long message, revision;
     private boolean persistent;
     private String placeholder="";
+    private JSONArray rows;
+
+    String shareKind(int row,int column){
+        JSONArray line=rows==null?null:rows.optJSONArray(row);
+        JSONObject key=line==null?null:line.optJSONObject(column);
+        if(key==null || !key.optBoolean("enabled"))return "";
+        String kind=key.optString("kind");
+        return kind.equals("contact") || kind.equals("location")?kind:"";
+    }
 
     BotReplyKeyboard(Ui ui,Press press){
         super(ui.ctx);
@@ -43,6 +52,7 @@ final class BotReplyKeyboard extends ScrollView {
         if(id==message && version==revision)return;
         message=id;
         revision=version;
+        this.rows=rows;
         persistent=id!=0 && snapshot.optBoolean("isPersistent");
         placeholder=id==0?"":snapshot.optString("placeholder");
         keys.removeAllViews();

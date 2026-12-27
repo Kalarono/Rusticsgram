@@ -1,5 +1,8 @@
 use super::*;
 
+mod bot_share;
+pub(super) use bot_share::BotShare;
+
 pub(super) struct ReplyKeyboard {
     message: i64,
     topic: V,
@@ -12,6 +15,7 @@ pub(super) struct ReplyKeyboard {
 
 impl Engine {
     pub(super) fn refresh_reply_keyboard(&mut self) {
+        self.clear_bot_share();
         self.reply_serial += 1;
         self.reply_keyboard = None;
         self.reply_pending = false;
@@ -48,12 +52,20 @@ impl Engine {
         if ty(markup) != "replyMarkupShowKeyboard" {
             return;
         }
-        let rows: Vec<Vec<V>> = array(&markup["rows"]).iter().take(12).map(|row| {
-            array(row).iter().take(8).map(|button| {
-                let text = s(&button["text"]);
-                json!({"text":clip(text, 128), "enabled":ty(&button["type"]) == "keyboardButtonTypeText" && !text.is_empty() && text.chars().count() <= 128})
-            }).collect()
-        }).filter(|row: &Vec<V>| !row.is_empty()).collect();
+        let mut rows = self.keyboard_rows(u);
+        if self.user_bot(self.chat).is_none() {
+            let mut verify = false;
+            for button in rows.iter_mut().flatten() {
+                if matches!(s(&button["kind"]), "contact" | "location") {
+                    button["enabled"] = json!(false);
+                    verify = true;
+                }
+            }
+            if verify {
+                self.send(json!({"@type":"getUser","user_id":self.chat,
+                    "@extra":["keyboardOwner",self.reply_serial,self.chat,message]}));
+            }
+        }
         if rows.is_empty() {
             return;
         }
@@ -114,15 +126,27 @@ impl Engine {
         else {
             return;
         };
-        if button["enabled"] != true {
+        if button["enabled"] != true || self.checking_bot_share() {
+            return;
+        }
+        if matches!(s(&button["kind"]), "contact" | "location") {
+            self.begin_bot_share(c, button["kind"] == "location");
             return;
         }
         let text = s(&button["text"]).to_owned();
+        self.clear_bot_share();
+        self.send_keyboard_content(json!({"@type":"inputMessageText","text":{"@type":"formattedText","text":text,"entities":[]},"clear_draft":false}));
+    }
+
+    fn send_keyboard_content(&mut self, input: V) {
+        let Some(k) = &self.reply_keyboard else {
+            return;
+        };
         let one_time = k.one_time;
         let message = k.message;
         let force_reply = k.force_reply;
         let mut req = json!({"@type":"sendMessage","chat_id":self.chat,"topic_id":self.topic_key(),
-            "input_message_content":{"@type":"inputMessageText","text":{"@type":"formattedText","text":text,"entities":[]},"clear_draft":false},"@extra":["replyKeyboardSend",self.reply_serial,self.chat,message,one_time]});
+            "input_message_content":input,"@extra":["replyKeyboardSend",self.reply_serial,self.chat,message,one_time]});
         if force_reply {
             req["reply_to"] = json!({"@type":"inputMessageReplyToMessage","message_id":message});
         }
@@ -168,6 +192,9 @@ impl Engine {
         }
     }
 }
+
+#[cfg(test)]
+mod bot_share_tests;
 
 #[cfg(test)]
 mod tests {

@@ -136,6 +136,8 @@ pub struct Engine {
     reply_keyboard: Option<reply_keyboard::ReplyKeyboard>,
     reply_serial: u64,
     reply_pending: bool,
+    bot_share: Option<reply_keyboard::BotShare>,
+    bot_share_serial: u64,
     pending_schedules: HashMap<schedule::ScheduleKey, schedule::PendingSchedule>,
     scheduled_view: scheduled_list::ScheduledView,
     reply_hidden: HashMap<i64, i64>,
@@ -464,6 +466,7 @@ impl Engine {
         self.inline_pending = None;
         self.inline_copy_pending = None;
         self.reply_keyboard = None;
+        self.clear_bot_share();
         self.reply_pending = false;
         self.reply_serial += 1;
         self.comments = None;
@@ -911,6 +914,7 @@ impl Engine {
             "sharedMedia" | "sharedMediaNext" | "sharedMediaJump" | "sharedMediaClose" => self.shared_media_command(c),
             "scheduledList" | "cancelScheduled" | "reschedule" => self.scheduled_command(c),
             "replyKeyboardPress" => self.reply_keyboard_press(c),
+            "botShareConfirm" | "botShareCancel" => self.bot_share_command(c),
             "profile" if self.auth == "Ready" && self.foreground && self.chat==n(&c["chat"]) =>
                 self.profile_open(n(&c["token"])),
             "avatar" => {
@@ -943,6 +947,7 @@ impl Engine {
                 if self.auth=="Ready" { self.online(); self.start_inbox(); }
                 if !self.foreground {
                     self.inline_copy_pending = None;
+                    self.clear_bot_share();
                     self.cancel_emoji_motion(None);
                     self.close_proxies();
                     self.diagnostics_invalidate();
