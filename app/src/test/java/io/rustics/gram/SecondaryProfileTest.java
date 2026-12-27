@@ -111,6 +111,8 @@ public class SecondaryProfileTest {
     @After public void close(){if(side!=null)side.forget();}
 
     @Test public void visibleSettingAndNotificationBothRequireFreshConsent(){
+        // A previous Robolectric application may have left its process-wide client alive.
+        ReflectionHelpers.setStaticField(Native.class,"instance",null);
         ActivityController<ScreenTest.OfflineActivity> screen=Robolectric.buildActivity(ScreenTest.OfflineActivity.class).setup();
         ScreenTest.OfflineActivity host=screen.get();
         try{
@@ -166,6 +168,7 @@ public class SecondaryProfileTest {
         } finally {
             host.client.secondary.forget();
             screen.pause().stop().destroy();
+            ReflectionHelpers.setStaticField(Native.class,"instance",null);
         }
     }
 
