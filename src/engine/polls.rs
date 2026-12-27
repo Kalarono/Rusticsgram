@@ -236,7 +236,7 @@ impl Engine {
         {
             return false;
         }
-        let Some(chat) = self.chats.get(&self.chat) else {
+        let Some(chat) = self.composer_chat() else {
             return false;
         };
         if n(&chat["secret"]) != 0 || chat["channel"] == true || chat["direct"] == true {

@@ -70,6 +70,17 @@ public class StickerCatalogTest {
         fail("Missing item: "+label);
     }
 
+    @Test public void groupMayAllowStickersButNotTextOrCustomEmoji(){
+        host.onEvent(obj("event","history","generation",3,"chat",
+            obj("id",77,"title","Group","write",false,"mediaOnly",obj("sticker",true)),"items",new JSONArray()));
+        host.attachments.offer(room);
+        choose("Каталог стикеров");
+        assertEquals("regular",host.catalog.optString("kind"));
+        assertFalse(room.canSelectCatalogItem(true));
+        room.selectCatalogItem(obj("file",51,"width",512,"height",512,"emoji","🐈"),false);
+        assertEquals(51,host.sticker.optInt("file"));
+    }
+
     @Test public void attachmentCatalogOpensInstalledRegularSets(){
         host.attachments.offer(room);
         choose("Каталог стикеров");

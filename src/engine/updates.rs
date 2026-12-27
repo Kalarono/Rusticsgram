@@ -368,6 +368,9 @@ impl Engine {
         self.error(&clip(msg, 180));
     }
     fn handle_response(&mut self, u: &V) {
+        if self.composer_response(u) {
+            return;
+        }
         if self.diagnostics_response(u) {
             return;
         }
@@ -1469,10 +1472,17 @@ impl Engine {
             }
             "updateForumTopic" | "updateForumTopicInfo" => self.update_forum(u),
             "updateSupergroup" => {
+                self.composer_group(&u["supergroup"]);
                 self.community_role_update(&u["supergroup"]);
                 self.update_forum_member(&u["supergroup"]);
             }
-            "updateBasicGroup" => self.community_role_update(&u["basic_group"]),
+            "updateBasicGroup" => {
+                self.composer_group(&u["basic_group"]);
+                self.community_role_update(&u["basic_group"]);
+            }
+            "updateSupergroupFullInfo" => {
+                self.composer_boost(n(&u["supergroup_id"]), &u["supergroup_full_info"]);
+            }
             "updateChatAction"
                 if self.chat == id
                     && !self.checking_forum
@@ -1714,8 +1724,10 @@ impl Engine {
             && !self.checking_forum
             && (self.forum.is_none() || self.topic_id() != 0)
         {
-            if let Some(chat) = self.chats.get(&self.chat) {
-                let mut chat = chat.clone();
+            // Opening a forum or updating its topic list doesn't need full group info.
+            self.check_composer_boost();
+            if let Some(chat) = self.composer_chat() {
+                let mut chat = chat.into_owned();
                 if self.me != 0 && n(&chat["user"]) == self.me {
                     chat["saved"] = json!(true);
                 }

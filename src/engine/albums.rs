@@ -133,7 +133,7 @@ impl Engine {
     }
 
     fn album_contents(&self, c: &V) -> Option<Vec<V>> {
-        let chat = self.chats.get(&self.chat)?;
+        let chat = self.composer_chat()?;
         let secret = n(&chat["secret"]);
         if !self.foreground
             || self.auth != "Ready"
@@ -158,7 +158,7 @@ impl Engine {
         }
         array(&c["items"])
             .iter()
-            .map(|item| input(item, chat, c["markdown"] != false))
+            .map(|item| input(item, &chat, c["markdown"] != false))
             .collect()
     }
 

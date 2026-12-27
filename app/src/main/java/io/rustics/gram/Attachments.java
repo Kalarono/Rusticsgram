@@ -83,12 +83,12 @@ final class Attachments {
         LinkedHashMap<String,Runnable> items=new LinkedHashMap<>();
         if(target.canUpload("photo"))items.put(Texts.get(R.string.ui_compressed_photo),()->choose(PHOTO,target,0));
         if(target.canUpload("file"))items.put(Texts.get(R.string.ui_send_as_file),()->choose(FILE,target,0));
-        if(!limited)items.put(Texts.get(R.string.ui_recent_stickers),()->host.cmd("stickers"));
+        if(target.canSendSticker())items.put(Texts.get(R.string.ui_recent_stickers),()->host.cmd("stickers"));
         if(target.canUpload("videoNote")){
             items.put(Texts.get(R.string.ui_choose_video_message),()->choose(VIDEO,target,0));
             items.put(Texts.get(R.string.ui_record_video_message),()->choose(CAMERA,target,0));
         }
-        if(!limited)items.put(Texts.get(R.string.ui_sticker_catalog),()->target.openStickerCatalog(false));
+        if(!limited || target.canSendSticker())items.put(Texts.get(R.string.ui_sticker_catalog),()->target.openStickerCatalog(false));
         if(limited && target.canUpload("voice"))items.put(Texts.get(R.string.ui_record_voice_message),()->host.microphone(0));
         if(target.canAlbumPhoto() || target.canAlbumVideo())items.put(Texts.get(R.string.ui_album),()->{
             reset();

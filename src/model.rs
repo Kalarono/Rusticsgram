@@ -259,10 +259,11 @@ pub fn preview(m: &V) -> String {
     clip(&description(&m["content"]), 100).replace(['\n', '\r'], " ")
 }
 
-const MEDIA_PERMISSIONS: [(&str, &str); 6] = [
+const MEDIA_PERMISSIONS: [(&str, &str); 7] = [
     ("photo", "can_send_photos"),
     ("video", "can_send_videos"),
     ("poll", "can_send_polls"),
+    ("sticker", "can_send_other_messages"),
     ("file", "can_send_documents"),
     ("voice", "can_send_voice_notes"),
     ("videoNote", "can_send_video_notes"),
