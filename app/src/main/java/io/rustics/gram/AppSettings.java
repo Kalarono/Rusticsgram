@@ -167,6 +167,10 @@ final class AppSettings {
             dialog.dismiss();
             host.toggleAlerts();
         });
+        if(signedIn)row(Texts.get(R.string.secondary_title),host.client.secondary.status(),()->{
+            dialog.dismiss();
+            chooseSecondary();
+        });
         row(Texts.get(R.string.ui_mtproto_proxy),Texts.get(R.string.ui_server_port_and_secret),()->{
             dialog.dismiss();
             host.proxy();
@@ -291,6 +295,48 @@ final class AppSettings {
                     dialog.dismiss();
                     show(signedIn);
                 }).setNegativeButton(Texts.get(R.string.ui_cancel),null).show();
+    }
+
+    private void chooseSecondary(){
+        int slot=host.client.slot(),epoch=host.client.epoch();
+        long owner=host.currentUser;
+        if(owner<=0 || !host.connectionScope(slot,epoch))return;
+        SecondaryProfile extra=host.client.secondary;
+        java.util.ArrayList<Integer> accounts=new java.util.ArrayList<>();
+        java.util.ArrayList<String> labels=new java.util.ArrayList<>();
+        accounts.add(0);
+        labels.add(Texts.get(R.string.ui_disable));
+        for(int i=1;i<=3;i++)if(i!=slot && extra.known(i)){
+            accounts.add(i);
+            labels.add(Texts.get(R.string.ui_account)+i);
+        }
+        AlertDialog.Builder picker=Dialogs.alert(host).setTitle(Texts.get(R.string.secondary_title))
+                .setNegativeButton(Texts.get(R.string.ui_cancel),null);
+        if(accounts.size()==1 && extra.selected()==0){
+            picker.setMessage(Texts.get(R.string.secondary_require)).show();
+            return;
+        }
+        picker.setSingleChoiceItems(labels.toArray(new String[0]),accounts.indexOf(extra.selected()),(dialog,index)->{
+            dialog.dismiss();
+            if(host.currentUser!=owner || !host.connectionScope(slot,epoch))return;
+            int account=accounts.get(index);
+            if(account==0){extra.forget();return;}
+            if(!Delivery.direct(host) || !host.client.alertsEnabled()){
+                Dialogs.alert(host).setTitle(Texts.get(R.string.secondary_title))
+                        .setMessage(Texts.get(R.string.secondary_direct))
+                        .setPositiveButton(Texts.get(R.string.ui_notifications_and_calls),(d,w)->{
+                            if(host.currentUser==owner && host.connectionScope(slot,epoch))host.toggleAlerts();
+                        }).setNegativeButton(Texts.get(R.string.ui_cancel),null).show();
+                return;
+            }
+            Dialogs.alert(host).setTitle(labels.get(index)).setMessage(Texts.get(R.string.secondary_limits))
+                    .setPositiveButton(Texts.get(R.string.ui_enable),(d,w)->{
+                        if(host.currentUser!=owner || !host.connectionScope(slot,epoch))return;
+                        if(!Delivery.direct(host) || !host.client.alertsEnabled())host.notice(Texts.get(R.string.secondary_direct));
+                        else if(!extra.select(account))host.notice(Texts.get(R.string.secondary_require));
+                        else host.notice(extra.status());
+                    }).setNegativeButton(Texts.get(R.string.ui_cancel),null).show();
+        }).show();
     }
 
     private void chooseResources(boolean signedIn){

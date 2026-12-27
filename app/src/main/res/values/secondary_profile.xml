@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="secondary_title">Уведомления второго аккаунта</string>
+    <string name="secondary_off">Выключены</string>
+    <string name="secondary_active">подключён</string>
+    <string name="secondary_paused">на паузе</string>
+    <string name="secondary_connecting">подключение</string>
+    <string name="secondary_failed">ошибка, выберите аккаунт заново</string>
+    <string name="secondary_require">Сначала откройте другой аккаунт в этом приложении и войдите в него. Затем вернитесь к основному аккаунту.</string>
+    <string name="secondary_limits">Второй аккаунт получает только уведомления без имён, текста и быстрых ответов. Нужно прямое подключение, зарядка и сеть без лимита трафика. При нехватке памяти, энергосбережении и в режиме Ультралайт подключение приостанавливается. При смене основного аккаунта настройка сбрасывается.</string>
+    <string name="secondary_open">Перейти в другой аккаунт?</string>
+    <string name="secondary_switch_hint">Текущая переписка закроется, а уведомления второго аккаунта отключатся. При желании включите их снова в настройках.</string>
+    <string name="secondary_direct">Для уведомлений второго аккаунта включите прямое подключение в разделе «Уведомления и звонки».</string>
+    <string name="secondary_busy">Сначала завершите звонок или запись голоса.</string>
+    <string name="secondary_use">Перейти</string>
+</resources>

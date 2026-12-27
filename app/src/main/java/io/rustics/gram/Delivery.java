@@ -6,6 +6,7 @@ import android.os.*;
 
 /** Opt-in fallback for devices without a compatible push distributor. */
 public final class Delivery extends Service {
+    private Native client;
     static boolean direct(Context c){
         return c.getSharedPreferences("private",MODE_PRIVATE).getBoolean("direct",false);
     }
@@ -38,13 +39,19 @@ public final class Delivery extends Service {
             startForeground(943,b.setSmallIcon(R.drawable.ic_notify).setContentTitle("Rusticsgram")
                 .setContentText(Texts.get(R.string.ui_background_delivery_enabled)).setOngoing(true).setShowWhen(false)
                 .setCategory(Notification.CATEGORY_SERVICE).setContentIntent(open).build());
-            Native.get(this).ensureRunning();
+            client=Native.get(this);
+            client.ensureRunning();
+            client.secondary.service(true);
             return START_STICKY;
         }catch(RuntimeException e){
             stop(this);
             stopSelf();
             return START_NOT_STICKY;
         }
+    }
+    @Override public void onDestroy(){
+        if(client!=null)client.secondary.service(false);
+        super.onDestroy();
     }
     @Override public IBinder onBind(Intent intent){return null;}
 }

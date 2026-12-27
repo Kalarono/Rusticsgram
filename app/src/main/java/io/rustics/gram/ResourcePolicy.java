@@ -119,6 +119,7 @@ final class ResourcePolicy implements SharedPreferences.OnSharedPreferenceChange
         if(started && (settingsChanged || changed)){
             host.cmd("resourcePolicy","lightweight",next,"storiesOff",storiesOff(host));
             host.downloads.refresh();
+            host.client.secondary.refresh();
         }
     }
 

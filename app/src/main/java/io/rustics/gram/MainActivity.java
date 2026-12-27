@@ -21,6 +21,7 @@ public class MainActivity extends Activity implements Native.Listener {
     DeviceLock deviceLock;
     private ActionMode selectionMode;
     private Intent afterUnlock;
+    private Intent secondaryTap;
     private int afterUnlockSlot;
     private final ArrayList<Runnable> protectedResults=new ArrayList<>();
     private static long attachmentToken;
@@ -148,9 +149,34 @@ public class MainActivity extends Activity implements Native.Listener {
             return;
         }
         receiveMessageLink(intent);
+        secondaryTap=SecondaryAlerts.ACTION.equals(intent.getAction())?intent:null;
+        if(secondaryTap!=null){
+            incomingMessage=null;
+            messageLinks.close();
+            promptSecondary();
+        }
         openNotificationSettings=intent.hasCategory("android.intent.category.NOTIFICATION_PREFERENCES");
         incomingShares.receive(intent);
         if(started && (conversation!=null || screen.equals("list")))showSettingsIfRequested();
+    }
+    private void promptSecondary(){
+        if(!started || currentUser<=0 || secondaryTap==null)return;
+        Intent tap=secondaryTap;
+        secondaryTap=null;
+        if(!client.secondary.matches(tap))return;
+        int primary=client.slot(),epoch=client.epoch(),target=client.secondary.selected();
+        long owner=currentUser;
+        main.post(()->{
+            if(!connectionScope(primary,epoch) || currentUser!=owner || !client.secondary.matches(tap))return;
+            Dialogs.alert(this).setTitle(Texts.get(R.string.secondary_open))
+                    .setMessage(Texts.get(R.string.ui_account)+target+"\n\n"+Texts.get(R.string.secondary_switch_hint))
+                    .setNegativeButton(Texts.get(R.string.ui_cancel),null)
+                    .setPositiveButton(Texts.get(R.string.secondary_use),(d,w)->{
+                        if(!connectionScope(primary,epoch) || currentUser!=owner || !client.secondary.matches(tap))return;
+                        if(calls.active() || voice.recording()){notice(Texts.get(R.string.secondary_busy));return;}
+                        switchTo(target,false);
+                    }).show();
+        });
     }
     private void showSettingsIfRequested(){
         if(openNotificationSettings){
@@ -212,6 +238,7 @@ public class MainActivity extends Activity implements Native.Listener {
         connect();
         resolveIncomingMessage();
         ownProfile.resume();
+        promptSecondary();
         downloads.start();
         incomingShares.resume();
         calls.resumeIncoming();
@@ -294,6 +321,7 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     private void stopContent(){
         if(!started)return;
+        secondaryTap=null;
         resourcePolicy.stop();
         incomingMessage=null;
         // Android pauses us for the permission dialog. A locked result is confirmed again on return.
@@ -599,6 +627,7 @@ public class MainActivity extends Activity implements Native.Listener {
 
     private void switchTo(int selected,boolean logout){
         incomingMessage=null;
+        secondaryTap=null;
         incomingShares.stop();
         cache.close();
         downloads.account(0);
@@ -1284,6 +1313,7 @@ public class MainActivity extends Activity implements Native.Listener {
                 if(currentUser!=e.optLong("id"))closeAccountSettings();
                 currentName=e.optString("name");
                 currentUser=e.optLong("id");
+                promptSecondary();
                 resolveIncomingMessage();
                 downloads.account(currentUser);
                 if(conversation!=null)conversation.bindRoom();

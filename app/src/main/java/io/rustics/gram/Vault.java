@@ -111,16 +111,42 @@ final class Vault {
         return new String(cipher.doFinal(Base64.decode(record.substring(dot + 1), Base64.NO_WRAP)), StandardCharsets.UTF_8);
     }
 
+    JSONObject secondary(int primary,int slot,long token) throws Exception {
+        if(slot<1 || slot>3 || primary<1 || primary>3 || primary==slot || token<=0
+                || !prefs.contains("db."+slot)
+                || prefs.getString("qr.user."+slot,"").isEmpty()
+                || prefs.getString("qr.user."+primary,"").isEmpty())
+            throw new IllegalStateException();
+        File database=new File(app.getNoBackupFilesDir(),"account-"+slot+"/db");
+        String[] files=database.list();
+        if(files==null || files.length==0)throw new IllegalStateException();
+        long owner=Long.parseLong(read("qr.user."+slot));
+        long active=Long.parseLong(read("qr.user."+primary));
+        if(owner<=0 || owner>=(1L<<53) || active<=0 || active>=(1L<<53) || owner==active)
+            throw new IllegalStateException();
+        // Only account() for a foreground profile may create a new database key.
+        return session(slot,api(),false).put("cmd","secondaryStart").put("slot",slot)
+                .put("token",token).put("owner",owner);
+    }
+
     JSONObject account(int slot) throws Exception {
+        return session(slot,api());
+    }
+
+    private JSONObject api() throws Exception {
         // Keep a previously configured installation working across an in-place upgrade.
-        JSONObject api = BuildConfig.SAMPLE_API && prefs.contains("api") ? new JSONObject(read("api"))
+        return BuildConfig.SAMPLE_API && prefs.contains("api") ? new JSONObject(read("api"))
                 : Native.obj("api", BuildConfig.TELEGRAM_API_ID, "hash", BuildConfig.TELEGRAM_API_HASH);
-        return session(slot, api);
     }
 
     JSONObject session(int slot, JSONObject credentials) throws Exception {
+        return session(slot,credentials,true);
+    }
+
+    private JSONObject session(int slot, JSONObject credentials,boolean create) throws Exception {
         String name = "db." + slot;
         if (!prefs.contains(name)) {
+            if(!create)throw new IllegalStateException();
             byte[] bytes = new byte[32];
             new SecureRandom().nextBytes(bytes);
             save(name, encode(bytes));

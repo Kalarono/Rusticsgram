@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="secondary_title">Second account notifications</string>
+    <string name="secondary_off">Off</string>
+    <string name="secondary_active">connected</string>
+    <string name="secondary_paused">paused</string>
+    <string name="secondary_connecting">connecting</string>
+    <string name="secondary_failed">failed, select the account again</string>
+    <string name="secondary_require">Sign in to another account in this app first. Then return to your main account.</string>
+    <string name="secondary_limits">The second account only receives notifications without names, text or quick replies. It requires direct delivery, charging and an unmetered network. It pauses on low memory, in battery saver or in Ultralight mode. Switching the main account clears this choice.</string>
+    <string name="secondary_open">Switch accounts?</string>
+    <string name="secondary_switch_hint">This closes the current chat and turns off second account notifications. You can turn them back on in settings.</string>
+    <string name="secondary_direct">Turn on direct delivery in Notifications and calls to receive notifications for a second account.</string>
+    <string name="secondary_busy">Finish your call or voice recording first.</string>
+    <string name="secondary_use">Switch</string>
+</resources>

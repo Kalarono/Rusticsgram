@@ -46,6 +46,7 @@ final class Native {
     final SharedPreferences prefs;
     private final Context app;
     private final Alerts alerts;
+    final SecondaryProfile secondary;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final LinkedBlockingQueue<JSONObject> queue = new LinkedBlockingQueue<>();
     private volatile boolean loaded;
@@ -64,6 +65,7 @@ final class Native {
         alerts = new Alerts(app);
         prefs = app.getSharedPreferences("private", Context.MODE_PRIVATE);
         slot = prefs.getInt("slot", 1);
+        secondary=new SecondaryProfile(app,this::submit);
         Thread thread = new Thread(this::run, "rustics-td");
         thread.start();
     }
@@ -144,6 +146,7 @@ final class Native {
         prefs.edit().putBoolean("alerts",enabled).apply();
         if(!enabled || DeviceLock.enabled(app))alerts.clear();
         submit(obj("cmd","alerts","enabled",enabled,"actions",AlertCommand.mode(app,slot)==AlertCommand.ACTIONS));
+        secondary.refresh();
     }
     void attach(Listener target) {
         main.removeCallbacks(idle);
@@ -174,6 +177,7 @@ final class Native {
                     "storiesOff",ResourcePolicy.storiesOff(app)));
             submit(obj("cmd","foreground","active",true));
         }
+        secondary.refresh();
     }
 
     void detach(Listener target) {
@@ -193,6 +197,7 @@ final class Native {
 
     void change(int selected, boolean logout) {
         if (switching) return;
+        secondary.forget();
         if(callSession!=null)callSession.resetAccount();
         VideoPicture.stopAll();
         MusicService.stopAll();
@@ -226,6 +231,10 @@ final class Native {
     private void deliver(JSONObject e, int generation) {
         if (generation != epoch) return;
         String type = e.optString("event");
+        if(type.equals("secondaryState") || type.equals("secondaryAlert")){
+            if(!switching)secondary.accept(e);
+            return;
+        }
         if("picture".equals(type) && "stop".equals(e.optString("state")))VideoPicture.revoke(e.optLong("token"));
         if("call".equals(type) && e.optJSONObject("value")!=null &&
                 "updateCall".equals(e.optJSONObject("value").optString("@type")))VideoPicture.stopAll();
@@ -277,6 +286,7 @@ final class Native {
         }
         Calls calls = callSession;
         if (type.equals("failure") || (type.equals("auth") && !"Ready".equals(e.optString("stage")))) {
+            secondary.session(slot,epoch,false);
             VideoPicture.stopAll();
             MusicService.stopAll();
             deferredSent = deferredSticker = deferredSelection = null;
@@ -308,10 +318,12 @@ final class Native {
         if (type.equals("auth")) {
             auth = e;
             if("Ready".equals(e.optString("stage"))){
+                secondary.session(slot,epoch,true);
                 Push.resumeForProfile(app);
                 idleLater(15000);
             }
             if("WaitPhoneNumber".equals(e.optString("stage")) || "LoggingOut".equals(e.optString("stage"))){
+                secondary.forget();
                 prefs.edit().remove("notificationMode."+slot).apply();
                 VoicePlaybackPositions.clear(app,slot);
                 Push.signedOut(app);
@@ -389,6 +401,7 @@ final class Native {
                     vault = new Vault(app, prefs);
                     rooms = new RoomStore(app,vault,account,generation);
                     input = vault.account(account);
+                    input.put("slot",account);
                     input.put("background",background);
                     input.put("lightweight",ResourcePolicy.lightweight());
                     input.put("storiesOff",ResourcePolicy.storiesOff(app));
@@ -397,6 +410,22 @@ final class Native {
                     input.put("pending",UploadFile.recover(app,account,coldStart));
                     coldStart=false;
                     active = true;
+                }
+                if(input!=null && "secondaryStart".equals(input.optString("cmd"))){
+                    int slot=input.optInt("slot");
+                    long token=input.optLong("token");
+                    if(!active || input.optInt("primary")!=account || input.optInt("epoch",-1)!=generation
+                            || !secondary.requested(token))continue;
+                    try{
+                        input=vault.secondary(account,slot,token);
+                    }catch(Exception unavailable){
+                        // Failure to open the extra account must not interrupt the primary.
+                        int current=generation;
+                        main.post(()->deliver(obj("event","secondaryState","slot",slot,
+                                "token",token,"stage","error"),current));
+                        continue;
+                    }
+                    if(!secondary.requested(token))continue;
                 }
                 if(input!=null && "album".equals(input.optString("cmd"))){
                     JSONArray items=input.optJSONArray("items");
@@ -454,6 +483,10 @@ final class Native {
                 final int current = generation;
                 for (int i = 0; i < events.length(); i++) {
                     JSONObject e = events.getJSONObject(i);
+                    if("secondaryState".equals(e.optString("event")) || "secondaryAlert".equals(e.optString("event"))){
+                        main.post(()->deliver(e,current));
+                        continue;
+                    }
                     JSONObject roomUpdate=rooms.event(e);
                     if("me".equals(e.optString("event")) || "auth".equals(e.optString("event"))){
                         try{vault.rememberIdentity(account,e);}
