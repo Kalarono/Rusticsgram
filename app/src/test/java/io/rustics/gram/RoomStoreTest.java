@@ -199,6 +199,23 @@ public class RoomStoreTest {
         assertTrue(data.isNull("draft"));
     }
 
+    @Test public void reportsTheSavedRevisionAndPreservesItWhenTheNextWriteIsTooLarge(){
+        RoomStore store=session(1,123);
+        read(store,1,123,8);
+        JSONObject saved=store.command(obj("action","save","slot",1,"epoch",3,"owner",123,
+                "chat",-77,"topic",8,"request",17,"revision",42,"draft",obj("text","previous")));
+        assertNotNull("No acknowledgement after writing the local draft",saved);
+        assertEquals(42,saved.optLong("revision"));
+        assertFalse(saved.optBoolean("error"));
+        char[] text=new char[820000];
+        java.util.Arrays.fill(text,'a');
+        JSONObject failed=store.command(obj("action","save","slot",1,"epoch",3,"owner",123,
+                "chat",-77,"topic",8,"request",17,"revision",43,"draft",obj("text",new String(text))));
+        assertTrue(failed.optBoolean("error"));
+        assertEquals(43,failed.optLong("revision"));
+        assertEquals("previous",read(session(1,123),1,123,8).optJSONObject("draft").optString("text"));
+    }
+
     @Test public void aSecretRoomOrAnExpiredEpochCannotStartALocalJournal(){
         RoomStore store=session(1,123);
         store.event(obj("event","history","chat",obj("id",-77,"secret",1),"topic",8));

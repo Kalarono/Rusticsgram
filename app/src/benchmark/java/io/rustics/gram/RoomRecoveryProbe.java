@@ -87,7 +87,8 @@ final class RoomRecoveryProbe {
                     require(result!=null && !result.optBoolean("error"));
                     host.main.post(()->afterRead(result));
                 }else if(duringTrim && "save".equals(c.optString("action"))){
-                    require(result==null && !restart && c.optInt("topic")==9);
+                    require(result!=null && !result.optBoolean("error") && !restart && c.optInt("topic")==9
+                            && result.optLong("revision")>0 && result.optLong("revision")==c.optLong("revision"));
                     Log.i(TAG,"pending=true trimSaved=true");
                 }
             });

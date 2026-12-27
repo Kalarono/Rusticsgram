@@ -40,6 +40,8 @@ final class Conversation {
     private long roomRequest,owner;
     private int roomEpoch,roomSlot;
     private boolean restoring,modified,loaded,editedWhileSending;
+    private long nextSave,pendingSave;
+    private boolean retriedSave;
     private boolean changedBeforeRead;
     private JSONObject uncertain;
     private AlertDialog sendReview;
@@ -759,7 +761,7 @@ final class Conversation {
 
     private void roomCommand(String action,JSONObject content){
         host.cmd("roomData","action",action,"chat",id,"topic",topic,"request",roomRequest,
-                "owner",owner,"slot",roomSlot,"epoch",roomEpoch,"draft",content);
+                "owner",owner,"slot",roomSlot,"epoch",roomEpoch,"draft",content,"revision",pendingSave);
     }
 
     private void draftChanged(){
@@ -768,14 +770,16 @@ final class Conversation {
         if(pending!=null)editedWhileSending=true;
         if(draft.length()==0)restoredMarkdown=null;
         modified=true;
+        pendingSave=0;
+        retriedSave=false;
         host.main.removeCallbacks(saveLater);
         host.main.postDelayed(saveLater,350);
     }
 
     void saveDraft(){
         host.main.removeCallbacks(saveLater);
-        if(!modified || editId!=0 || roomRequest==0 || owner!=host.currentUser)return;
-        modified=false;
+        if(!modified || pendingSave!=0 || editId!=0 || roomRequest==0 || owner!=host.currentUser)return;
+        pendingSave=++nextSave;
         roomCommand("save",snapshot(draft.getText().toString(),customSpans()));
     }
 
@@ -788,6 +792,20 @@ final class Conversation {
         if(roomRequest==0 || roomRequest!=event.optLong("request") || owner!=event.optLong("owner")
                 || owner!=host.currentUser || topic!=event.optLong("topic")
                 || !host.connectionScope(roomSlot,roomEpoch))return;
+        if("save".equals(event.optString("action"))){
+            if(pendingSave==0 || event.optLong("revision")!=pendingSave)return;
+            pendingSave=0;
+            if(!event.optBoolean("error")){
+                modified=false;
+                retriedSave=false;
+                return;
+            }
+            if(!retriedSave){
+                retriedSave=true;
+                host.main.postDelayed(saveLater,1000);
+                return;
+            }
+        }
         if(event.optBoolean("error")){
             host.notice(Texts.get(R.string.room_save_error));
             return;
@@ -901,6 +919,7 @@ final class Conversation {
         saveDraft();
         // A final delivery (including a failure) can arrive with no attached activity.
         roomRequest=0;
+        pendingSave=0;
         closeSecret();
         if(stickerCatalog!=null){stickerCatalog.close();stickerCatalog=null;}
         selection.reset();
@@ -1021,6 +1040,7 @@ final class Conversation {
             if(!secret){
                 host.main.removeCallbacks(saveLater);
                 modified=false;
+                pendingSave=0;
                 local=Native.obj("action","sending","request",roomRequest,"slot",roomSlot,"owner",owner,
                         "epoch",roomEpoch,"chat",id,"topic",topic,"token",token,"draft",snapshot(text,custom));
             }

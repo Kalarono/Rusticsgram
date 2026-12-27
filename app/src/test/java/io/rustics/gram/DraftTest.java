@@ -111,6 +111,36 @@ public class DraftTest {
         assertEquals(123,host.lastText.optJSONObject("local").optLong("owner"));
     }
 
+    private void saveResult(JSONObject attempt,boolean error){
+        host.onEvent(obj("event","roomData","chat",-77,"topic",8,"request",attempt.optLong("request"),
+                "owner",123,"action","save","revision",attempt.optLong("revision"),"error",error));
+    }
+
+    @Test public void temporaryStorageFailureRetainsUnsavedInputUntilThatRevisionIsDurable(){
+        open(8);
+        restore(host.read,null);
+        input().setText("keep until saved");
+        host.onLowMemory();
+        JSONObject first=host.write;
+        host.write=null;
+        saveResult(first,true);
+        host.onLowMemory();
+        JSONObject retry=host.write;
+        assertNotNull("Retry on the next flush after a transient storage failure",retry);
+        assertEquals("keep until saved",retry.optJSONObject("draft").optString("text"));
+        assertTrue(retry.optLong("revision")>first.optLong("revision"));
+        input().setText("later");
+        saveResult(retry,false);
+        host.onLowMemory();
+        JSONObject next=host.write;
+        assertEquals("later",next.optJSONObject("draft").optString("text"));
+        saveResult(next,false);
+        saveResult(first,true);
+        host.write=null;
+        host.onLowMemory();
+        assertNull(host.write);
+    }
+
     @Test public void waitingForAccountIdentityDoesNotDropEarlyTyping(){
         host.onEvent(obj("event","me","id",0));
         open(8);

@@ -209,7 +209,9 @@ final class RoomStore {
     JSONObject command(JSONObject c){
         String action=c.optString("action");
         long id=c.optLong("chat"),thread=c.optLong("topic"),serial=c.optLong("request");
-        JSONObject failed=obj("event","roomData","request",serial,"owner",owner,"chat",id,"topic",thread,"error",true);
+        long revision=c.optLong("revision");
+        JSONObject failed=obj("event","roomData","request",serial,"owner",owner,"chat",id,"topic",thread,
+                "error",true,"action",action,"revision",revision);
         if(!matches(c))return "sending".equals(action)?failed:null;
         if("read".equals(action)){
             if(id==0 || visibleChat!=id || visibleTopic!=thread)return null;
@@ -262,12 +264,15 @@ final class RoomStore {
                 sending.put(token,key);
             }else if("save".equals(action)){
                 JSONObject draft=c.getJSONObject("draft");
+                JSONObject receipt=revision>0?obj("event","roomData","action","save","request",serial,
+                        "owner",owner,"chat",id,"topic",thread,"revision",revision):null;
                 if(draft.optString("text").isEmpty() && draft.optLong("reply")==0){
-                    if(!room.has("draft"))return null;
+                    if(!room.has("draft"))return receipt;
                     room.remove("draft");
                 }else room.put("draft",draft);
                 rooms.put(key,room.length()==0?null:room);
                 write(rooms);
+                return receipt;
             }
             return null;
         }catch(Exception unavailable){
