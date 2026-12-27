@@ -71,6 +71,7 @@ public class MainActivity extends Activity implements Native.Listener {
     private LinearLayout tabs;
     private String folderTabState="";
     Recipients recipients;
+    IncomingShares incomingShares;
     private String lastQuery = "";
     private final Runnable find = () -> {
         if (search != null && screen.equals("list")) {
@@ -124,6 +125,8 @@ public class MainActivity extends Activity implements Native.Listener {
         }
         if(Build.VERSION.SDK_INT>=33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::back);
+        incomingShares=new IncomingShares(this,source->source.prepare(getApplicationContext()));
+        if(state==null)incomingShares.receive(getIntent());
         loading();
         if(state==null)receiveMessageLink(getIntent());
     }
@@ -131,6 +134,7 @@ public class MainActivity extends Activity implements Native.Listener {
         super.onNewIntent(intent);
         receiveMessageLink(intent);
         openNotificationSettings=intent.hasCategory("android.intent.category.NOTIFICATION_PREFERENCES");
+        incomingShares.receive(intent);
         if(started && (conversation!=null || screen.equals("list")))showSettingsIfRequested();
     }
     private void showSettingsIfRequested(){
@@ -178,6 +182,7 @@ public class MainActivity extends Activity implements Native.Listener {
         resolveIncomingMessage();
         ownProfile.resume();
         downloads.start();
+        incomingShares.resume();
         calls.background(false);
         calls.resumeIncoming();
         if(calls.active())MusicService.pauseForOtherAudio();
@@ -214,6 +219,7 @@ public class MainActivity extends Activity implements Native.Listener {
         privacy.close();
         cache.close();
         downloads.stop();
+        incomingShares.stop();
         closeCommunity();
         diagnostics.close();
         if(recipients!=null)recipients.dismiss();
@@ -1081,6 +1087,8 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     @Override public void onEvent(JSONObject e){
         if(!started || isFinishing())return;
+        if("failure".equals(e.optString("event")) || "initFailed".equals(e.optString("event")))
+            incomingShares.stop();
         if("failure".equals(e.optString("event")) || "initFailed".equals(e.optString("event")) ||
                 ("auth".equals(e.optString("event")) &&
                 !"Ready".equals(e.optString("stage")))){
@@ -1094,7 +1102,7 @@ public class MainActivity extends Activity implements Native.Listener {
         switch(e.optString("event")){
             case "failure": failure(e.optString("text"));break;
             case "initFailed": failure(Texts.get(R.string.ui_couldnt_open_the_telegram_session));break;
-            case "auth": auth(e);break;
+            case "auth": auth(e);incomingShares.auth(e.optString("stage"));break;
             case "connection":
                 switch(e.optString("state")){
                     case "connectionStateReady":status="";Portrait.connected();break;
@@ -1114,6 +1122,7 @@ public class MainActivity extends Activity implements Native.Listener {
                 downloads.account(currentUser);
                 if(conversation!=null)conversation.bindRoom();
                 cache.refreshProfiles();
+                incomingShares.account(e.optLong("id"),currentName);
                 break;
             case "devices":devices.event(e);break;
             case "saved":saved.event(e);break;

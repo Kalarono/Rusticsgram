@@ -400,6 +400,9 @@ impl Engine {
         if self.diagnostics_response(u) {
             return;
         }
+        if self.share_response(u) {
+            return;
+        }
         let extra = &u["@extra"];
         let tag = s(&extra[0]);
         if tag == "posted" {
@@ -1710,6 +1713,7 @@ impl Engine {
     pub fn flush(&mut self) -> Vec<V> {
         self.expire_transfers(false);
         self.guard_secret_media();
+        self.expire_share();
         self.guard_clipboard();
         self.guard_quick_actions();
         if self.idle_requested

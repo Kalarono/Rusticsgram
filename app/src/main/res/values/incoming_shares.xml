@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="incoming_pick">Кому отправить файл?</string>
+    <string name="incoming_prepare">Проверяем файл…</string>
+    <string name="incoming_confirm">Отправить как документ?</string>
+    <string name="incoming_recipient">Получатель</string>
+    <string name="incoming_profile">Профиль</string>
+    <string name="incoming_metadata">В оригинале могут сохраниться местоположение и другие метаданные. Имя файла изменится.</string>
+    <string name="incoming_unsupported">Выберите один поддерживаемый файл и разрешите чтение.</string>
+    <string name="incoming_unavailable">Проверьте доступ, тип и размер файла. Лимит составляет 32 МиБ.</string>
+    <string name="incoming_signin">Для отправки войдите в аккаунт и снова выберите «Поделиться».</string>
+    <string name="incoming_sending">Проверяем права на отправку…</string>
+    <string name="incoming_send">Отправить</string>
+</resources>
