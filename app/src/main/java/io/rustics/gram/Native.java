@@ -397,6 +397,11 @@ final class Native {
                     }
                 }else if(input!=null && input.opt("file") instanceof String){
                     File file=new File(input.optString("file"));
+                    if("shareDocument".equals(input.optString("cmd"))
+                            && (input.optInt("epoch",-1)!=generation || input.optInt("slot")!=account)){
+                        UploadFile.discardDraft(app,file);
+                        continue;
+                    }
                     if(!active || !UploadFile.mark(app,file,account)){
                         UploadFile.discardDraft(app,file);
                         int current=generation;

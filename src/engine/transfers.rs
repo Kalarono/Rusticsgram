@@ -10,6 +10,7 @@ const KEEP_FOR: Duration = Duration::from_secs(30 * 60);
 #[derive(Default)]
 pub(super) struct Transfers {
     rows: VecDeque<Row>,
+    expected: VecDeque<(i64, Instant)>,
     early: VecDeque<Delivery>,
     detached: Vec<Detached>,
     serial: u64,
@@ -234,6 +235,24 @@ fn retry_delay(m: &V) -> Option<Duration> {
 }
 
 impl Transfers {
+    // A selected search result can have no position in any chat list. Keep it
+    // through preflight and the gap before sendMessage returns its temporary ID.
+    pub(super) fn expect_upload(&mut self, chat: i64) {
+        self.expected.retain(|(id, _)| *id != chat);
+        if self.expected.len() >= CAPACITY {
+            self.expected.pop_front();
+        }
+        self.expected.push_back((chat, Instant::now()));
+    }
+
+    pub(super) fn needs_chat(&self, chat: i64) -> bool {
+        self.rows.iter().any(|r| r.chat == chat)
+            || self
+                .expected
+                .iter()
+                .any(|(id, at)| *id == chat && at.elapsed() < Duration::from_secs(60))
+    }
+
     pub(super) fn has_pending_retry(&self) -> bool {
         self.rows
             .iter()
@@ -322,6 +341,7 @@ impl Engine {
             }
         }
         if closing {
+            self.transfers.expected.clear();
             self.transfers.rows.clear();
             self.transfers.ticket = 0;
             self.transfers

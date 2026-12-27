@@ -37,6 +37,7 @@ mod schedule;
 mod scheduled_list;
 mod secret_media;
 mod selection;
+mod shared_document;
 mod shared_media;
 mod sign_in;
 mod sponsored;
@@ -152,6 +153,7 @@ pub struct Engine {
     last_selection_token: i64,
     recipients: recipients::Recipients,
     recipient_forward_serial: u64,
+    shares: shared_document::Shares,
     shared_media: shared_media::SharedMedia,
     ads: Vec<V>,
     ad_interval: usize,
@@ -299,6 +301,7 @@ impl Engine {
         self.community = Default::default();
         self.clear_message_actions();
         self.global_reset();
+        self.cancel_share();
         self.clear_chat_search();
         self.clear_shared_media();
         self.scheduled_view = Default::default();
@@ -405,6 +408,7 @@ impl Engine {
         self.send(req);
     }
     fn leave(&mut self) {
+        self.cancel_share();
         self.composer = Default::default();
         self.cancel_emoji_motion(None);
         self.close_cache();
@@ -831,6 +835,7 @@ impl Engine {
             "community" if self.foreground && self.auth == "Ready" => self.community_command(c),
             "recipientsSearch" if self.foreground => self.recipients_search(c),
             "recipientsClose" => self.recipients_close(n(&c["session"])),
+            "shareDocument" => self.share_document(c),
             "globalSearch" | "globalMore" | "globalOpen" | "globalClose" => self.global_command(c),
             "chatAlerts" => self.chat_alerts_command(c),
             "chatSearch" | "chatSearchStep" | "chatSearchClose" => self.chat_search_command(c),

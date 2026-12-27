@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="incoming_pick">Choose a recipient</string>
+    <string name="incoming_prepare">Checking the file…</string>
+    <string name="incoming_confirm">Send as a document?</string>
+    <string name="incoming_recipient">Recipient</string>
+    <string name="incoming_profile">Account</string>
+    <string name="incoming_metadata">The original may contain location and other metadata. The file will be renamed.</string>
+    <string name="incoming_unsupported">Choose one supported file and grant read access.</string>
+    <string name="incoming_unavailable">Check the file type, size and access permissions. The limit is 32 MiB.</string>
+    <string name="incoming_signin">Sign in and share the file again.</string>
+    <string name="incoming_sending">Checking permission to send…</string>
+    <string name="incoming_send">Send</string>
+</resources>

@@ -32,14 +32,17 @@ final class Recipients {
     private final TextView status;
     private final AlertDialog dialog;
     private long serial;
+    private boolean picked;
+    private Runnable dismissed;
 
-    static void show(MainActivity host, String title, boolean forward, LinkedHashSet<Long> selected,
+    static Recipients show(MainActivity host, String title, boolean forward, LinkedHashSet<Long> selected,
                      LinkedHashSet<Long> hidden, Change change, Pick pick) {
         if(host.recipients!=null) host.recipients.dismiss();
         Recipients chooser=new Recipients(host,title,forward,selected,hidden,change,pick);
         host.recipients=chooser;
         chooser.dialog.show();
         chooser.request();
+        return chooser;
     }
     private Recipients(MainActivity host, String title, boolean forward, LinkedHashSet<Long> selected,
                        LinkedHashSet<Long> hidden, Change change, Pick pick) {
@@ -59,9 +62,10 @@ final class Recipients {
         });
         dialog=builder.create();
         list.setOnItemClickListener((parent,view,position,id)->{
-            if(epoch!=host.client.epoch() || position>=rows.size())return;
+            if(host.recipients!=this || !dialog.isShowing() || epoch!=host.client.epoch()
+                    || position<0 || position>=rows.size())return;
             JSONObject row=rows.get(position); long chat=row.optLong("id");
-            if(forward){ dialog.dismiss(); pick.pick(row); }
+            if(forward){ picked=true; dialog.dismiss(); pick.pick(row); }
             else { if(!this.selected.remove(chat))this.selected.add(chat); refreshLabels(); }
         });
         search.addTextChangedListener(new TextWatcher(){
@@ -76,8 +80,10 @@ final class Recipients {
             handler.removeCallbacks(delayedSearch);
             if(host.recipients==this)host.recipients=null;
             if(epoch==host.client.epoch())host.cmd("recipientsClose","session",session);
+            if(!picked && dismissed!=null)dismissed.run();
         });
     }
+    void whenCancelled(Runnable callback){dismissed=callback;}
     private void request(){
         if(epoch!=host.client.epoch()) { dialog.dismiss(); return; }
         serial++; rows.clear(); refreshLabels(); status.setText(Texts.get(R.string.ui_search));
