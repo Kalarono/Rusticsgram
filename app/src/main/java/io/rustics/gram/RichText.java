@@ -416,28 +416,39 @@ final class RichText {
     }
 
     static boolean tap(TextView view, float x, float y) {
+        return hit(view,x,y,true)==Hit.ACTION;
+    }
+
+    static boolean isMessageText(TextView view,float x,float y){
+        return hit(view,x,y,false)==Hit.TEXT;
+    }
+
+    private enum Hit { OUTSIDE, TEXT, ACTION }
+
+    private static Hit hit(TextView view, float x, float y, boolean activate) {
         CharSequence chars = view.getText();
         Layout layout = view.getLayout();
-        if (!(chars instanceof Spanned) || layout == null) return false;
+        if (layout == null) return Hit.OUTSIDE;
         x = x - view.getTotalPaddingLeft() + view.getScrollX();
         y = y - view.getTotalPaddingTop() + view.getScrollY();
-        if (y < 0 || y >= layout.getHeight()) return false;
+        if (y < 0 || y >= layout.getHeight()) return Hit.OUTSIDE;
         int line = layout.getLineForVertical((int)y);
-        if (x < layout.getLineLeft(line) || x >= layout.getLineRight(line)) return false;
+        if (x < layout.getLineLeft(line) || x >= layout.getLineRight(line)) return Hit.OUTSIDE;
+        if (!(chars instanceof Spanned))return Hit.TEXT;
         int offset = layout.getOffsetForHorizontal(line, x);
         Spannable text = chars instanceof Spannable?(Spannable)chars:new SpannableString(chars);
         Hidden[] spoilers = text.getSpans(offset, offset, Hidden.class);
         for (Hidden spoiler : spoilers) {
             if (contains(layout, text, spoiler, x, y)) {
-                revealGroup(view,text,spoiler.group);
-                return true;
+                if(activate)revealGroup(view,text,spoiler.group);
+                return Hit.ACTION;
             }
         }
         for (Link link : text.getSpans(offset, offset, Link.class)) {
             if (!contains(layout, text, link, x, y)) continue;
-            link.onClick(view);
-            return true;
+            if(activate)link.onClick(view);
+            return Hit.ACTION;
         }
-        return false;
+        return Hit.TEXT;
     }
 }

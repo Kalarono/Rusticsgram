@@ -537,6 +537,7 @@ mod auto_download;
 mod cache;
 mod document_viewer;
 mod proxy_list;
+mod quick_reaction;
 mod secret_media;
 mod sign_in;
 mod transfers;

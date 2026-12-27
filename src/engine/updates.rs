@@ -384,6 +384,9 @@ impl Engine {
         self.error(&clip(msg, 180));
     }
     fn handle_response(&mut self, u: &V) {
+        if self.quick_reaction_response(u) {
+            return;
+        }
         if self.picture_response(u) {
             return;
         }
@@ -1687,6 +1690,7 @@ impl Engine {
             "updateMessageInteractionInfo" if id == self.chat => {
                 if let Some(row) = self.history.rows.get_mut(&n(&u["message_id"])) {
                     row["reactions"] = u["interaction_info"]["reactions"]["reactions"].clone();
+                    self.quick_reactions.observe(n(&u["message_id"]), row);
                     row["canViewReactors"] = json!(
                         u["interaction_info"]["reactions"]["can_get_added_reactions"] == true
                     );
@@ -1750,6 +1754,7 @@ impl Engine {
         self.expire_transfers(false);
         self.guard_secret_media();
         self.expire_share();
+        self.expire_quick_reactions();
         self.guard_clipboard();
         self.guard_quick_actions();
         if self.idle_requested

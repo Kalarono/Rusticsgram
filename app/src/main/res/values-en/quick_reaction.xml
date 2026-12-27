@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="qr_title">Quick reaction</string>
+    <string name="qr_off">Off</string>
+    <string name="qr_hint">Double-tap the text of a message to add this reaction. Attachments and links still open as usual.</string>
+    <string name="qr_like">Like</string>
+    <string name="qr_heart">Heart</string>
+    <string name="qr_fire">Fire</string>
+    <string name="qr_clap">Applause</string>
+    <string name="qr_party">Celebrate</string>
+    <string name="qr_smile">Smile</string>
+    <string name="qr_think">Thinking</string>
+    <string name="qr_sad">Sad</string>
+    <string name="qr_thanks">Thanks</string>
+    <string name="qr_dislike">Dislike</string>
+</resources>

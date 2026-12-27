@@ -17,6 +17,10 @@ final class AppSettings {
     private static final String[] MODES={"system", "light", "dark"};
     private final String[] sizes={Texts.get(R.string.ui_compact), Texts.get(R.string.ui_standard), Texts.get(R.string.ui_large)};
     private static final String[] LANGUAGES={"ru","en"};
+    private static final String[] REACTIONS={"","👍","❤","🔥","👏","🎉","😁","🤔","😢","🙏","👎"};
+    private static final int[] REACTION_LABELS={R.string.qr_off,R.string.qr_like,R.string.qr_heart,
+            R.string.qr_fire,R.string.qr_clap,R.string.qr_party,R.string.qr_smile,R.string.qr_think,
+            R.string.qr_sad,R.string.qr_thanks,R.string.qr_dislike};
     private static final int[] POINTS={14,16,19};
     private static final int[] SCALES={90,100,110,120};
     private static final String[] SCALE_LABELS={"90%","100%","110%","120%"};
@@ -45,6 +49,20 @@ final class AppSettings {
 
     static SharedPreferences preferences(Context context){
         return context.getSharedPreferences("private",Context.MODE_PRIVATE);
+    }
+
+    static String quickReaction(Context context){
+        return REACTIONS[reactionIndex(preferences(context))];
+    }
+
+    private static int reactionIndex(SharedPreferences prefs){
+        String value=prefs.getString("chat.quickReaction","");
+        for(int i=1;i<REACTIONS.length;i++)if(REACTIONS[i].equals(value))return i;
+        return 0;
+    }
+
+    private static String reactionLabel(int index){
+        return (index==0?"":REACTIONS[index]+"  ")+Texts.get(REACTION_LABELS[index]);
     }
 
     static int messageSize(Context context){
@@ -106,6 +124,8 @@ final class AppSettings {
         toggle(Texts.get(R.string.ui_reduce_motion),"accessibility.reduceMotion",false);
         hint(Texts.get(R.string.ui_stops_sticker_and_emoji_animations_in_reactions));
         section(Texts.get(R.string.ui_messages));
+        row(Texts.get(R.string.qr_title),reactionLabel(reactionIndex(prefs)),()->chooseQuickReaction(signedIn));
+        hint(Texts.get(R.string.qr_hint));
         toggle(Texts.get(R.string.ui_open_at_first_unread_message),"chat.openUnread",true);
         hint(Texts.get(R.string.ui_shows_the_first_unread_message_when_you));
         toggle(Texts.get(R.string.ui_render_markdown),"markdown");
@@ -243,6 +263,18 @@ final class AppSettings {
                     prefs.edit().putString("theme",MODES[index]).apply();
                     dialog.dismiss();
                     host.recreate();
+                }).setNegativeButton(Texts.get(R.string.ui_cancel),null).show();
+    }
+
+    private void chooseQuickReaction(boolean signedIn){
+        String[] labels=new String[REACTIONS.length];
+        for(int i=0;i<labels.length;i++)labels[i]=reactionLabel(i);
+        new AlertDialog.Builder(host).setTitle(Texts.get(R.string.qr_title))
+                .setSingleChoiceItems(labels,reactionIndex(prefs),(choice,index)->{
+                    prefs.edit().putString("chat.quickReaction",REACTIONS[index]).apply();
+                    choice.dismiss();
+                    dialog.dismiss();
+                    show(signedIn);
                 }).setNegativeButton(Texts.get(R.string.ui_cancel),null).show();
     }
 

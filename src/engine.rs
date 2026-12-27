@@ -31,6 +31,7 @@ mod privacy;
 mod profile;
 mod proxy_list;
 mod quick_actions;
+mod quick_reaction;
 mod recipients;
 mod reply_keyboard;
 mod saved;
@@ -146,6 +147,7 @@ pub struct Engine {
     // Explicit viewer downloads are already tracked separately by self.download.
     file_consumers: Vec<(i64, V)>,
     polls: polls::Polls,
+    quick_reactions: quick_reaction::QuickReactions,
     pin_serial: u64,
     pending_pins: HashMap<(i64, bool), u64>,
     selection: Option<selection::Selection>,
@@ -288,6 +290,7 @@ impl Engine {
         self.clear_auto_visible();
         self.attachment_sends.clear();
         self.polls.clear();
+        self.quick_reactions.clear();
         self.pending_pins.clear();
     }
     fn clear_panels(&mut self) {
@@ -1162,6 +1165,7 @@ impl Engine {
                         "message_auto_delete_time":seconds}));
                 }
             }
+            "quickReaction" => self.quick_reaction_command(c),
             "reactionChoices" if self.foreground && self.chat!=0 && self.chat==n(&c["chat"]) && self.history.rows.contains_key(&id) => {
                 self.send(json!({"@type":"getMessageAvailableReactions","chat_id":self.chat,"message_id":id,"row_size":8,"@extra":["reactionChoices",self.generation,id,c["token"]]}));
             }
@@ -1176,6 +1180,7 @@ impl Engine {
             }
             "reaction" if self.foreground && self.chat!=0 && self.chat==n(&c["chat"]) && self.generation as i64==n(&c["generation"]) && self.history.rows.contains_key(&id) => {
                 let reaction=&c["reaction"];
+                if self.quick_reactions.handles(id,reaction,c["remove"]==true) {return;}
                 if matches!(ty(reaction),"reactionTypeEmoji" | "reactionTypeCustomEmoji") {
                     let mut request=json!({"@type":if c["remove"]==true {"removeMessageReaction"} else {"addMessageReaction"},"chat_id":self.chat,"message_id":id,"reaction_type":reaction,"@extra":["reactionResult",self.generation,id]});
                     if c["remove"]!=true { request["is_big"]=json!(false); request["update_recent_reactions"]=json!(true); }

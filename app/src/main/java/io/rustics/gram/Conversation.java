@@ -163,11 +163,19 @@ final class Conversation {
         if(!secret)rows.openReactions=this::chooseReaction;
         if(channel)rows.openComments=post->host.comments(id,post);
         list.setAdapter(rows);
+        if(!secret){
+            int slot=host.client.slot(), epoch=host.client.epoch();
+            rows.quickTap=new QuickTap(ViewConfiguration.get(host));
+            rows.textTap=row->{
+                if(host.connectionScope(slot,epoch))quickReaction(row);
+                else rows.quickTap.reset();
+            };
+        }
         rows.bindInput(list);
         list.setOnItemClickListener((parent,v,pos,key)->{
             JSONObject row=rows.getItem(pos-1);
-            if(selection.active()){selection.toggle(row);return;}
-            if(row==null)return;
+            if(selection.active()){rows.resetTap();selection.toggle(row);return;}
+            if(row==null){rows.resetTap();return;}
             long gen=generation;
             boolean attachment=row.optJSONObject("media")!=null || row.optJSONObject("card")!=null
                     || row.optJSONObject("poll")!=null;
@@ -187,6 +195,7 @@ final class Conversation {
             openItem(row);
         });
         list.setOnItemLongClickListener((parent,v,pos,key)->{
+            rows.resetTap();
             JSONObject item=rows.getItem(pos-1);
             if(selection.active()){selection.toggle(item);return true;}
             if(item==null || item.optBoolean("ad") || item.optBoolean("ephemeral"))return false;
@@ -196,6 +205,7 @@ final class Conversation {
         });
         list.setOnScrollListener(new AbsListView.OnScrollListener(){
             public void onScrollStateChanged(AbsListView v,int state){
+                rows.scrolling(state!=SCROLL_STATE_IDLE);
                 if(host.showsConversation(Conversation.this))MotionSettings.scrolling(state!=SCROLL_STATE_IDLE);
                 if(state==SCROLL_STATE_IDLE){
                     scheduleRead();
@@ -328,6 +338,21 @@ final class Conversation {
         String[] result=new String[actions.length];
         for(int i=0;i<actions.length;i++)result[i]=Texts.get(actions[i].label);
         return result;
+    }
+
+    private void quickReaction(JSONObject row){
+        long message=row.optLong("id");
+        if(selection.active() || !host.showsConversation(this) || message<=0 ||
+                row.optJSONObject("media")!=null || row.optJSONObject("card")!=null || row.optJSONObject("poll")!=null ||
+                row.optBoolean("ad") || row.optBoolean("timed") || row.optBoolean("ephemeral")
+                || row.optBoolean("pending") || row.optString("text").isEmpty()){
+            rows.quickTap.reset();
+            return;
+        }
+        String emoji=AppSettings.quickReaction(host);
+        if(emoji.isEmpty()){rows.quickTap.reset();return;}
+        if(!rows.quickTap.click(message,generation))return;
+        host.cmd("quickReaction","chat",id,"id",message,"generation",generation,"emoji",emoji);
     }
 
     private void openItem(JSONObject row){
@@ -967,6 +992,8 @@ final class Conversation {
     }
 
     void pause(){
+        rows.scrolling(false);
+        rows.resetTap();
         host.chatAlerts.close();
         closeSendReview();
         savePosition();
