@@ -811,7 +811,11 @@ fn login_steps_and_encrypted_parameters() {
     state(&mut e, "WaitTdlibParameters");
     let p = e.requests.last().unwrap();
     assert_eq!(p["database_directory"], "account-3/db");
+    assert_eq!(p["files_directory"], "account-3/files");
     assert_eq!(p["database_encryption_key"], "key");
+    assert_eq!(p["use_file_database"], true);
+    assert_eq!(p["use_chat_info_database"], true);
+    assert_eq!(p["use_message_database"], true);
     assert_eq!(p["use_secret_chats"], true);
     assert!(e.params.is_null());
     for (stage, method) in [
