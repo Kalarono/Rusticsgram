@@ -1174,7 +1174,11 @@ impl Engine {
                 );
             }
             "updateConnectionState" => {
+                let was_online = self.connection_available();
                 self.diagnostics_connection(ty(&u["state"]));
+                if !was_online && self.connection_available() {
+                    self.composer_reconnected();
+                }
                 self.events
                     .push(json!({"event":"connection","state":ty(&u["state"])}));
             }

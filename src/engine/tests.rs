@@ -2849,6 +2849,76 @@ fn composer_uses_personal_limits_and_ignores_late_group_lookups() {
 }
 
 #[test]
+fn failed_boost_check_retries_once_on_reconnection_even_after_a_late_error() {
+    for late in [false, true] {
+        let (mut e, extra) = open_limited_group(true);
+        e.update(&json!({"@type":"supergroup","@extra":extra,"id":42,
+            "status":{"@type":"chatMemberStatusMember"}}));
+        assert_eq!(composer_snapshot(&mut e)["write"], false);
+        let first = e
+            .requests
+            .iter()
+            .find(|r| ty(r) == "getSupergroupFullInfo")
+            .unwrap()["@extra"]
+            .clone();
+        e.requests.clear();
+        let connection =
+            |state: &str| json!({"@type":"updateConnectionState","state":{"@type":state}});
+        let error = json!({"@type":"error","code":500,"message":"Network","@extra":first});
+        e.update(&connection("connectionStateWaitingForNetwork"));
+        if !late {
+            e.update(&error);
+        }
+        e.flush();
+        assert!(e.requests.is_empty());
+        e.update(&connection("connectionStateReady"));
+        if late {
+            e.flush();
+            assert!(e.requests.is_empty());
+            e.update(&error);
+        }
+        e.flush();
+        e.update(&connection("connectionStateReady"));
+        e.flush();
+        assert_eq!(e.requests.len(), 1);
+        let retry = e.requests.pop().unwrap();
+        assert_eq!(ty(&retry), "getSupergroupFullInfo");
+        assert_ne!(retry["@extra"], first);
+        e.update(&error);
+        e.update(
+            &json!({"@type":"supergroupFullInfo","@extra":retry["@extra"],
+            "unrestrict_boost_count":1,"my_boost_count":1}),
+        );
+        assert_eq!(composer_snapshot(&mut e)["write"], true);
+        assert!(e.requests.is_empty());
+    }
+}
+
+#[test]
+fn failing_boost_check_never_spins_on_history_refreshes_or_repeated_ready_events() {
+    let (mut e, extra) = open_limited_group(true);
+    e.update(&json!({"@type":"supergroup","@extra":extra,"id":42,
+        "status":{"@type":"chatMemberStatusMember"}}));
+    e.flush();
+    let first = e
+        .requests
+        .iter()
+        .find(|r| ty(r) == "getSupergroupFullInfo")
+        .unwrap()["@extra"]
+        .clone();
+    e.requests.clear();
+    e.update(&json!({"@type":"error","code":500,"message":"Network","@extra":first}));
+    for _ in 0..3 {
+        e.update(
+            &json!({"@type":"updateConnectionState","state":{"@type":"connectionStateReady"}}),
+        );
+        e.dirty_history = true;
+        e.flush();
+    }
+    assert!(e.requests.is_empty());
+}
+
+#[test]
 fn boost_lookup_waits_for_a_visible_composer_and_runs_once() {
     let (mut e, extra) = open_limited_group(true);
     e.update(

@@ -7,8 +7,17 @@ use std::borrow::Cow;
 pub(super) struct ComposerAccess {
     opened: u64,
     role: Option<Role>,
-    boosted: Option<bool>,
-    requested_boost: bool,
+    connection: u64,
+    boost: Boost,
+}
+
+#[derive(Default, PartialEq)]
+enum Boost {
+    #[default]
+    Unknown,
+    Pending(u64),
+    Failed(u64),
+    Known(bool),
 }
 
 enum Role {
@@ -38,8 +47,18 @@ impl Engine {
         // change the history generation, but keep the same group membership.
         if self.chat != 0 && extra[1] == self.composer.opened {
             if tag == "composerBoost" {
-                if self.composer.boosted.is_none() && ty(u) == "supergroupFullInfo" {
+                let Some(attempt) = extra[3].as_u64() else {
+                    return true;
+                };
+                if self.composer.boost != Boost::Pending(attempt) {
+                    return true;
+                }
+                if ty(u) == "supergroupFullInfo" {
                     self.composer_boost(n(&extra[2]), u);
+                } else {
+                    self.composer.boost = Boost::Failed(attempt);
+                    // The connection may already have recovered before this error arrived.
+                    self.dirty_history |= self.composer.connection != attempt;
                 }
             } else if self.composer.role.is_none() {
                 self.composer_group(u);
@@ -94,20 +113,34 @@ impl Engine {
         self.dirty_history = true;
     }
 
+    pub(super) fn composer_reconnected(&mut self) {
+        self.composer.connection += 1;
+        if self.composer.role.is_some()
+            && matches!(self.composer.boost, Boost::Unknown | Boost::Failed(_))
+        {
+            self.dirty_history = true;
+        }
+    }
+
     pub(super) fn check_composer_boost(&mut self) {
+        let attempt = self.composer.connection;
+        match self.composer.boost {
+            Boost::Unknown => {}
+            Boost::Failed(previous) if previous != attempt => {}
+            _ => return,
+        }
         let Some(chat) = self.chats.get(&self.chat) else {
             return;
         };
         let id = n(&chat["supergroup"]);
         if id > 0
-            && !self.composer.requested_boost
-            && self.composer.boosted.is_none()
+            && self.connection_available()
             && matches!(self.composer.role, Some(Role::Member | Role::Restricted(_)))
             && (chat["write"] == false || !array(&chat["deniedMedia"]).is_empty())
         {
-            self.composer.requested_boost = true;
+            self.composer.boost = Boost::Pending(attempt);
             self.send(json!({"@type":"getSupergroupFullInfo","supergroup_id":id,
-                "@extra":["composerBoost",self.composer.opened,id]}));
+                "@extra":["composerBoost",self.composer.opened,id,attempt]}));
         }
     }
 
@@ -119,14 +152,14 @@ impl Engine {
                 .is_some_and(|c| n(&c["supergroup"]) == id)
         {
             let count = n(&info["unrestrict_boost_count"]);
-            self.composer.boosted = Some(count > 0 && n(&info["my_boost_count"]) >= count);
+            self.composer.boost = Boost::Known(count > 0 && n(&info["my_boost_count"]) >= count);
             self.dirty_history = true;
         }
     }
 
     pub(super) fn composer_chat(&self) -> Option<Cow<'_, V>> {
         let mut row = Cow::Borrowed(self.chats.get(&self.chat)?);
-        let boosted = self.composer.boosted == Some(true);
+        let boosted = self.composer.boost == Boost::Known(true);
         match (&self.composer.role, boosted) {
             (Some(Role::Manager), _) | (Some(Role::Member), true) => {
                 let chat = row.to_mut();
