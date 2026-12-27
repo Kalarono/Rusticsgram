@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="bot_login_timeout">Telegram took too long to respond. Tap the button again to retry.</string>
+    <string name="bot_login_failed">Could not verify the sign-in website.</string>
     <string name="bot_login_title">Log in to website?</string>
     <string name="bot_login_site">Website</string>
     <string name="bot_login_account">Account</string>

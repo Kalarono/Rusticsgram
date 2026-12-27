@@ -170,6 +170,7 @@ final class Conversation {
                 if(!host.botLogin.pressed(list,rows,()->generation==gen && !secret,
                         id,0,gen,mid,row,column,button))return;
                 host.cmd("inlineButton","chat",id,"id",mid,
+                        "loginAttempt",host.botLogin.attempt(),
                         "generation",generation,"row",row,"column",column,"button",button);
             }
         };

@@ -69,7 +69,7 @@ impl Engine {
         match s(&button["type"]) {
             "inlineKeyboardButtonTypeLoginUrl" => {
                 let source = pending();
-                self.start_bot_login(chat, source);
+                self.start_bot_login(chat, source, n(&command["loginAttempt"]));
             }
             "inlineKeyboardButtonTypeCallback" => {
                 if self.inline_pending.as_ref().is_some_and(|pending| {

@@ -32,7 +32,9 @@ public class BotLoginTest {
     public static class Host extends ScreenTest.OfflineActivity {
         String decision;
         JSONObject fields;
-        int decisions;
+        int decisions,notices;
+        String noticeText;
+        @Override void notice(String text){notices++;noticeText=text;}
         @Override void cmd(String command,Object... values){
             if(command.equals("botLoginConfirm") || command.equals("botLoginCancel")){
                 decision=command;fields=obj(values);decisions++;
@@ -72,7 +74,7 @@ public class BotLoginTest {
 
     JSONObject answer(String action,long serial,String mode,String domain,String url,boolean write){
         JSONObject login=obj("action",action,"serial",serial,"domain",domain,"bot",42,
-                "owner",123,"mode",mode,"requestWrite",write);
+                "owner",123,"mode",mode,"requestWrite",write,"attempt",host.lastInline.optLong("loginAttempt"));
         if(url!=null)try{login.put("url",url);}catch(Exception e){throw new AssertionError(e);}
         return obj("event","inlineAnswer","chat",7,"token",0,"generation",3,
                 "source",obj("id",8,"row",0,"column",0,"button",button),"login",login);
@@ -125,6 +127,61 @@ public class BotLoginTest {
         assertTrue(containsText(details,"фото"));
         assertTrue(containsText(details,"имя"));
         assertEquals("Войти",prompt.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
+    }
+
+    static void delay(){
+        Shadow.<ShadowLooper>extract(android.os.Looper.getMainLooper())
+            .idleFor(java.time.Duration.ofSeconds(31));
+    }
+
+    @Test public void timeoutBeforeReviewExplainsRetryAndRejectsLatePrompts(){
+        press();
+        JSONObject first=answer("review",80,"login","example.org",null,true);
+        int start=host.notices;
+        delay();
+        assertEquals(start+1,host.notices);
+        assertFalse(host.noticeText.isEmpty());
+        assertEquals("botLoginCancel",host.decision);
+        assertTrue(host.fields.optLong("attempt")>0);
+        press();
+        AlertDialog before=ShadowAlertDialog.getLatestAlertDialog();
+        host.onEvent(first);
+        assertSame(before,ShadowAlertDialog.getLatestAlertDialog());
+        host.onEvent(answer("review",81,"login","example.org",null,true));
+        AlertDialog prompt=ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(prompt.isShowing());
+        delay();
+        assertTrue(prompt.isShowing());
+        assertEquals(start+1,host.notices);
+        click(AlertDialog.BUTTON_NEGATIVE);
+        delay();
+        assertEquals(start+1,host.notices);
+    }
+
+    @Test public void timeoutAfterConfirmationCannotLaunchALateUrl(){
+        press();
+        host.onEvent(answer("review",91,"login","example.org",null,true));
+        click(AlertDialog.BUTTON_POSITIVE);
+        int start=host.notices;
+        delay();
+        assertEquals(start+1,host.notices);
+        assertEquals("botLoginCancel",host.decision);
+        assertEquals(91,host.fields.optLong("serial"));
+        host.onEvent(answer("open",91,"login","example.org","https://example.org/signed?secret=1",true));
+        ShadowActivity activity=Shadow.extract(host);
+        assertNull(activity.getNextStartedActivity());
+        assertEquals(start+1,host.notices);
+    }
+
+    @Test public void timeoutIsCancelledOnErrorOrScreenChange(){
+        press();
+        int start=host.notices;
+        host.onEvent(answer("failed",93,"login","example.org",null,false));
+        assertEquals(start+1,host.notices);
+        press();
+        history(3,false);
+        delay();
+        assertEquals(start+1,host.notices);
     }
 
     @Test public void loginRequiresConsentAndWriteIsOptIn(){

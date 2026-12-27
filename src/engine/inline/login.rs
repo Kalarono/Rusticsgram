@@ -3,6 +3,7 @@ use super::*;
 // Keep the authorised URL out of the history, TDLib correlation data and confirmation dialog.
 pub(in crate::engine) struct Login {
     source: Pending,
+    attempt: i64,
     owner: i64,
     chat: i64,
     domain: String,
@@ -41,7 +42,7 @@ impl Login {
 
     fn event(&self) -> V {
         let p = &self.source;
-        let mut login = json!({"action":self.stage,"mode":self.mode,"serial":p.serial,
+        let mut login = json!({"action":self.stage,"mode":self.mode,"serial":p.serial,"attempt":self.attempt,
             "owner":self.owner,"bot":self.bot,"domain":self.domain,"requestWrite":self.request_write});
         if self.stage == "open" {
             login["url"] = json!(self.url);
@@ -63,21 +64,22 @@ impl Engine {
         if let Some(login) = &self.bot_login {
             if !login.current(self) {
                 self.clear_bot_login();
-            } else if login.stage == "open" {
+            } else if matches!(login.stage, "open" | "failed") {
                 self.bot_login = None;
             }
         }
     }
 
-    pub(super) fn start_bot_login(&mut self, chat: i64, source: Pending) {
+    pub(super) fn start_bot_login(&mut self, chat: i64, source: Pending, attempt: i64) {
         let Some(domain) = bot_https_host(s(&source.button["value"])) else {
             return;
         };
-        if !source.button["buttonId"].is_i64() {
+        if attempt <= 0 || !source.button["buttonId"].is_i64() {
             return;
         }
         let login = Login {
             source,
+            attempt,
             owner: self.me,
             chat,
             domain,
@@ -102,14 +104,17 @@ impl Engine {
     }
 
     pub(in crate::engine) fn bot_login_command(&mut self, c: &V) {
-        let Some(mut login) = self
-            .bot_login
-            .take_if(|l| l.stage == "review" && c["serial"] == l.source.serial)
-        else {
+        // Android knows the attempt before TDLib has returned a serial to the UI.
+        // Cancellation must also invalidate a signed URL still in flight.
+        let cancel = c["cmd"] == "botLoginCancel";
+        let Some(mut login) = self.bot_login.take_if(|l| {
+            c["attempt"] == l.attempt
+                && (cancel || (l.stage == "review" && c["serial"] == l.source.serial))
+        }) else {
             return;
         };
         self.clear_bot_login();
-        if c["cmd"] == "botLoginCancel" || !login.current(self) {
+        if cancel || !login.current(self) {
             return;
         }
         if login.mode == "login" {
@@ -169,13 +174,7 @@ impl Engine {
                 login.mode = "link";
                 login.url = s(&login.source.button["value"]).to_owned();
             }
-            _ => {
-                self.error(tr!(
-                    "Не удалось проверить сайт для входа",
-                    "Couldn't verify the sign-in website"
-                ));
-                return;
-            }
+            _ => login.stage = "failed",
         }
         self.bot_login_dialog(login);
     }

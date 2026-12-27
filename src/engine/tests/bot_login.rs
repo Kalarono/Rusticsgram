@@ -14,7 +14,7 @@ fn dialog(url: &str) -> (Engine, V) {
     post(&mut e, m);
     e.flush();
     e.requests.clear();
-    let press = json!({"cmd":"inlineButton","chat":77,"id":42,"generation":e.generation,
+    let press = json!({"cmd":"inlineButton","chat":77,"id":42,"generation":e.generation,"loginAttempt":1,
         "row":0,"column":0,"button":e.history.rows[&42]["inlineKeyboard"][0][0]});
     (e, press)
 }
@@ -62,7 +62,8 @@ fn login_button_asks_first_and_opens_only_the_approved_site() {
         assert_eq!(login["mode"], "login");
         assert_eq!(login["bot"], 55);
         assert_eq!(login["requestWrite"], true);
-        let mut consent = json!({"cmd":"botLoginConfirm","serial":login["serial"]});
+        let mut consent =
+            json!({"cmd":"botLoginConfirm","serial":login["serial"],"attempt":login["attempt"]});
         if grant {
             consent["allowWrite"] = json!(true);
         }
@@ -89,7 +90,7 @@ fn login_button_asks_first_and_opens_only_the_approved_site() {
 }
 
 fn confirm(login: &V) -> V {
-    json!({"cmd":"botLoginConfirm","serial":login["serial"],"allowWrite":true})
+    json!({"cmd":"botLoginConfirm","serial":login["serial"],"attempt":login["attempt"],"allowWrite":true})
 }
 
 #[test]
@@ -146,6 +147,48 @@ fn ready_and_fallback_urls_still_require_a_new_user_action() {
 }
 
 #[test]
+fn login_timeouts_cancel_the_right_attempt_at_either_stage() {
+    for confirmed in [false, true] {
+        let (mut e, press) = dialog(SITE);
+        if confirmed {
+            let login = prompt(&mut e, &press, info());
+            e.command(&confirm(&login));
+        } else {
+            e.command(&press);
+        }
+        e.command(&json!({"cmd":"botLoginCancel","attempt":press["loginAttempt"]}));
+        if confirmed {
+            answer(
+                &mut e,
+                "getLoginUrl",
+                json!({"@type":"httpUrl","url":SIGNED}),
+            );
+        } else {
+            answer(&mut e, "getLoginUrlInfo", info());
+        }
+        assert!(e.flush().iter().all(|v| v["login"].is_null()));
+        assert!(e.bot_login.is_none());
+        let mut next = press.clone();
+        next["loginAttempt"] = json!(2);
+        e.command(&next);
+        e.command(&json!({"cmd":"botLoginCancel","attempt":press["loginAttempt"]}));
+        answer(&mut e, "getLoginUrlInfo", info());
+        assert!(e
+            .flush()
+            .iter()
+            .any(|v| v["login"]["attempt"] == 2 && v["login"]["action"] == "review"));
+    }
+}
+
+fn assert_login_failure(events: Vec<V>) {
+    assert!(events
+        .iter()
+        .any(|v| v["login"]["action"] == "failed" && v["login"]["attempt"] == 1));
+    assert!(events.iter().all(|v| v["login"].is_null()
+        || (v["login"]["action"] == "failed" && v["login"]["url"].is_null())));
+}
+
+#[test]
 fn reject_ambiguous_origins_and_replaced_signed_urls() {
     for site in [
         "http://shop.example.org",
@@ -171,7 +214,7 @@ fn reject_ambiguous_origins_and_replaced_signed_urls() {
         let mut mismatch = info();
         mismatch["domain"] = json!(domain);
         answer(&mut e, "getLoginUrlInfo", mismatch);
-        assert!(e.flush().iter().all(|v| v["login"].is_null()));
+        assert_login_failure(e.flush());
     }
     for url in [
         "https://other.example.org/?auth=abc",
@@ -184,7 +227,7 @@ fn reject_ambiguous_origins_and_replaced_signed_urls() {
         let login = prompt(&mut e, &press, info());
         e.command(&confirm(&login));
         answer(&mut e, "getLoginUrl", json!({"@type":"httpUrl","url":url}));
-        assert!(e.flush().iter().all(|v| v["login"].is_null()));
+        assert_login_failure(e.flush());
     }
 }
 
@@ -194,7 +237,7 @@ fn button_identity_and_session_are_required_until_the_signed_url_is_dispatched()
         let (mut e, press) = dialog(SITE);
         let login = prompt(&mut e, &press, info());
         if change == 0 {
-            e.command(&json!({"cmd":"botLoginCancel","serial":login["serial"]}));
+            e.command(&json!({"cmd":"botLoginCancel","serial":login["serial"],"attempt":login["attempt"]}));
             e.command(&confirm(&login));
             assert!(e.requests.is_empty());
             continue;

@@ -633,7 +633,7 @@ mod tests {
             .insert(22, json!({"id":22,"inlineKeyboard":[[button]]}));
         engine.comments = Some(thread);
         engine.command(
-            &json!({"cmd":"inlineButton","thread":1,"id":22,"row":0,"column":0,"button":button}),
+            &json!({"cmd":"inlineButton","thread":1,"id":22,"row":0,"column":0,"button":button,"loginAttempt":1}),
         );
         let info = engine.requests.pop().unwrap();
         assert_eq!(ty(&info), "getLoginUrlInfo");
@@ -650,7 +650,7 @@ mod tests {
             .unwrap();
         assert_eq!(event["token"], 1);
         assert_eq!(event["chat"], -200);
-        engine.command(&json!({"cmd":"botLoginConfirm","serial":event["login"]["serial"]}));
+        engine.command(&json!({"cmd":"botLoginConfirm","serial":event["login"]["serial"],"attempt":event["login"]["attempt"]}));
         let request = engine.requests.pop().unwrap();
         assert_eq!(ty(&request), "getLoginUrl");
         engine.command(&json!({"cmd":"commentClose","token":1}));

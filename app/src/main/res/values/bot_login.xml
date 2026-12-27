@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="bot_login_timeout">Telegram не ответил вовремя. Чтобы повторить вход, нажмите кнопку ещё раз.</string>
+    <string name="bot_login_failed">Не удалось проверить сайт для входа.</string>
     <string name="bot_login_title">Войти на сайт?</string>
     <string name="bot_login_site">Сайт</string>
     <string name="bot_login_account">Аккаунт</string>

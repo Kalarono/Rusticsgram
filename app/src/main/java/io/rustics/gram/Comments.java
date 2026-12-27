@@ -79,6 +79,7 @@ final class Comments {
                 if(!host.botLogin.pressed(list,rows,()->dialog.isShowing() && gen==host.botLoginGeneration(),
                         0,token,gen,mid,row,column,button))return;
                 host.cmd("inlineButton","thread",token,"id",mid,
+                        "loginAttempt",host.botLogin.attempt(),
                         "row",row,"column",column,"button",button);
             }
         };
