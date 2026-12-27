@@ -62,7 +62,7 @@ final class MusicBar {
 
     void update(){
         JSONObject track=player.track(player.index());
-        title.setText(track.optString("title"));
+        title.setText(MusicService.title(track));
         String status=player.loading()?Texts.get(R.string.ui_loading):track.optString("performer");
         detail.setText((player.index()+1)+Texts.get(R.string.ui_of)+player.size()+(status.isEmpty()?"":"  ·  "+status));
         next.setVisibility(player.index()+1<player.size()?View.VISIBLE:View.GONE);
@@ -179,7 +179,7 @@ final class MusicBar {
             label.setTextColor(selected?ui.accent:ui.ink);
             label.setBackgroundColor(selected?ui.tint:0);
             String artist=getItem(i).optString("performer");
-            label.setText((i+1)+".  "+getItem(i).optString("title")+(artist.isEmpty()?"":"\n"+artist));
+            label.setText((i+1)+".  "+MusicService.title(getItem(i))+(artist.isEmpty()?"":"\n"+artist));
             return label;
         }
     }

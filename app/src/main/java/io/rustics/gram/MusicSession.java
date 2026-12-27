@@ -56,7 +56,7 @@ final class MusicSession extends MediaSession.Callback {
     void queue(List<JSONObject> tracks){
         List<MediaSession.QueueItem> items=new ArrayList<>();
         for(JSONObject track:tracks){
-            MediaDescription description=new MediaDescription.Builder().setTitle(track.optString("title"))
+            MediaDescription description=new MediaDescription.Builder().setTitle(MusicService.title(track))
                     .setSubtitle(track.optString("performer")).build();
             items.add(new MediaSession.QueueItem(description,track.optLong("id")));
         }
@@ -73,7 +73,7 @@ final class MusicSession extends MediaSession.Callback {
 
     void publish(int state){
         JSONObject track=player.track(player.index());
-        String title=track.optString("title"), artist=track.optString("performer");
+        String title=MusicService.title(track), artist=track.optString("performer");
         boolean previous=player.index()>0, next=player.index()+1<player.size();
         long actions=ACTION_STOP|ACTION_PLAY_PAUSE|ACTION_SKIP_TO_QUEUE_ITEM
                 |(player.wantsPlay()?ACTION_PAUSE:ACTION_PLAY);

@@ -96,10 +96,9 @@ impl Engine {
             }
             let media = &row["media"];
             self.music.files.insert(id, n(&media["file"]));
-            let title = s(&media["title"]);
+            // An empty title needs a label in the current UI language at display time.
             tracks.push(
-                json!({"id":id,"title":if title.is_empty() {tr!("Аудио", "Audio")} else {title},
-                "performer":s(&media["performer"])}),
+                json!({"id":id,"title":s(&media["title"]),"performer":s(&media["performer"])}),
             );
         }
         self.events.push(
@@ -360,12 +359,14 @@ mod tests {
     }
 
     #[test]
-    fn queued_tracks_without_a_title_have_a_label_and_spoiled_captions_stay_hidden() {
+    fn queued_tracks_preserve_missing_titles_and_keep_spoiled_captions_hidden() {
         let (mut e, session) = queue();
         e.history.rows.get_mut(&1).unwrap()["media"]["title"] = json!("");
+        e.history.rows.get_mut(&2).unwrap()["media"]["title"] = json!("Аудио");
         e.command(&json!({"cmd":"media","playlist":true,"id":1,"chat":77,"generation":3}));
         let event = e.flush().pop().unwrap();
-        assert_eq!(event["tracks"][0]["title"], "Аудио");
+        assert_eq!(event["tracks"][0]["title"], "");
+        assert_eq!(event["tracks"][1]["title"], "Аудио");
         assert_ne!(e.music.session, session);
         e.command(&load(e.music.session, 1, 1));
         let mut msg = track(1);
