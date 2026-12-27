@@ -149,7 +149,11 @@ jobs:
               (
                 cd "$base"
                 if cmp -s tools/engine.py "$GITHUB_WORKSPACE/tools/engine.py"; then
-                  export RUSTICSGRAM_TDLIB_DIR="$GITHUB_WORKSPACE/app/build/engine"
+                  # Reuse the verified release binary in the normal cache. The
+                  # source-build override has different expected hashes.
+                  cache="app/build/engine/$abi"
+                  mkdir -p "$cache"
+                  cp --reflink=auto "$GITHUB_WORKSPACE/$cache/libtdjson.so" "$cache/libtdjson.so"
                 fi
                 ./gradlew --stacktrace -Dorg.gradle.jvmargs="-Xmx1536m -Dfile.encoding=UTF-8" \
                   -Pabis="$abi" :app:assembleLiteBenchmark :app:assembleCallsBenchmark
