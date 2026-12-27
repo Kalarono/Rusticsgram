@@ -604,6 +604,20 @@ pub fn bot_https_host(url: &str) -> Option<String> {
     Some(host.to_ascii_lowercase())
 }
 
+pub fn bot_web_app_host(url: &str) -> Option<String> {
+    if url.len() > 4096 {
+        return None;
+    }
+    let host = bot_https_host(url)?;
+    if ["t.me", "telegram.me", "telegram.dog"]
+        .iter()
+        .any(|d| host == *d || host.strip_suffix(d).is_some_and(|p| p.ends_with('.')))
+    {
+        return None;
+    }
+    Some(host)
+}
+
 // Preserve only bounded inline keyboard data. Callback data is kept as TDLib's
 // base64 string and must be selected from the current row, never from the UI.
 pub fn inline_query_text(value: &str) -> bool {
@@ -629,6 +643,8 @@ pub fn inline_keyboard(markup: &V) -> V {
                     let key = match ty(kind) {
                         "inlineKeyboardButtonTypeCallback" => "data",
                         "inlineKeyboardButtonTypeUrl" => "url",
+                        "inlineKeyboardButtonTypeWebApp"
+                            if bot_web_app_host(s(&kind["url"])).is_some() => "url",
                         "inlineKeyboardButtonTypeSwitchInline" if kind["query"].as_str().is_some_and(inline_query_text)
                             && (ty(&kind["target_chat"])=="targetChatCurrent" ||
                                  (ty(&kind["target_chat"])=="targetChatChosen" && kind["target_chat"]["types"].is_object())) => "query",

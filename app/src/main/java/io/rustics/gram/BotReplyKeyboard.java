@@ -20,9 +20,13 @@ final class BotReplyKeyboard extends ScrollView {
     private String placeholder="";
     private JSONArray rows;
 
-    String shareKind(int row,int column){
+    JSONObject button(int row,int column){
         JSONArray line=rows==null?null:rows.optJSONArray(row);
-        JSONObject key=line==null?null:line.optJSONObject(column);
+        return line==null?null:line.optJSONObject(column);
+    }
+
+    String shareKind(int row,int column){
+        JSONObject key=button(row,column);
         if(key==null || !key.optBoolean("enabled"))return "";
         String kind=key.optString("kind");
         return kind.equals("contact") || kind.equals("location")?kind:"";

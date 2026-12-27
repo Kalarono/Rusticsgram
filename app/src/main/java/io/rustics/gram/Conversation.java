@@ -30,6 +30,7 @@ final class Conversation {
     private final ImageButton botToggle, formatButton;
     private final BotReplyKeyboard botKeyboard;
     private final BotShare botShare;
+    private final BotMini mini;
     private final InlineSearch inlineSearch;
     private boolean chatBot;
     private final ScheduledMessages scheduled;
@@ -95,6 +96,7 @@ final class Conversation {
     Conversation(MainActivity host,LinearLayout page,JSONObject chat) {
         this.host=host;
         botShare=new BotShare(host,this);
+        mini=new BotMini(host,this);
         inlineSearch=new InlineSearch(host,this);
         chatBot=chat.optBoolean("bot");
         this.page=page;
@@ -167,12 +169,17 @@ final class Conversation {
         LinearLayout footer=ui.col();
         selection=new MessageSelection(host,this,rows,page,bar,footer);
         rows.openInline=new InlineButtons.Press(){
+          @Override public boolean miniApp(){return chatBot && !secret && user==id && topic==0;}
           @Override public boolean switchInline(boolean choose){
               return !secret && !protectedContent && (choose || canUseInline());
           }
           @Override public void button(long mid,int row,int column,JSONObject button){
             if(host.showsConversation(Conversation.this)){
                 long gen=generation;
+                if(BotMini.inline(button)){
+                    mini.press("inline",mid,0,row,column,button);
+                    return;
+                }
                 if(InlineButtons.switchInline(button)){
                     inlineSearch.fromButton(mid,row,column,button);
                     return;
@@ -338,6 +345,7 @@ final class Conversation {
         START_SECRET(R.string.ui_start_secret_chat),
         SEARCH(R.string.ui_search_chat),
         BOT_SEARCH(R.string.bot_inline_title),
+        MINI_APP(R.string.mini_menu),
         ALERTS(R.string.chat_alerts_title),
         TRANSFERS(R.string.transfers_title),
         SHARED_MEDIA(R.string.ui_shared_media),
@@ -395,6 +403,7 @@ final class Conversation {
         if(user>0)entries.add(Action.START_SECRET);
         entries.add(Action.SEARCH);
         if(inlineReady(null))entries.add(Action.BOT_SEARCH);
+        if(miniReady())entries.add(Action.MINI_APP);
         entries.add(Action.SHARED_MEDIA);
         entries.add(Action.PINNED_MESSAGES);
         entries.add(Action.ALERTS);
@@ -406,6 +415,7 @@ final class Conversation {
                 case SCHEDULED:scheduled.open(generation);break;
                 case SEARCH:openChatSearch();break;
                 case BOT_SEARCH:inlineSearch.open();break;
+                case MINI_APP:mini.press("menu",0,0,0,0,null);break;
                 case ALERTS:host.chatAlerts.show(this);break;
                 case TRANSFERS:host.transfers.show();break;
                 case SHARED_MEDIA:openSharedMedia(false);break;
@@ -814,6 +824,11 @@ final class Conversation {
     private void pressBotKey(long message,long revision,int row,int column){
         if(!host.canAttach(this) || botKeyboard.getVisibility()!=View.VISIBLE || pending!=null || editId!=0
                 || botKeyboard.message()!=message || botKeyboard.revision()!=revision)return;
+        JSONObject key=botKeyboard.button(row,column);
+        if(key!=null && "webApp".equals(key.optString("kind"))){
+            mini.press("keyboard",message,revision,row,column,key);
+            return;
+        }
         botShare.pressed(message,revision,row,column,botKeyboard.shareKind(row,column));
         host.cmd("replyKeyboardPress","chat",id,"message",message,"generation",generation,
                 "revision",revision,"row",row,"column",column);
@@ -843,7 +858,29 @@ final class Conversation {
     }
     String inlineDraft(){return draft.getText().toString();}
     boolean inlineSourceCurrent(JSONObject source){return !protectedContent && InlineButtons.currentSwitch(rows,source);}
-    void closeInline(){inlineSearch.close();}
+    boolean miniReady(){return chatBot && id>0 && user==id && topic==0 && !composeHidden() && inlineReady(null);}
+    boolean miniSource(String kind,JSONObject source){
+        if("menu".equals(kind))return source==null;
+        if(source==null)return false;
+        int r=source.optInt("row",-1),c=source.optInt("column",-1);
+        long message=source.optLong("id");
+        JSONObject original=source.optJSONObject("button");
+        if(original==null || message<=0)return false;
+        if("keyboard".equals(kind)){
+            JSONObject now=botKeyboard.button(r,c);
+            return botKeyboard.message()==message && botKeyboard.revision()==source.optLong("revision")
+                && now!=null && now.optBoolean("enabled") && "webApp".equals(now.optString("kind"))
+                && now.toString().equals(original.toString());
+        }
+        JSONObject item=currentItem(message);
+        if(item==null || item.optBoolean("pending") || item.optBoolean("timed")
+                || item.optBoolean("ephemeral") || item.optBoolean("spoiler"))return false;
+        JSONArray keyboard=item.optJSONArray("inlineKeyboard");
+        JSONArray line=keyboard==null?null:keyboard.optJSONArray(r);
+        JSONObject now=line==null?null:line.optJSONObject(c);
+        return "inline".equals(kind) && BotMini.inline(now) && now.toString().equals(original.toString());
+    }
+    void closeInline(){inlineSearch.close();mini.close();}
     private void toggleBotKeyboard(){
         if(botKeyboard.getVisibility()==View.VISIBLE){
             showBotKeyboard=botKeyboard.persistent();
@@ -1067,7 +1104,7 @@ final class Conversation {
     }
 
     void pause(){
-        inlineSearch.close();
+        closeInline();
         host.botLogin.close();
         botShare.close();
         rows.scrolling(false);
@@ -1331,6 +1368,7 @@ final class Conversation {
         host.attachments.documentChanged(this);
         selection.render(generation,chat);
         inlineSearch.validate();
+        mini.validate();
         int focus=focusId>0?rows.index(focusId):-1;
         int found=rows.index(anchor);
         if(focus>=0 && focusId==requestedPosition && !e.optBoolean("unreadFocus")){
@@ -1355,6 +1393,7 @@ final class Conversation {
     void event(JSONObject e){
         switch(e.optString("event")){
             case "botInline":inlineSearch.event(e);break;
+            case "botMini":mini.event(e);break;
             case "roomData":roomData(e);break;
             case "secretMedia":if(secretViewer!=null)secretViewer.event(e);break;
             case "stickerCatalog":if(stickerCatalog!=null)stickerCatalog.event(e);break;

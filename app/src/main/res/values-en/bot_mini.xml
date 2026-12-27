@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mini_menu">Bot mini app</string>
+    <string name="mini_title">Open mini app?</string>
+    <string name="mini_checking">Checking the bot and button…</string>
+    <string name="mini_opening">Opening the mini app…</string>
+    <string name="mini_sending">Waiting for confirmation. The bot may still receive your data if you close this window.</string>
+    <string name="mini_disabled">Mini apps need an updated Android System WebView with profile isolation and origin checks.</string>
+    <string name="mini_error">Could not open the mini app. Please try again from the chat.</string>
+    <string name="mini_timeout">The request timed out. Please try again.</string>
+    <string name="mini_uncertain">The bot may have received your data. Check the chat before retrying.</string>
+    <string name="mini_domain">Website</string>
+    <string name="mini_bot">Bot</string>
+    <string name="mini_account">Account</string>
+    <string name="mini_button">Button</string>
+    <string name="mini_disclosure">The bot’s site sees your IP address and what you enter. Telegram may share your ID, name, username, photo and language.</string>
+    <string name="mini_keyboard">You can review the result and cancel before sending it to the bot through Telegram.</string>
+    <string name="mini_inline">Allow the bot to send a message to this chat on my behalf</string>
+    <string name="mini_temporary">The app clears browsing data when you close the window.</string>
+    <string name="mini_review">Send data to the bot?</string>
+    <string name="mini_payload">Data to send</string>
+    <string name="mini_sent">Data sent to the bot.</string>
+    <string name="mini_unsupported">This action is unavailable in the mini app.</string>
+    <string name="mini_invalid">The bot requested data in an unsupported format.</string>
+    <string name="mini_blocked">Navigation to a different website was blocked.</string>
+    <string name="mini_loading">Loading…</string>
+    <string name="mini_back">Back in mini app</string>
+    <string name="mini_close">Close mini app</string>
+</resources>

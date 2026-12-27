@@ -49,7 +49,7 @@ impl BotShare {
 }
 
 impl Engine {
-    fn private_bot_sender(&self, m: &V) -> bool {
+    pub(super) fn private_bot_sender(&self, m: &V) -> bool {
         self.chat > 0
             && self.chat != self.me
             && self.chats.get(&self.chat).is_some_and(|c| {
@@ -83,10 +83,20 @@ impl Engine {
                             "keyboardButtonTypeText" => "text",
                             "keyboardButtonTypeRequestPhoneNumber" if private => "contact",
                             "keyboardButtonTypeRequestLocation" if private => "location",
+                            "keyboardButtonTypeWebApp"
+                                if private
+                                    && bot_web_app_host(s(&button["type"]["url"])).is_some() =>
+                            {
+                                "webApp"
+                            }
                             _ => "",
                         };
-                        json!({"text":clip(text,128),"kind":kind,
-                    "enabled":!kind.is_empty() && !text.is_empty() && text.chars().count()<=128})
+                        let mut view = json!({"text":clip(text,128),"kind":kind,
+                    "enabled":!kind.is_empty() && !text.is_empty() && text.chars().count()<=128});
+                        if kind == "webApp" {
+                            view["value"] = button["type"]["url"].clone();
+                        }
+                        view
                     })
                     .collect()
             })
@@ -94,7 +104,7 @@ impl Engine {
             .collect()
     }
 
-    fn can_share_with_bot(&self) -> bool {
+    pub(super) fn can_share_with_bot(&self) -> bool {
         self.me > 0
             && self.chat > 0
             && self.me != self.chat

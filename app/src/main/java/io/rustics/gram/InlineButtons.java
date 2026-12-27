@@ -15,6 +15,7 @@ final class InlineButtons extends LinearLayout {
     interface Press {
         void button(long message,int row,int column,JSONObject value);
         default boolean switchInline(boolean choose){return false;}
+        default boolean miniApp(){return false;}
     }
 
     private final Ui ui;
@@ -40,7 +41,7 @@ final class InlineButtons extends LinearLayout {
             return;
         }
         setVisibility(VISIBLE);
-        String signature=keyboard.toString()+press.switchInline(false)+press.switchInline(true);
+        String signature=keyboard.toString()+press.switchInline(false)+press.switchInline(true)+press.miniApp();
         if(previous.equals(signature))return;
         previous=signature;
         removeAllViews();
@@ -64,7 +65,8 @@ final class InlineButtons extends LinearLayout {
                 button.setMaxLines(2);
                 button.setEllipsize(TextUtils.TruncateAt.END);
                 button.setFocusable(false);
-                boolean enabled=supported(entry) || (switchInline(entry) && press.switchInline(entry.optBoolean("choose")));
+                boolean enabled=supported(entry) || (switchInline(entry) && press.switchInline(entry.optBoolean("choose")))
+                    || (press.miniApp() && BotMini.inline(entry));
                 button.setEnabled(enabled);
                 if(!enabled)button.setTextColor(ui.muted);
                 ui.pad(button,4,4);

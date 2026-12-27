@@ -1,7 +1,9 @@
 use super::*;
 
 mod bot_share;
+mod mini;
 pub(super) use bot_share::BotShare;
+pub(super) use mini::MiniState;
 
 pub(super) struct Delivery {
     serial: u64,
@@ -62,7 +64,7 @@ impl Engine {
         if self.user_bot(self.chat).is_none() {
             let mut verify = false;
             for button in rows.iter_mut().flatten() {
-                if matches!(s(&button["kind"]), "contact" | "location") {
+                if matches!(s(&button["kind"]), "contact" | "location" | "webApp") {
                     button["enabled"] = json!(false);
                     verify = true;
                 }
@@ -133,6 +135,9 @@ impl Engine {
             return;
         };
         if button["enabled"] != true || self.checking_bot_share() {
+            return;
+        }
+        if button["kind"] == "webApp" {
             return;
         }
         if matches!(s(&button["kind"]), "contact" | "location") {
@@ -282,6 +287,10 @@ impl Engine {
         if !sent.one_time {
             return;
         }
+        self.hide_one_time_keyboard(chat, message);
+    }
+
+    fn hide_one_time_keyboard(&mut self, chat: i64, message: i64) {
         // The markup may have changed, or the user may have left since tapping.
         // TDLib removes only the markup owned by this exact message.
         self.send(json!({"@type":"deleteChatReplyMarkup","chat_id":chat,"message_id":message,"@extra":["quiet"]}));
@@ -308,6 +317,9 @@ impl Engine {
 
 #[cfg(test)]
 mod bot_share_tests;
+
+#[cfg(test)]
+mod mini_tests;
 
 #[cfg(test)]
 mod tests {

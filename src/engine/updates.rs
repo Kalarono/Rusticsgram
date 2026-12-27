@@ -617,6 +617,10 @@ impl Engine {
             self.bot_share_response(u);
             return;
         }
+        if tag == "botMini" {
+            self.bot_mini_response(u);
+            return;
+        }
         if tag == "replyKeyboardSend" {
             self.reply_keyboard_sent(u);
             return;
@@ -1330,6 +1334,7 @@ impl Engine {
     }
     pub fn update(&mut self, u: &V) {
         let kind = ty(u);
+        self.bot_mini_update(u);
         self.picture_update(u);
         self.reply_keyboard_update(u);
         self.bot_inline_update(u);
@@ -1796,6 +1801,7 @@ impl Engine {
         self.guard_clipboard();
         self.guard_bot_login();
         self.guard_bot_inline();
+        self.guard_bot_mini();
         self.guard_quick_actions();
         if self.idle_requested
             && !self.foreground

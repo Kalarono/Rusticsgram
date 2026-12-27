@@ -143,6 +143,7 @@ pub struct Engine {
     keyboard_sends: HashMap<(i64, i64), reply_keyboard::Delivery>,
     bot_share: Option<reply_keyboard::BotShare>,
     bot_share_serial: u64,
+    bot_mini: reply_keyboard::MiniState,
     pending_schedules: HashMap<schedule::ScheduleKey, schedule::PendingSchedule>,
     scheduled_view: scheduled_list::ScheduledView,
     reply_hidden: HashMap<i64, i64>,
@@ -475,6 +476,7 @@ impl Engine {
         self.clear_bot_inline();
         self.reply_keyboard = None;
         self.clear_bot_share();
+        self.clear_bot_mini();
         self.reply_serial += 1;
         self.comments = None;
         self.forum = None;
@@ -855,6 +857,10 @@ impl Engine {
         let id = n(&c["id"]);
         let value = s(&c["value"]);
         let cmd = s(&c["cmd"]);
+        if cmd.starts_with("botMini") {
+            self.bot_mini_command(c);
+            return;
+        }
         if cmd.starts_with("botInline") {
             self.bot_inline_command(c);
             return;
@@ -961,6 +967,7 @@ impl Engine {
                     self.clear_bot_login();
                     self.clear_bot_inline();
                     self.clear_bot_share();
+                    self.clear_bot_mini();
                     self.cancel_emoji_motion(None);
                     self.close_proxies();
                     self.diagnostics_invalidate();

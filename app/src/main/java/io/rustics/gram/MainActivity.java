@@ -1209,6 +1209,8 @@ public class MainActivity extends Activity implements Native.Listener {
         return started && !isFinishing() && !isDestroyed() && conversation==room;
     }
 
+    BotMini.Page miniPage(){return new MiniPage(this);}
+
     boolean botShareScreen(Conversation room){
         return showsConversation(room) && screen.equals("room") && !deviceLock.locked()
             && profile==null && comments==null && community==null
@@ -1427,7 +1429,7 @@ public class MainActivity extends Activity implements Native.Listener {
                 conversation.render(e);
                 refreshChatPane();
                 break;
-            case "botInline":case "roomData":case "secretMedia":case "chatSearch":case "sharedMedia":case "selectionResult":case "selectionDeleteChoices":
+            case "botMini":case "botInline":case "roomData":case "secretMedia":case "chatSearch":case "sharedMedia":case "selectionResult":case "selectionDeleteChoices":
             case "sent":case "stickerSent":case "typing":case "stickers":case "copied":case "forwardChoices":case "forwardResult":
             case "reactionChoices":case "reactionPeople":case "deleteChoices":case "stickerSets":case "stickerCatalog":
             case "emojiSets":case "emojiSet":case "scheduledList":case "scheduledCancelResult":case "scheduledMoveResult":
