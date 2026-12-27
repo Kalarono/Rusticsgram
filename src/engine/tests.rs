@@ -1,7 +1,5 @@
 use super::*;
 
-mod quick_reaction;
-
 #[test]
 fn reaction_emoji_requests_choose_only_small_animated_originals_when_enabled() {
     for format in ["stickerFormatTgs", "stickerFormatWebm"] {
@@ -539,6 +537,7 @@ mod auto_download;
 mod cache;
 mod document_viewer;
 mod proxy_list;
+mod quick_reaction;
 mod secret_media;
 mod sign_in;
 mod transfers;
