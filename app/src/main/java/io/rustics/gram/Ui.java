@@ -178,14 +178,29 @@ class Ui {
         private final int touchSlop=ViewConfiguration.get(ctx).getScaledTouchSlop();
         private float tapX=-1,tapY=-1,downX,downY;
         private boolean trackingTap;
+        QuickTap quickTap;
+        private ListView input;
+        private long pressedId;
+        private boolean scrolling;
+        MessageTouch textTap;
+        void scrolling(boolean active){
+            scrolling=active;
+            if(active)resetTap();
+        }
+        void resetTap(){
+            clearTap();
+            pressedId=0;
+            if(quickTap!=null)quickTap.reset();
+        }
         private void clearTap(){
             trackingTap=false;
             tapX=tapY=-1;
         }
         void bindInput(ListView list){
+            input=list;
             list.setOnTouchListener((v,e)->{captureTap(e);return false;});
             list.setOnKeyListener((v,key,e)->{
-                clearTap();
+                resetTap();
                 if(!menuShortcut(key,e) || !selected.isEmpty())return false;
                 if(e.getAction()!=KeyEvent.ACTION_DOWN || e.getRepeatCount()!=0)return true;
                 return showControls(list);
@@ -238,6 +253,15 @@ class Ui {
         }
         void captureTap(MotionEvent e){
             int action=e.getActionMasked();
+            if(quickTap!=null){
+                if(action==MotionEvent.ACTION_DOWN){
+                    boolean enabled=!scrolling && !AppSettings.quickReaction(ctx).isEmpty()
+                            && !ctx.getSystemService(android.view.accessibility.AccessibilityManager.class).isTouchExplorationEnabled();
+                    pressedId=enabled?input.getItemIdAtPosition(input.pointToPosition((int)e.getX(),(int)e.getY())):0;
+                }
+                if(pressedId>0)quickTap.observe(e);
+                else quickTap.reset();
+            }
             if(action==MotionEvent.ACTION_DOWN){
                 clearTap();
                 trackingTap=true;
@@ -251,7 +275,22 @@ class Ui {
                 trackingTap=false;
                 tapX=e.getRawX();
                 tapY=e.getRawY();
+                if(pressedId>0)textTouch(e);
             }
+        }
+        // AbsListView may deliver the first click after the next DOWN. Inspect
+        // completed touches here without consuming the click or activating links.
+        private void textTouch(MotionEvent e){
+            int position=input.pointToPosition((int)e.getX(),(int)e.getY());
+            View view=input.getChildAt(position-input.getFirstVisiblePosition());
+            JSONObject item=getItem(position-input.getHeaderViewsCount());
+            if(item==null || pressedId<=0 || item.optLong("id")!=pressedId || view==null
+                    || !(view.getTag() instanceof Holder) || ((Holder)view.getTag()).boundId!=pressedId
+                    || hitText((Holder)view.getTag(),tapX,tapY,false)){
+                quickTap.reset();
+                return;
+            }
+            textTap.onTap(item);
         }
         boolean tap(View row){return tap(row,null);}
         boolean tap(View row,Runnable openItem){
@@ -267,25 +306,28 @@ class Ui {
             }
             float x=tapX,y=tapY;
             clearTap();
+            return hitText(holder,x,y,true);
+        }
+        private boolean hitText(Holder holder,float x,float y,boolean activate){
             if(holder.quoteBox!=null && holder.quoteBox.getVisibility()==View.VISIBLE &&
-                    tapText(holder.quoteText,x,y))return true;
-            if(tapText(holder.preview,x,y))return true;
+                    tapText(holder.quoteText,x,y,activate))return true;
+            if(tapText(holder.preview,x,y,activate))return true;
             if(holder.richSegments!=null && holder.richSegments.getVisibility()==View.VISIBLE)
-                for(TextView view:holder.richViews)if(tapText(view,x,y))return true;
+                for(TextView view:holder.richViews)if(tapText(view,x,y,activate))return true;
             return false;
         }
-        private boolean tapText(TextView target,float x,float y){
+        private boolean tapText(TextView target,float x,float y,boolean activate){
             if(target==null || target.getVisibility()!=View.VISIBLE)return false;
             int[] at=new int[2];target.getLocationOnScreen(at);
             x-=at[0];y-=at[1];
-            return x>=0 && y>=0 && x<target.getWidth() && y<target.getHeight() && RichText.tap(target,x,y);
+            return x>=0 && y>=0 && x<target.getWidth() && y<target.getHeight() && RichText.tap(target,x,y,activate);
         }
         Rows(boolean messages) { this(messages,()->{}); }
         Rows(boolean messages,Runnable ready) { this.messages = messages;this.ready=ready; }
         @Override public int getViewTypeCount(){return messages?2:1;}
         @Override public int getItemViewType(int pos){return getItem(pos).optBoolean("ad")?1:0;}
         void set(JSONArray rows) {
-            clearTap();
+            resetTap();
             data=rows;
             for(int i=expanded.size()-1;i>=0;i--)
                 if(index(expanded.keyAt(i))<0)expanded.removeAt(i);
@@ -306,7 +348,7 @@ class Ui {
             final LinearLayout outer=messages?new LinearLayout(ctx){
                 @Override public boolean performAccessibilityAction(int action,android.os.Bundle args){
                     // ListView forwards row activation through its item delegate without a touch.
-                    if(action==AccessibilityNodeInfo.ACTION_CLICK)clearTap();
+                    if(action==AccessibilityNodeInfo.ACTION_CLICK)resetTap();
                     return super.performAccessibilityAction(action,args);
                 }
                 @Override protected void onMeasure(int widthSpec,int heightSpec){
@@ -768,6 +810,7 @@ class Ui {
         }
     }
 
+    interface MessageTouch {void onTap(JSONObject message);}
     interface OpenComments {
         void accept(long messageId);
     }

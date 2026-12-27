@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="qr_title">Быстрая реакция</string>
+    <string name="qr_off">Выключена</string>
+    <string name="qr_hint">Дважды коснитесь текста сообщения, чтобы добавить выбранную реакцию. Вложения и ссылки открываются как обычно.</string>
+    <string name="qr_like">Нравится</string>
+    <string name="qr_heart">Сердце</string>
+    <string name="qr_fire">Огонь</string>
+    <string name="qr_clap">Аплодисменты</string>
+    <string name="qr_party">Праздник</string>
+    <string name="qr_smile">Улыбка</string>
+    <string name="qr_think">Задумался</string>
+    <string name="qr_sad">Грустно</string>
+    <string name="qr_thanks">Спасибо</string>
+    <string name="qr_dislike">Не нравится</string>
+</resources>

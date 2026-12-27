@@ -416,6 +416,10 @@ final class RichText {
     }
 
     static boolean tap(TextView view, float x, float y) {
+        return tap(view,x,y,true);
+    }
+
+    static boolean tap(TextView view, float x, float y, boolean activate) {
         CharSequence chars = view.getText();
         Layout layout = view.getLayout();
         if (!(chars instanceof Spanned) || layout == null) return false;
@@ -429,13 +433,13 @@ final class RichText {
         Hidden[] spoilers = text.getSpans(offset, offset, Hidden.class);
         for (Hidden spoiler : spoilers) {
             if (contains(layout, text, spoiler, x, y)) {
-                revealGroup(view,text,spoiler.group);
+                if(activate)revealGroup(view,text,spoiler.group);
                 return true;
             }
         }
         for (Link link : text.getSpans(offset, offset, Link.class)) {
             if (!contains(layout, text, link, x, y)) continue;
-            link.onClick(view);
+            if(activate)link.onClick(view);
             return true;
         }
         return false;
