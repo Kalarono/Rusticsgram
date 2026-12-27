@@ -198,16 +198,24 @@ pub struct Engine {
     proxies: proxy_list::ProxyList,
 }
 
-impl Engine {
-    pub fn new(c: &V) -> Self {
-        crate::language::set(s(&c["uiLanguage"]));
-        let dir = s(&c["dir"]);
-        let params = json!({"@type":"setTdlibParameters", "database_directory":format!("{dir}/db"),
+pub(crate) fn tdlib_parameters(c: &V) -> V {
+    let dir = s(&c["dir"]);
+    json!({"@type":"setTdlibParameters", "database_directory":format!("{dir}/db"),
             "files_directory":format!("{dir}/files"), "database_encryption_key":c["key"],
             "use_file_database":true,"use_chat_info_database":true,"use_message_database":true,
             "use_secret_chats":true,"api_id":c["api"],"api_hash":c["hash"],
             "system_language_code":c["lang"],"device_model":c["model"],
-            "system_version":c["system"],"application_version":env!("CARGO_PKG_VERSION"),"@extra":["init"]});
+            "system_version":c["system"],"application_version":env!("CARGO_PKG_VERSION"),"@extra":["init"]})
+}
+
+impl Engine {
+    pub(crate) fn allows_secondary(&self) -> bool {
+        self.auth == "Ready" && self.alerts && !self.lightweight && !self.closed
+    }
+
+    pub fn new(c: &V) -> Self {
+        crate::language::set(s(&c["uiLanguage"]));
+        let params = tdlib_parameters(c);
         let mut engine = Self {
             params,
             foreground: c["background"] != true,

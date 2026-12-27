@@ -1,7 +1,4 @@
-use crate::{
-    engine::Engine,
-    model::{n, s},
-};
+use crate::{model::s, transport::Transport};
 use jni::{
     objects::{JClass, JString},
     sys::jstring,
@@ -26,7 +23,7 @@ extern "C" {
 // Native.step is confined to the single application-wide transport thread.
 // td_receive's borrowed buffer is parsed before the next receive/execute.
 thread_local! {
-    static SESSION: RefCell<Option<(i32,Engine)>> = const { RefCell::new(None) };
+    static SESSION: RefCell<Option<Transport>> = const { RefCell::new(None) };
 }
 static ACTIVE: AtomicI32 = AtomicI32::new(0);
 
@@ -44,13 +41,13 @@ pub extern "system" fn Java_io_rustics_gram_Native_wake(_env: JNIEnv, _class: JC
     }
 }
 
-fn send_all(client: i32, engine: &mut Engine) {
-    for req in engine.requests.drain(..) {
-        if let Ok(request) = CString::new(req.to_string()) {
-            unsafe {
-                td_send(client, request.as_ptr());
-            }
-        }
+fn create_client() -> i32 {
+    unsafe { td_create_client_id() }
+}
+
+fn send(client: i32, request: V) {
+    if let Ok(request) = CString::new(request.to_string()) {
+        unsafe { td_send(client, request.as_ptr()) }
     }
 }
 
@@ -59,51 +56,48 @@ fn step(command: Option<V>, timeout: i32) -> Vec<V> {
         let mut state = slot.borrow_mut();
         if let Some(c) = command {
             if s(&c["cmd"]) == "start" && state.is_none() {
-                let id = unsafe {
+                unsafe {
                     td_execute(
                         c"{\"@type\":\"setLogVerbosityLevel\",\"new_verbosity_level\":0}".as_ptr(),
                     );
-                    td_create_client_id()
-                };
+                }
+                let id = create_client();
                 ACTIVE.store(id, Ordering::Release);
-                *state = Some((id, Engine::new(&c)));
-            } else if let Some((_, engine)) = state.as_mut() {
-                engine.command(&c);
+                *state = Some(Transport::new(id, &c));
+            } else if let Some(session) = state.as_mut() {
+                session.command(c, create_client);
             }
         }
-        let Some((client, engine)) = state.as_mut() else {
+        let Some(session) = state.as_mut() else {
             return vec![];
         };
-        send_all(*client, engine);
+        session.send(send);
         for i in 0..96 {
-            let time = if i == 0 && engine.events.is_empty() {
+            let time = if i == 0 && !session.has_events() {
                 f64::from(timeout) / 1000.0
             } else {
                 0.0
             };
             let ptr = unsafe { td_receive(time) };
             if ptr.is_null() {
-                engine.td_queue_drained();
+                session.drained();
                 break;
             }
             let bytes = unsafe { CStr::from_ptr(ptr) }.to_bytes();
             if let Ok(update) = serde_json::from_slice::<V>(bytes) {
-                if n(&update["@client_id"]) == i64::from(*client) {
-                    engine.update(&update);
-                    if engine.closed {
-                        break;
-                    }
-                    send_all(*client, engine);
+                session.update(&update, create_client);
+                if session.done() {
+                    break;
                 }
+                session.send(send);
             }
         }
-        let events = engine.flush();
-        if !engine.closed {
-            send_all(*client, engine);
-        }
-        if engine.closed {
-            ACTIVE.store(0, Ordering::Release);
+        let events = session.flush();
+        ACTIVE.store(session.wake_id(), Ordering::Release);
+        if session.done() {
             *state = None;
+        } else {
+            session.send(send);
         }
         events
     })
