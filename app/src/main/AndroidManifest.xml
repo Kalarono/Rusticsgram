@@ -52,6 +52,8 @@
         <service android:name=".Push$Binding" android:exported="true">
             <intent-filter><action android:name="org.unifiedpush.android.connector.RAISE_TO_FOREGROUND"/></intent-filter>
         </service>
+        <service android:name=".ReleaseCheckJob" android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true"/>
         <activity android:name=".ReleaseUpdates" android:exported="false" android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize"/>
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop"

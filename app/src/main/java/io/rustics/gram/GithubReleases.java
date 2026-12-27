@@ -56,6 +56,11 @@ final class GithubReleases {
         Matcher m=VERSION.matcher(tag);
         return m.matches()?new Version(m):null;
     }
+    static boolean newer(String current,String proposed) {
+        Version a=parse("v"+current), b=parse("v"+proposed);
+        return a!=null && b!=null && b.compareTo(a)>0;
+    }
+
     private static boolean accepts(String channel,String candidate) {
         return "stable".equals(candidate) || ("beta".equals(channel) && "beta".equals(candidate))
             || "alpha".equals(channel);
