@@ -36,6 +36,12 @@ impl Session {
                     .map(|i| p.swap_remove(i))
             })
             .ok_or_else(unavailable)?;
+        if item.target != self.target
+            || item.topic != self.destination_topic()
+            || item.topic_name != self.destination_name
+        {
+            return Err(unavailable());
+        }
         self.selection = Some(item);
         self.pages.clear();
         self.offsets.clear();
@@ -47,7 +53,7 @@ impl Session {
         if self.chat == self.target {
             self.topic
         } else {
-            0
+            self.destination_topic_id
         }
     }
 
@@ -80,8 +86,7 @@ impl Session {
     }
 
     fn permits(&self, p: &V) -> bool {
-        p["can_send_basic_messages"] == true
-            && p["can_send_other_messages"] == true
+        p["can_send_other_messages"] == true
             && self
                 .selection
                 .as_ref()
@@ -103,6 +108,44 @@ impl Session {
             && !self.username.is_empty()
         {
             self.identify_bot(user)?;
+        }
+        if ty(u) == "updateForumTopicInfo"
+            && self.destination_topic() != 0
+            && n(&info["chat_id"]) == self.target
+            && n(&info["forum_topic_id"]) == self.destination_topic()
+            && (info["is_closed"] == true
+                || info["is_hidden"] == true
+                || info["name"]
+                    .as_str()
+                    .is_some_and(|name| name != self.destination_name))
+        {
+            return Err(forbidden());
+        }
+        if self.target != self.chat
+            && self.destination_topic_id > 0
+            && ty(u) == "updateForumTopic"
+            && target
+            && n(&u["forum_topic_id"]) == self.destination_topic_id
+            && !u["draft_message"].is_null()
+        {
+            return Err(draft());
+        }
+        if self.target != self.chat
+            && self.destination_topic_id > 0
+            && ty(u) == "updateSupergroup"
+            && n(&u["supergroup"]["id"]) == self.group
+            && (u["supergroup"]["is_forum"] != true
+                || !matches!(
+                    ty(&u["supergroup"]["status"]),
+                    "chatMemberStatusMember"
+                        | "chatMemberStatusAdministrator"
+                        | "chatMemberStatusCreator"
+                        | "chatMemberStatusRestricted"
+                )
+                || (ty(&u["supergroup"]["status"]) == "chatMemberStatusRestricted"
+                    && u["supergroup"]["status"]["is_member"] != true))
+        {
+            return Err(forbidden());
         }
         if self.selection.is_none() {
             return Ok(());
@@ -237,8 +280,14 @@ impl Session {
 
     fn send(&mut self, e: &mut Engine) -> Checked {
         let item = self.selection.as_ref().ok_or_else(unavailable)?;
+        if item.target != self.target
+            || item.topic != self.destination_topic()
+            || item.topic_name != self.destination_name
+        {
+            return Err(unavailable());
+        }
         let topic = if self.destination_topic() != 0 {
-            e.topic_key()
+            json!({"@type":"messageTopicForum","forum_topic_id":self.destination_topic()})
         } else {
             V::Null
         };
@@ -263,6 +312,10 @@ impl Session {
                     || n(&info["forum_topic_id"]) != self.destination_topic()
                     || info["is_closed"] == true
                     || info["is_hidden"] == true
+                    || (self.target != self.chat && info["name"] != self.destination_name)
+                    || info["name"]
+                        .as_str()
+                        .is_some_and(|name| name != self.destination_name)
                 {
                     return Err(forbidden());
                 }

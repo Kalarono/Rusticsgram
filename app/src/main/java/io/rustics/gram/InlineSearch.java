@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
 
 /** A query is disclosed only after the user has reviewed the bot and destination. */
 final class InlineSearch {
-    private enum Stage { EDIT, CHOOSE, PREPARE, REVIEW, SEARCH, RESULTS, MORE, CONFIRM, SEND }
+    private enum Stage { EDIT, CHOOSE, PREPARE, TOPICS, TOPIC_MORE, REVIEW, SEARCH, RESULTS, MORE, CONFIRM, SEND }
     private static final long TIMEOUT_MS=30000;
     private static long nextSession;
     private static final Pattern NAME=Pattern.compile("[A-Za-z0-9_]{1,32}");
@@ -40,10 +40,10 @@ final class InlineSearch {
     private AlertDialog dialog;
     private Recipients chooser;
     private Stage stage;
-    private long session, account, generation, topic, target, bot, page;
+    private long session, account, generation, topic, target, bot, page, destinationTopic, topicPage;
     private int slot, epoch;
     private JSONObject source;
-    private String username="", query="", title="", targetType="";
+    private String username="", query="", title="", targetType="", destinationTopicName="";
     private boolean prepared, more;
     private Runnable timeout;
 
@@ -108,6 +108,7 @@ final class InlineSearch {
         account=host.currentUser;slot=host.client.slot();epoch=host.client.epoch();
         generation=room.attachmentGeneration();topic=room.attachmentTopic();
         source=origin;target=room.id;title=room.destination();stage=Stage.EDIT;
+        destinationTopic=topic;destinationTopicName="";topicPage=0;
         return true;
     }
     void open(){
@@ -203,6 +204,7 @@ final class InlineSearch {
                 chooser=null;
                 if(session!=current || stage!=Stage.CHOOSE || !valid())return;
                 target=chat.optLong("id");title=chat.optString("title");
+                destinationTopic=target==room.id?topic:0;destinationTopicName="";
                 if(target==0){editor();return;}
                 prepare();
             });
@@ -280,17 +282,63 @@ final class InlineSearch {
         return text(R.string.bot_inline_account)+"  "+safe(host.botLoginName())+" (ID "+account+")\n"
             +text(R.string.bot_inline_bot)+"  @"+safe(username)+" (ID "+bot+")\n"
             +text(R.string.bot_inline_target)+"  "+safe(title)+" (ID "+target+")\n"
-            +text(R.string.bot_inline_type)+"  "+typeName(targetType);
+            +text(R.string.bot_inline_type)+"  "+typeName(targetType)
+            +(destinationTopic>0?"\n"+text(R.string.bot_inline_topic)+"  "
+                +safe(destinationTopicName)+" (ID "+destinationTopic+")":"");
+    }
+    private void topics(JSONObject e){
+        if(source==null || !source.optJSONObject("button").optBoolean("choose")
+                || target==room.id || e.optLong("target")!=target
+                || !title.equals(e.optString("title")) || e.optJSONArray("topics")==null){
+            close();toast(R.string.bot_inline_error);return;
+        }
+        long incoming=e.optLong("page",0);
+        if(incoming!=topicPage+1){close();toast(R.string.bot_inline_error);return;}
+        topicPage=incoming;
+        JSONArray items=e.optJSONArray("topics");
+        ArrayList<Long> ids=new ArrayList<>();
+        ArrayList<String> names=new ArrayList<>();
+        ArrayList<String> labels=new ArrayList<>();
+        for(int i=0;i<items.length() && i<100;i++){
+            JSONObject item=items.optJSONObject(i);
+            if(item==null)continue;
+            long id=item.optLong("id");
+            if(id<=0 || ids.contains(id))continue;
+            String name=item.optString("name");
+            ids.add(id);names.add(name);labels.add(safe(name)+" (ID "+id+")");
+        }
+        stage=Stage.TOPICS;clearTimeout();
+        final long current=session, shown=topicPage;
+        AlertDialog.Builder builder=Dialogs.alert(host).setTitle(R.string.bot_inline_choose_topic)
+            .setItems(labels.toArray(new String[0]),(d,i)->{
+                if(stage!=Stage.TOPICS || session!=current || topicPage!=shown || !valid()
+                        || i<0 || i>=ids.size())return;
+                destinationTopic=ids.get(i);
+                destinationTopicName=names.get(i);
+                waiting(Stage.PREPARE);
+                host.cmd("botInlineTopic","session",session,"page",shown,"topic",destinationTopic);
+            }).setNegativeButton(R.string.ui_cancel,null);
+        if(e.optBoolean("more"))builder.setPositiveButton(R.string.bot_inline_more,null);
+        AlertDialog d=show(builder);
+        if(e.optBoolean("more"))d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(stage!=Stage.TOPICS || session!=current || topicPage!=shown || !valid())return;
+            waiting(Stage.TOPIC_MORE);host.cmd("botInlineMoreTopics","session",session,"page",shown);
+        });
     }
     private void review(JSONObject e){
         String name=e.optString("username");
         long botId=e.optLong("bot"), destination=e.optLong("target");
         if(!NAME.matcher(name).matches() || botId<=0 || destination!=target
                 || !query.equals(e.optString("query"))
-                || (source==null && !username.equalsIgnoreCase(name))){
+                || (source==null && !username.equalsIgnoreCase(name))
+                || e.optLong("destinationTopic",0)!=destinationTopic
+                || (target!=room.id && destinationTopic>0
+                    && !destinationTopicName.equals(e.optString("destinationTopicName")))
+                || !title.equals(e.optString("title"))){
             close();toast(R.string.bot_inline_error);return;
         }
         username=name;bot=botId;title=e.optString("title");targetType=e.optString("targetType");
+        destinationTopicName=e.optString("destinationTopicName");
         stage=Stage.REVIEW;clearTimeout();
         String message=identity()+"\n\n"+text(R.string.bot_inline_query)+"\n"+query+"\n\n"
             +text(R.string.bot_inline_disclosure)+"\n"+text(R.string.bot_inline_type_disclosure);
@@ -303,6 +351,8 @@ final class InlineSearch {
     }
     private boolean matchesResult(JSONObject e){
         return e.optLong("bot")==bot && e.optLong("target")==target
+            && e.optLong("destinationTopic",0)==destinationTopic
+            && destinationTopicName.equals(e.optString("destinationTopicName"))
             && username.equals(e.optString("username")) && query.equals(e.optString("query"));
     }
     private void receiveResults(JSONObject e){
@@ -383,6 +433,7 @@ final class InlineSearch {
         if(!valid()){close();return;}
         String event=e.optString("stage");
         if("review".equals(event) && stage==Stage.PREPARE)review(e);
+        else if("topics".equals(event) && (stage==Stage.PREPARE || stage==Stage.TOPIC_MORE))topics(e);
         else if("results".equals(event) && (stage==Stage.SEARCH || stage==Stage.MORE))receiveResults(e);
         else if("sent".equals(event) && stage==Stage.SEND){close();toast(R.string.bot_inline_sent);}
         else if("error".equals(event)){
@@ -397,6 +448,7 @@ final class InlineSearch {
         long old=session;boolean notify=prepared;
         session=0;prepared=false;stage=null;source=null;chooserDismiss();dismissDialog();
         results.clear();username=query=title=targetType="";target=bot=page=0;more=false;
+        destinationTopic=topicPage=0;destinationTopicName="";
         if(notify && old>0)host.cmd("botInlineClose","session",old);
     }
     private void chooserDismiss(){

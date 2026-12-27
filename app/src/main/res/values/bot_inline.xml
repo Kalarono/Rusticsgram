@@ -27,6 +27,8 @@
     <string name="bot_inline_sent">Результат отправлен.</string>
     <string name="bot_inline_invalid">Проверьте имя бота и запрос. Запрос должен содержать не более 256 символов и 512 байт без управляющих символов.</string>
     <string name="bot_inline_choose">Выберите адресата</string>
+    <string name="bot_inline_topic">Тема</string>
+    <string name="bot_inline_choose_topic">Выберите открытую тему</string>
     <string name="bot_inline_error">Не удалось выполнить запрос.</string>
     <string name="bot_inline_type_disclosure">Он также узнает тип чата. Геопозиция не передаётся.</string>
     <string name="bot_inline_send_timeout">Время ожидания отправки истекло. Проверьте чат перед повторной отправкой.</string>

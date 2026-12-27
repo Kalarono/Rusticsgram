@@ -53,11 +53,13 @@ pub(super) fn parse(value: &V) -> Option<Item> {
     let mut permission = None;
     let kind = match ty(value) {
         "inlineQueryResultArticle" => {
+            permission = Some("can_send_basic_messages");
             title = label(&value["title"], 120);
             detail = label(&value["description"], 200);
             tr!("Статья", "Article")
         }
         "inlineQueryResultContact" => {
+            permission = Some("can_send_basic_messages");
             let contact = &value["contact"];
             let first = label(&contact["first_name"], 120);
             let last = label(&contact["last_name"], 120);
@@ -70,10 +72,12 @@ pub(super) fn parse(value: &V) -> Option<Item> {
             tr!("Контакт", "Contact")
         }
         "inlineQueryResultLocation" => {
+            permission = Some("can_send_basic_messages");
             title = label(&value["title"], 120);
             tr!("Местоположение", "Location")
         }
         "inlineQueryResultVenue" => {
+            permission = Some("can_send_basic_messages");
             title = label(&value["venue"]["title"], 120);
             detail = label(&value["venue"]["address"], 200);
             tr!("Место", "Venue")
@@ -150,10 +154,10 @@ mod tests {
     #[test]
     fn recognizes_all_result_types_and_permissions() {
         let cases = [
-            ("Article", None),
-            ("Contact", None),
-            ("Location", None),
-            ("Venue", None),
+            ("Article", Some("can_send_basic_messages")),
+            ("Contact", Some("can_send_basic_messages")),
+            ("Location", Some("can_send_basic_messages")),
+            ("Venue", Some("can_send_basic_messages")),
             ("Game", None),
             ("Animation", None),
             ("Audio", Some("can_send_audios")),

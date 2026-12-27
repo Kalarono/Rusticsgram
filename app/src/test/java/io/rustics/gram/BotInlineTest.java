@@ -25,6 +25,54 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=34,qualifiers="w320dp-h640dp-mdpi")
 public class BotInlineTest {
+    @Test public void chosenForumRequiresTopicBeforeSearchConsent(){
+        JSONObject button=obj("type","inlineKeyboardButtonTypeSwitchInline","text","Choose",
+            "value","query","choose",true,"types",obj("allowGroupChats",true));
+        host.onEvent(obj("event","history","generation",3,"topic",0,"chat",
+            obj("id",7,"title","Alice","write",true),"items",
+            new JSONArray().put(obj("id",99,"inlineKeyboard",new JSONArray().put(new JSONArray().put(button))))));
+        search().fromButton(99,0,0,button);
+        clickPositive(ShadowAlertDialog.getLatestAlertDialog());
+        Recipients chooser=ReflectionHelpers.getField(search(),"chooser");
+        long session=ReflectionHelpers.getField(chooser,"session");
+        long serial=ReflectionHelpers.getField(chooser,"serial");
+        host.onEvent(obj("event","recipients","session",session,"serial",serial,"items",
+            new JSONArray().put(obj("id",-55,"title","Forum"))));
+        AlertDialog choices=ReflectionHelpers.getField(chooser,"dialog");
+        listView(choices.getWindow().getDecorView()).performItemClick(null,0,0);
+        ShadowLooper.idleMainLooper();
+        assertEquals("botInlinePrepare",host.commands.get(0));
+        assertEquals(-55,host.payloads.get(0).optLong("target"));
+        long inlineSession=host.payloads.get(0).optLong("session");
+        host.onEvent(obj("event","botInline","chat",7,"generation",3,"topic",0,"session",inlineSession,
+            "owner",123,"stage","topics","target",-55,"title","Forum","page",1,"more",false,
+            "topics",new JSONArray().put(obj("id",2,"name","Open"))));
+        AlertDialog topics=ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(topics.getListView());
+        topics.getListView().performItemClick(null,0,0);
+        ShadowLooper.idleMainLooper();
+        assertEquals("botInlineTopic",host.commands.get(1));
+        assertEquals(2,host.payloads.get(1).optLong("topic"));
+        assertFalse(host.commands.contains("botInlineSearch"));
+        host.onEvent(obj("event","botInline","chat",7,"generation",3,"topic",0,"session",inlineSession,
+            "owner",123,"stage","review","target",-55,"title","Forum","targetType","group",
+            "username","samplebot","bot",42,"query","query","destinationTopic",2,
+            "destinationTopicName","Open"));
+        AlertDialog consent=ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(containsText(consent.getWindow().getDecorView(),"Open (ID 2)"));
+        assertFalse(host.commands.contains("botInlineSearch"));
+        clickPositive(consent);
+        assertEquals("botInlineSearch",host.commands.get(2));
+    }
+    private boolean containsText(View view,String text){
+        if(view instanceof android.widget.TextView
+                && ((android.widget.TextView)view).getText().toString().contains(text))return true;
+        if(view instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)view;
+            for(int i=0;i<group.getChildCount();i++)if(containsText(group.getChildAt(i),text))return true;
+        }
+        return false;
+    }
     public static class Host extends ScreenTest.OfflineActivity {
         final ArrayList<String> commands=new ArrayList<>();
         final ArrayList<JSONObject> payloads=new ArrayList<>();
@@ -321,6 +369,22 @@ public class BotInlineTest {
         host.onEvent(response(session,"sent"));
         assertEquals(4,host.commands.size());
     }
+    @Test public void mediaOnlyGroupsOfferInlineSearchOnlyWhenOtherMessagesAreAllowed(){
+        for(boolean allowed:new boolean[]{false,true}){
+            host.onEvent(obj("event","history","generation",3,"topic",0,"chat",
+                obj("id",7,"title","Group","write",false,"mediaOnly",obj("photo",true,"sticker",allowed)),
+                "items",new JSONArray()));
+            ReflectionHelpers.callInstanceMethod(room,"chatMenu");
+            AlertDialog menu=ShadowAlertDialog.getLatestAlertDialog();
+            boolean found=false;
+            for(int i=0;i<menu.getListView().getAdapter().getCount();i++){
+                if(host.getText(R.string.bot_inline_title).equals(menu.getListView().getAdapter().getItem(i)))found=true;
+            }
+            assertEquals(allowed,found);
+            menu.dismiss();
+        }
+    }
+
     @Test public void readOnlyChatOmitsTheCurrentChatSearchAction(){
         host.onEvent(obj("event","history","generation",3,"topic",0,"chat",
             obj("id",7,"title","Alice","write",false),"items",new JSONArray()));

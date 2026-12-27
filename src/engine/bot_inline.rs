@@ -3,6 +3,7 @@ use super::*;
 mod resolve;
 mod results;
 mod send;
+mod topics;
 
 const MAX_ITEMS: usize = 100;
 const MAX_PAGES: usize = 10;
@@ -22,6 +23,10 @@ enum Step {
     Source,
     Bot,
     Target,
+    TargetGroup,
+    TopicList,
+    ChooseTopic,
+    ChosenTopic,
     Recipient,
     Review,
     Query,
@@ -39,6 +44,9 @@ struct Selection {
     query: i64,
     result: String,
     permission: Option<&'static str>,
+    target: i64,
+    topic: i64,
+    topic_name: String,
 }
 
 pub(super) struct Session {
@@ -46,6 +54,11 @@ pub(super) struct Session {
     chat: i64,
     generation: u64,
     topic: i64,
+    destination_topic_id: i64,
+    destination_name: String,
+    topic_choices: HashMap<i64, String>,
+    topic_offset: (i64, i64, i64),
+    topic_pages: usize,
     session: i64,
     source: Option<V>,
     username: String,
@@ -73,6 +86,10 @@ impl Session {
             && self.chat == e.chat
             && self.generation == e.generation
             && self.topic == e.topic_id()
+            && (self.target != self.chat
+                || self.topic == 0
+                || e.topic_snapshot()
+                    .is_some_and(|t| s(&t["title"]) == self.destination_name))
             && e.auth == "Ready"
             && !e.closed
             && e.foreground
@@ -85,8 +102,13 @@ impl Session {
     fn current(&self, e: &Engine) -> bool {
         self.active(e)
             && (self.target != self.chat
-                || (e.composer_chat().is_some_and(|c| c["write"] == true)
-                    && e.topic_snapshot().is_none_or(|t| !e.topic_read_only(t))))
+                || (e.composer_chat().is_some_and(|c| {
+                    if c["channel"] == true {
+                        c["write"] == true
+                    } else {
+                        can_send_composition(&c, "sticker")
+                    }
+                }) && e.topic_snapshot().is_none_or(|t| !e.topic_read_only(t))))
             && self.source.as_ref().is_none_or(|p| {
                 e.chats[&self.chat]["protected"] != true && Self::button_current(e, p)
             })
@@ -105,13 +127,17 @@ impl Session {
     fn event(&self, stage: &str) -> V {
         let mut event = json!({"event":"botInline","chat":self.chat,"topic":self.topic,
             "generation":self.generation,"owner":self.owner,"session":self.session,"stage":stage});
+        if matches!(stage, "review" | "results" | "topics") {
+            event["target"] = json!(self.target);
+            event["title"] = json!(self.title);
+        }
         if matches!(stage, "review" | "results") {
             event["username"] = json!(self.username);
             event["bot"] = json!(self.bot);
-            event["target"] = json!(self.target);
-            event["title"] = json!(self.title);
             event["targetType"] = json!(self.kind);
             event["query"] = json!(self.query);
+            event["destinationTopic"] = json!(self.destination_topic());
+            event["destinationTopicName"] = json!(self.destination_name);
         }
         event
     }
@@ -163,6 +189,9 @@ impl Session {
                 query,
                 result: item.id,
                 permission: item.permission,
+                target: self.target,
+                topic: self.destination_topic(),
+                topic_name: self.destination_name.clone(),
             });
         }
         let next = s(&u["next_offset"]);
@@ -233,6 +262,11 @@ impl Engine {
         }
         match (cmd, flow.step) {
             ("botInlineSearch", Step::Review) => flow.search(self),
+            ("botInlineTopic", Step::ChooseTopic) | ("botInlineMoreTopics", Step::ChooseTopic) => {
+                if let Err(msg) = flow.choose_topic(self, c) {
+                    flow.finish(self, Err(msg));
+                }
+            }
             ("botInlineMore", Step::Results)
                 if c["page"] == flow.pages.len() && flow.offsets.len() == flow.pages.len() =>
             {
@@ -265,9 +299,13 @@ impl Engine {
         } else {
             match flow.step {
                 Step::Query => flow.results(self, u),
-                Step::Resolve | Step::Source | Step::Bot | Step::Target | Step::Recipient => {
-                    flow.resolve(self, u)
-                }
+                Step::Resolve
+                | Step::Source
+                | Step::Bot
+                | Step::Target
+                | Step::TargetGroup
+                | Step::Recipient => flow.resolve(self, u),
+                Step::TopicList | Step::ChosenTopic => flow.topic_response(self, u),
                 _ => flow.send_response(self, u),
             }
         };

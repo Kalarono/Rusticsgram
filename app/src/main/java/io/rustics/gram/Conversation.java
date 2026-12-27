@@ -168,7 +168,7 @@ final class Conversation {
         selection=new MessageSelection(host,this,rows,page,bar,footer);
         rows.openInline=new InlineButtons.Press(){
           @Override public boolean switchInline(boolean choose){
-              return !secret && !protectedContent && (choose || !composeHidden());
+              return !secret && !protectedContent && (choose || canUseInline());
           }
           @Override public void button(long mid,int row,int column,JSONObject button){
             if(host.showsConversation(Conversation.this)){
@@ -832,10 +832,12 @@ final class Conversation {
 
     long shareBotId(){return user;}
     void botShareEvent(JSONObject event){botShare.receive(event);}
+    // TDLib groups permission to use inline bots with stickers and other messages.
+    private boolean canUseInline(){return channel?!composeHidden():allowSticker;}
     boolean inlineReady(JSONObject origin){
         JSONObject button=origin==null?null:origin.optJSONObject("button");
         boolean choose=button!=null && button.optBoolean("choose");
-        return host.botLoginScreen(false) && !secret && (choose || !composeHidden()) && !selection.active()
+        return host.botLoginScreen(false) && !secret && (choose || canUseInline()) && !selection.active()
             && pending==null && uncertain==null && editId==0 && replyId==0
             && owner==host.currentUser && owner>0 && host.connectionScope(roomSlot,roomEpoch);
     }

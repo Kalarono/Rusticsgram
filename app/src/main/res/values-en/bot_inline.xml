@@ -27,6 +27,8 @@
     <string name="bot_inline_sent">Result sent.</string>
     <string name="bot_inline_invalid">Check the bot username and query. The query must contain at most 256 characters and 512 bytes, without control characters.</string>
     <string name="bot_inline_choose">Choose destination</string>
+    <string name="bot_inline_topic">Topic</string>
+    <string name="bot_inline_choose_topic">Choose an open topic</string>
     <string name="bot_inline_error">The request could not be completed.</string>
     <string name="bot_inline_type_disclosure">It will also see the chat type. Your location stays private.</string>
     <string name="bot_inline_send_timeout">Sending timed out. Check the chat before trying again.</string>

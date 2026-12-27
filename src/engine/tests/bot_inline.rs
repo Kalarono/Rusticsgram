@@ -550,6 +550,57 @@ fn a_new_username_or_recipient_cannot_inherit_consent() {
 }
 
 #[test]
+fn media_only_groups_allow_photos_and_stickers_but_not_text_results() {
+    for (kind, allowed) in [
+        ("Photo", true),
+        ("Sticker", true),
+        ("Article", false),
+        ("Contact", false),
+        ("Location", false),
+        ("Venue", false),
+    ] {
+        let mut e = forum();
+        let row = e.chats.get_mut(&77).unwrap();
+        row["write"] = json!(false);
+        row["mediaOnly"] = json!({"sticker":true,"photo":true});
+        let mut chat = group_chat();
+        chat["permissions"]["can_send_basic_messages"] = json!(false);
+        e.command(&prepare(&e));
+        reply(&mut e, "searchPublicChat", direct(91));
+        reply(&mut e, "getUser", bot());
+        reply(&mut e, "getChat", chat.clone());
+        event(&mut e, "review");
+        query(&mut e);
+        let mut p = page("89", "");
+        p["results"][0]["@type"] = json!(format!("inlineQueryResult{kind}"));
+        reply(&mut e, "getInlineQueryResults", p);
+        event(&mut e, "results");
+        send(&mut e, 0);
+        reply(&mut e, "getUser", bot());
+        reply(
+            &mut e,
+            "getSupergroup",
+            json!({"@type":"supergroup","id":42,"is_channel":false,"is_forum":true,"status":{"@type":"chatMemberStatusMember"}}),
+        );
+        reply(&mut e, "getChat", chat);
+        if allowed {
+            reply(
+                &mut e,
+                "getForumTopic",
+                json!({"@type":"forumTopic","info":{"chat_id":77,"forum_topic_id":2,"name":"Topic"}}),
+            );
+            assert_eq!(
+                take(&mut e, "sendInlineQueryResultMessage")["result_id"],
+                "server-a"
+            );
+        } else {
+            event(&mut e, "error");
+        }
+        no_request(&e);
+    }
+}
+
+#[test]
 fn choose_a_different_destination_from_a_read_only_chat_but_never_a_protected_button() {
     for protected in [false, true] {
         let mut e = room();
@@ -573,6 +624,188 @@ fn choose_a_different_destination_from_a_read_only_chat_but_never_a_protected_bu
         e.command(&current);
         no_request(&e);
         e.command(&prepare(&e));
+        no_request(&e);
+    }
+}
+
+fn chosen_forum() -> Engine {
+    let mut e = room();
+    let (mut cmd, mut m) = switch_source(&mut e, true);
+    m["reply_markup"]["rows"][0][0]["type"]["target_chat"]["types"] =
+        json!({"@type":"targetChatTypes","allow_group_chats":true});
+    post(&mut e, m);
+    cmd["source"]["button"] = e.history.rows[&42]["inlineKeyboard"][0][0].clone();
+    let mut dest = e.chats[&77].clone();
+    dest["title"] = json!("Чат 55");
+    dest["user"] = json!(0);
+    dest["supergroup"] = json!(42);
+    e.chats.insert(55, dest);
+    e.command(&cmd);
+    reply(&mut e, "getMessage", {
+        let mut m = msg(77, 42);
+        m["sender_id"] = json!({"@type":"messageSenderUser","user_id":28});
+        m["via_bot_user_id"] = json!(91);
+        m["reply_markup"] = json!({"@type":"replyMarkupInlineKeyboard","rows":[[
+            {"text":"Find","type":{"@type":"inlineKeyboardButtonTypeSwitchInline","query":"new",
+            "target_chat":{"@type":"targetChatChosen","types":{"@type":"targetChatTypes","allow_group_chats":true}}}}
+        ]]});
+        m
+    });
+    reply(&mut e, "getUser", bot());
+    reply(
+        &mut e,
+        "getChat",
+        json!({"@type":"chat","id":55,"title":"Чат 55","view_as_topics":false,
+        "type":{"@type":"chatTypeSupergroup","supergroup_id":42,"is_channel":false},"permissions":rights()}),
+    );
+    e
+}
+
+#[test]
+fn chosen_forum_requires_an_explicit_open_topic_before_query() {
+    let mut e = chosen_forum();
+    reply(
+        &mut e,
+        "getSupergroup",
+        json!({"@type":"supergroup","id":42,"is_channel":false,
+        "is_forum":true,"status":{"@type":"chatMemberStatusMember"}}),
+    );
+    let req = reply(
+        &mut e,
+        "getForumTopics",
+        json!({"@type":"forumTopics","topics":[
+            {"@type":"forumTopic","info":{"chat_id":55,"forum_topic_id":2,"name":"Open","is_closed":false,"is_hidden":false}},
+            {"@type":"forumTopic","info":{"chat_id":55,"forum_topic_id":3,"name":"Closed","is_closed":true,"is_hidden":false}}
+        ]}),
+    );
+    assert_eq!(req["chat_id"], 55);
+    let topics = event(&mut e, "topics");
+    assert_eq!(array(&topics["topics"]).len(), 1);
+    query(&mut e);
+    no_request(&e);
+    e.command(&json!({"cmd":"botInlineTopic","session":7,"topic":2,"page":1}));
+    reply(
+        &mut e,
+        "getForumTopic",
+        json!({"@type":"forumTopic","info":{
+        "chat_id":55,"forum_topic_id":2,"name":"Open","is_closed":false,"is_hidden":false}}),
+    );
+    let review = event(&mut e, "review");
+    assert_eq!(review["destinationTopic"], 2);
+    assert_eq!(review["destinationTopicName"], "Open");
+    query(&mut e);
+    assert_eq!(take(&mut e, "getInlineQueryResults")["chat_id"], 55);
+}
+
+#[test]
+fn chosen_forum_pages_reject_stale_choices_and_changed_topics() {
+    let mut e = chosen_forum();
+    reply(
+        &mut e,
+        "getSupergroup",
+        json!({"@type":"supergroup","id":42,"is_channel":false,
+        "is_forum":true,"status":{"@type":"chatMemberStatusMember"}}),
+    );
+    reply(
+        &mut e,
+        "getForumTopics",
+        json!({"@type":"forumTopics","topics":[
+        {"@type":"forumTopic","info":{"chat_id":55,"forum_topic_id":2,"name":"First","is_closed":false,"is_hidden":false}}
+    ],"next_offset_date":4,"next_offset_message_id":5,"next_offset_forum_topic_id":6}),
+    );
+    event(&mut e, "topics");
+    e.command(&json!({"cmd":"botInlineMoreTopics","session":7,"page":1}));
+    let req = reply(
+        &mut e,
+        "getForumTopics",
+        json!({"@type":"forumTopics","topics":[
+            {"@type":"forumTopic","info":{"chat_id":55,"forum_topic_id":8,"name":"Second","is_closed":false,"is_hidden":false}}
+        ]}),
+    );
+    assert_eq!(req["offset_forum_topic_id"], 6);
+    event(&mut e, "topics");
+    e.command(&json!({"cmd":"botInlineTopic","session":7,"page":1,"topic":2}));
+    no_request(&e);
+    e.command(&json!({"cmd":"botInlineTopic","session":7,"page":2,"topic":8}));
+    reply(
+        &mut e,
+        "getForumTopic",
+        json!({"@type":"forumTopic","info":{
+        "chat_id":55,"forum_topic_id":8,"name":"Renamed","is_closed":false,"is_hidden":false}}),
+    );
+    event(&mut e, "error");
+    query(&mut e);
+    no_request(&e);
+}
+
+#[test]
+fn chosen_forum_sends_only_to_the_confirmed_unchanged_topic() {
+    for changed in 0..4 {
+        let mut e = chosen_forum();
+        reply(
+            &mut e,
+            "getSupergroup",
+            json!({"@type":"supergroup","id":42,"is_channel":false,
+            "is_forum":true,"status":{"@type":"chatMemberStatusMember"}}),
+        );
+        reply(
+            &mut e,
+            "getForumTopics",
+            json!({"@type":"forumTopics","topics":[
+                {"@type":"forumTopic","info":{"chat_id":55,"forum_topic_id":2,"name":"Open","is_closed":false,"is_hidden":false}}
+            ]}),
+        );
+        event(&mut e, "topics");
+        e.command(&json!({"cmd":"botInlineTopic","session":7,"page":1,"topic":2}));
+        let topic = json!({"@type":"forumTopic","info":{"chat_id":55,"forum_topic_id":2,
+            "name":"Open","is_closed":false,"is_hidden":false}});
+        reply(&mut e, "getForumTopic", topic.clone());
+        event(&mut e, "review");
+        query(&mut e);
+        reply(&mut e, "getInlineQueryResults", page("12", ""));
+        event(&mut e, "results");
+        send(&mut e, 1);
+        reply(&mut e, "getMessage", {
+            let mut m = msg(77, 42);
+            m["sender_id"] = json!({"@type":"messageSenderUser","user_id":28});
+            m["via_bot_user_id"] = json!(91);
+            m["reply_markup"] = json!({"@type":"replyMarkupInlineKeyboard","rows":[[
+                {"text":"Find","type":{"@type":"inlineKeyboardButtonTypeSwitchInline","query":"new",
+                "target_chat":{"@type":"targetChatChosen","types":{"@type":"targetChatTypes","allow_group_chats":true}}}}
+            ]]});
+            m
+        });
+        reply(&mut e, "getUser", bot());
+        reply(
+            &mut e,
+            "getSupergroup",
+            json!({"@type":"supergroup","id":42,"is_channel":false,
+            "is_forum":true,"status":{"@type":"chatMemberStatusMember"}}),
+        );
+        reply(
+            &mut e,
+            "getChat",
+            json!({"@type":"chat","id":55,"title":"Чат 55","view_as_topics":false,
+            "type":{"@type":"chatTypeSupergroup","supergroup_id":42,"is_channel":false},"permissions":rights()}),
+        );
+        let mut final_topic = topic;
+        match changed {
+            0 => final_topic["info"]["name"] = json!("Renamed"),
+            1 => final_topic["info"]["is_closed"] = json!(true),
+            2 => final_topic["draft_message"] = json!({"@type":"draftMessage"}),
+            _ => {}
+        }
+        reply(&mut e, "getForumTopic", final_topic);
+        if changed == 3 {
+            let req = take(&mut e, "sendInlineQueryResultMessage");
+            assert_eq!(req["chat_id"], 55);
+            assert_eq!(
+                req["topic_id"],
+                json!({"@type":"messageTopicForum","forum_topic_id":2})
+            );
+        } else {
+            event(&mut e, "error");
+        }
         no_request(&e);
     }
 }

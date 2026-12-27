@@ -48,6 +48,14 @@ impl Session {
             chat: e.chat,
             generation: e.generation,
             topic: e.topic_id(),
+            destination_topic_id: 0,
+            destination_name: e
+                .topic_snapshot()
+                .map(|t| s(&t["title"]).to_owned())
+                .unwrap_or_default(),
+            topic_choices: HashMap::new(),
+            topic_offset: (0, 0, 0),
+            topic_pages: 0,
             session,
             source: None,
             username: String::new(),
@@ -84,6 +92,9 @@ impl Session {
         let chosen = c["source"]["button"]["choose"] == true;
         if chosen {
             self.target = n(&c["target"]);
+            if self.target != self.chat {
+                self.destination_name.clear();
+            }
         } else if !c["target"].is_null() || !c["targetTitle"].is_null() {
             return Err(unavailable());
         }
@@ -180,7 +191,7 @@ impl Session {
         Ok(())
     }
 
-    fn review(&mut self, e: &mut Engine, kind: &'static str) -> Checked {
+    pub(super) fn review(&mut self, e: &mut Engine, kind: &'static str) -> Checked {
         if let Some(source) = self
             .source
             .as_ref()
@@ -214,7 +225,11 @@ impl Session {
         ty(u) == "chat"
             && n(&u["id"]) == self.target
             && clip(s(&u["title"]), 128) == self.title
-            && (u["view_as_topics"] != true || self.destination_topic() != 0)
+            && (u["view_as_topics"] != true
+                || self.destination_topic() != 0
+                || (self.target != self.chat
+                    && ty(&u["type"]) == "chatTypeSupergroup"
+                    && u["type"]["is_channel"] == false))
             && (sender.is_null()
                 || (ty(sender) == "messageSenderUser" && n(&sender["user_id"]) == self.owner)
                 || (ty(&u["type"]) == "chatTypeSupergroup"
@@ -250,6 +265,23 @@ impl Session {
                 if n(&kind["supergroup_id"]) > 0 && kind["is_channel"].is_boolean() =>
             {
                 self.group = n(&kind["supergroup_id"]);
+                if self.target != self.chat && kind["is_channel"] == false {
+                    if self.source.as_ref().is_some_and(|source| {
+                        source["button"]["choose"] == true
+                            && source["button"]["types"]["allowGroupChats"] != true
+                    }) {
+                        return Err(tr!(
+                            "Бот не разрешает этот тип чата",
+                            "This bot does not allow this type of chat"
+                        ));
+                    }
+                    self.request(
+                        e,
+                        Step::TargetGroup,
+                        json!({"@type":"getSupergroup","supergroup_id":self.group}),
+                    );
+                    return Ok(());
+                }
                 self.review(
                     e,
                     if kind["is_channel"] == true {
@@ -299,6 +331,7 @@ impl Session {
                 }
             }
             Step::Target => return self.target(e, u),
+            Step::TargetGroup => return self.target_group(e, u),
             Step::Recipient if ty(u) == "user" && n(&u["id"]) == self.target => {
                 let kind = match ty(&u["type"]) {
                     "userTypeRegular" => "user",
