@@ -87,6 +87,7 @@ final class InlineButtons extends LinearLayout {
         String value=entry.optString("value");
         switch(entry.optString("type")){
             case "inlineKeyboardButtonTypeUrl":return RichText.safeUrl(value);
+            case "inlineKeyboardButtonTypeLoginUrl":return BotLogin.button(entry);
             case "inlineKeyboardButtonTypeCallback":return true;
             case "inlineKeyboardButtonTypeCopyText":return !value.isEmpty();
             default:return false;

@@ -650,6 +650,10 @@ impl Engine {
             self.forum_response(u);
             return;
         }
+        if tag == "botLogin" {
+            self.bot_login_response(u);
+            return;
+        }
         if matches!(tag, "inlineAnswer" | "inlineCopy") {
             self.inline_answer(u);
             return;
@@ -1785,6 +1789,7 @@ impl Engine {
         self.expire_share();
         self.expire_quick_reactions();
         self.guard_clipboard();
+        self.guard_bot_login();
         self.guard_quick_actions();
         if self.idle_requested
             && !self.foreground

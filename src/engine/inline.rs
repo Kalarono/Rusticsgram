@@ -1,5 +1,8 @@
 use super::*;
 
+mod login;
+pub(super) use login::Login;
+
 pub(super) struct Pending {
     generation: u64,
     token: i64,
@@ -64,6 +67,10 @@ impl Engine {
             button: button.clone(),
         };
         match s(&button["type"]) {
+            "inlineKeyboardButtonTypeLoginUrl" => {
+                let source = pending();
+                self.start_bot_login(chat, source, n(&command["loginAttempt"]));
+            }
             "inlineKeyboardButtonTypeCallback" => {
                 if self.inline_pending.as_ref().is_some_and(|pending| {
                     pending.generation == self.generation && pending.token == token

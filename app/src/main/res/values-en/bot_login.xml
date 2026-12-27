@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bot_login_timeout">Telegram took too long to respond. Tap the button again to retry.</string>
+    <string name="bot_login_failed">Could not verify the sign-in website.</string>
+    <string name="bot_login_title">Log in to website?</string>
+    <string name="bot_login_site">Website</string>
+    <string name="bot_login_account">Account</string>
+    <string name="bot_login_bot">Bot ID</string>
+    <string name="bot_login_data">The website will receive your Telegram ID and name. It may also receive your username and profile photo.</string>
+    <string name="bot_login_accept">Log in</string>
+    <string name="bot_login_direct">Telegram returned a login link. The website may recognize your account.</string>
+    <string name="bot_login_link">Telegram login failed. You can open the original link without logging in.</string>
+    <string name="bot_login_browser">The link will open in an external browser.</string>
+    <string name="bot_login_write">Allow the bot to send me messages</string>
+</resources>

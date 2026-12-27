@@ -74,8 +74,14 @@ final class Comments {
         list.addHeaderView(earlier,null,false);
         rows=ui.new Rows(true);
         rows.openInline=(mid,row,column,button)->{
-            if(dialog.isShowing())host.cmd("inlineButton","thread",token,"id",mid,
-                    "row",row,"column",column,"button",button);
+            if(dialog.isShowing()){
+                long gen=host.botLoginGeneration();
+                if(!host.botLogin.pressed(list,rows,()->dialog.isShowing() && gen==host.botLoginGeneration(),
+                        0,token,gen,mid,row,column,button))return;
+                host.cmd("inlineButton","thread",token,"id",mid,
+                        "loginAttempt",host.botLogin.attempt(),
+                        "row",row,"column",column,"button",button);
+            }
         };
         list.setAdapter(rows);
         rows.bindInput(list);
@@ -107,7 +113,10 @@ final class Comments {
         compose.setVisibility(View.GONE);
         page.addView(compose,FILL,WRAP);
         dialog.setContentView(page);
-        dialog.setOnDismissListener(ignored->host.cmd("commentClose","token",token));
+        dialog.setOnDismissListener(ignored->{
+            host.botLogin.close();
+            host.cmd("commentClose","token",token);
+        });
         Window window=dialog.getWindow();
         if(window!=null){
             window.setBackgroundDrawableResource(android.R.color.transparent);
@@ -233,6 +242,7 @@ final class Comments {
         int topOffset=child==null?0:child.getTop();
         boolean atEnd=list.getLastVisiblePosition()>=rows.getCount();
         rows.set(values);
+        host.botLogin.validate();
         loading=event.optBoolean("loading");
         boolean detached=event.optBoolean("detached");
         boolean write=event.optBoolean("write");
