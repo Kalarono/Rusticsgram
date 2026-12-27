@@ -1,0 +1,279 @@
+use super::*;
+
+mod resolve;
+mod results;
+mod send;
+
+const MAX_ITEMS: usize = 100;
+const MAX_PAGES: usize = 10;
+
+fn unavailable() -> &'static str {
+    tr!(
+        "Не удалось проверить бота или получателя",
+        "Could not verify the bot or recipient"
+    )
+}
+
+type Checked = Result<(), &'static str>;
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum Step {
+    Resolve,
+    Source,
+    Bot,
+    Target,
+    Recipient,
+    Review,
+    Query,
+    Results,
+    Permission,
+    Group,
+    FinalChat,
+    Topic,
+    Send,
+    Delivery,
+    Finished,
+}
+
+struct Selection {
+    query: i64,
+    result: String,
+    permission: Option<&'static str>,
+}
+
+pub(super) struct Session {
+    owner: i64,
+    chat: i64,
+    generation: u64,
+    topic: i64,
+    session: i64,
+    source: Option<V>,
+    username: String,
+    bot: i64,
+    needs_location: bool,
+    query: String,
+    target: i64,
+    title: String,
+    kind: &'static str,
+    group: i64,
+    elevated: bool,
+    offsets: Vec<String>,
+    pages: Vec<Vec<Selection>>,
+    selection: Option<Selection>,
+    step: Step,
+    ticket: u64,
+    pending: i64,
+    early: HashMap<i64, bool>,
+}
+
+impl Session {
+    fn active(&self, e: &Engine) -> bool {
+        self.owner == e.me
+            && self.owner > 0
+            && self.chat == e.chat
+            && self.generation == e.generation
+            && self.topic == e.topic_id()
+            && e.auth == "Ready"
+            && !e.closed
+            && e.foreground
+            && e.comments.is_none()
+            && e.chats
+                .get(&self.chat)
+                .is_some_and(|c| n(&c["secret"]) == 0 && c["direct"] != true)
+    }
+
+    fn current(&self, e: &Engine) -> bool {
+        self.active(e)
+            && (self.target != self.chat
+                || (e.composer_chat().is_some_and(|c| c["write"] == true)
+                    && e.topic_snapshot().is_none_or(|t| !e.topic_read_only(t))))
+            && self.source.as_ref().is_none_or(|p| {
+                e.chats[&self.chat]["protected"] != true && Self::button_current(e, p)
+            })
+            && e.forward_destination(self.target)
+                .is_some_and(|c| c["title"] == self.title && c["direct"] != true)
+    }
+
+    fn request(&mut self, e: &mut Engine, step: Step, mut request: V) {
+        e.bot_inline_serial = e.bot_inline_serial.wrapping_add(1).max(1);
+        self.ticket = e.bot_inline_serial;
+        self.step = step;
+        request["@extra"] = json!(["botInline", self.ticket]);
+        e.send(request);
+    }
+
+    fn event(&self, stage: &str) -> V {
+        let mut event = json!({"event":"botInline","chat":self.chat,"topic":self.topic,
+            "generation":self.generation,"owner":self.owner,"session":self.session,"stage":stage});
+        if matches!(stage, "review" | "results") {
+            event["username"] = json!(self.username);
+            event["bot"] = json!(self.bot);
+            event["target"] = json!(self.target);
+            event["title"] = json!(self.title);
+            event["targetType"] = json!(self.kind);
+            event["query"] = json!(self.query);
+        }
+        event
+    }
+
+    fn finish(&mut self, e: &mut Engine, result: Checked) {
+        self.step = Step::Finished;
+        self.ticket = 0;
+        e.events.retain(|v| v["event"] != "botInline");
+        let mut event = self.event(if result.is_ok() { "sent" } else { "error" });
+        if let Err(message) = result {
+            event["text"] = json!(message);
+        }
+        e.events.push(event);
+    }
+
+    fn search(&mut self, e: &mut Engine) {
+        let offset = self.offsets.last().map(String::as_str).unwrap_or_default();
+        self.request(
+            e,
+            Step::Query,
+            json!({"@type":"getInlineQueryResults","bot_user_id":self.bot,
+            "chat_id":self.target,"query":self.query,"offset":offset,"user_location":null}),
+        );
+    }
+
+    fn results(&mut self, e: &mut Engine, u: &V) -> Checked {
+        let query = n(&u["inline_query_id"]);
+        if ty(u) != "inlineQueryResults" || query == 0 || !u["results"].is_array() {
+            return Err(tr!(
+                "Бот не вернул результаты. Повторите поиск.",
+                "No response from the bot. Try searching again."
+            ));
+        }
+        let remaining = MAX_ITEMS - self.pages.iter().map(Vec::len).sum::<usize>();
+        let mut page = Vec::new();
+        let mut items = Vec::new();
+        for row in array(&u["results"]).iter().take(50) {
+            if page.len() == remaining {
+                break;
+            }
+            let Some(item) = results::parse(row) else {
+                continue;
+            };
+            if page.iter().any(|r: &Selection| r.result == item.id) {
+                continue;
+            }
+            items.push(item.view);
+            page.push(Selection {
+                query,
+                result: item.id,
+                permission: item.permission,
+            });
+        }
+        let next = s(&u["next_offset"]);
+        let more = page.len() < remaining
+            && self.pages.len() + 1 < MAX_PAGES
+            && !next.is_empty()
+            && next.len() <= 64
+            && !self.offsets.iter().any(|prev| prev == next);
+        self.pages.push(page);
+        if more {
+            self.offsets.push(next.to_owned());
+        }
+        let mut ev = self.event("results");
+        ev["page"] = json!(self.pages.len());
+        ev["more"] = json!(more);
+        ev["items"] = V::Array(items);
+        e.events.push(ev);
+        self.step = Step::Results;
+        Ok(())
+    }
+}
+
+impl Engine {
+    pub(super) fn clear_bot_inline(&mut self) {
+        self.bot_inline = None;
+        self.events.retain(|v| v["event"] != "botInline");
+    }
+
+    pub(super) fn guard_bot_inline(&mut self) {
+        let Some(mut flow) = self.bot_inline.take() else {
+            return;
+        };
+        if !flow.active(self) {
+            self.clear_bot_inline();
+        } else if flow.step != Step::Finished {
+            if flow.current(self) {
+                self.bot_inline = Some(flow);
+            } else {
+                self.clear_bot_inline();
+                flow.finish(self, Err(unavailable()));
+            }
+        }
+    }
+
+    pub(super) fn bot_inline_command(&mut self, c: &V) {
+        let cmd = s(&c["cmd"]);
+        if cmd == "botInlinePrepare" {
+            if let Some(mut flow) = Session::new(self, c) {
+                self.clear_bot_inline();
+                if let Err(msg) = flow.start(self, c) {
+                    flow.finish(self, Err(msg));
+                }
+                self.bot_inline = Some(flow);
+            }
+            return;
+        }
+        let Some(mut flow) = self.bot_inline.take_if(|f| c["session"] == f.session) else {
+            return;
+        };
+        if cmd == "botInlineClose" || !flow.active(self) {
+            self.clear_bot_inline();
+            return;
+        }
+        if !flow.current(self) {
+            self.clear_bot_inline();
+            flow.finish(self, Err(unavailable()));
+            return;
+        }
+        match (cmd, flow.step) {
+            ("botInlineSearch", Step::Review) => flow.search(self),
+            ("botInlineMore", Step::Results)
+                if c["page"] == flow.pages.len() && flow.offsets.len() == flow.pages.len() =>
+            {
+                flow.search(self)
+            }
+            ("botInlineSend", Step::Results) => {
+                if let Err(msg) = flow.select(self, c) {
+                    flow.finish(self, Err(msg));
+                }
+            }
+            _ => {}
+        }
+        self.bot_inline = Some(flow);
+    }
+
+    pub(super) fn bot_inline_response(&mut self, u: &V) {
+        let Some(mut flow) = self
+            .bot_inline
+            .take_if(|f| f.ticket != 0 && u["@extra"][1] == f.ticket)
+        else {
+            return;
+        };
+        flow.ticket = 0;
+        if !flow.active(self) {
+            self.clear_bot_inline();
+            return;
+        }
+        let result = if !flow.current(self) {
+            Err(unavailable())
+        } else {
+            match flow.step {
+                Step::Query => flow.results(self, u),
+                Step::Resolve | Step::Source | Step::Bot | Step::Target | Step::Recipient => {
+                    flow.resolve(self, u)
+                }
+                _ => flow.send_response(self, u),
+            }
+        };
+        if let Err(msg) = result {
+            flow.finish(self, Err(msg));
+        }
+        self.bot_inline = Some(flow);
+    }
+}

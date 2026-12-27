@@ -1,0 +1,578 @@
+use super::*;
+
+fn room() -> Engine {
+    let mut e = active();
+    e.me = 18;
+    open(&mut e, 77);
+    e.flush();
+    e.requests.clear();
+    e
+}
+
+fn prepare(e: &Engine) -> V {
+    json!({"cmd":"botInlinePrepare","chat":e.chat,"generation":e.generation,
+        "topic":e.topic_id(),"session":7,"username":"@PicBot","query":"кот"})
+}
+
+#[test]
+fn bot_and_recipient_are_checked_before_disclosing_the_query() {
+    let mut e = room();
+    e.command(&prepare(&e));
+    assert_eq!(e.requests.len(), 1);
+    assert_eq!(ty(&e.requests[0]), "searchPublicChat");
+    assert!(!e.requests[0].to_string().contains("кот"));
+}
+
+fn take(e: &mut Engine, method: &str) -> V {
+    let at = e
+        .requests
+        .iter()
+        .position(|v| v["@extra"][0] == "botInline")
+        .unwrap_or_else(|| panic!("no request {method}"));
+    let req = e.requests.remove(at);
+    assert_eq!(ty(&req), method);
+    assert_eq!(array(&req["@extra"]).len(), 2);
+    assert!(req["@extra"][1].is_u64());
+    if method != "getInlineQueryResults" {
+        assert!(!req.to_string().contains("кот"));
+    }
+    req
+}
+
+fn reply(e: &mut Engine, method: &str, mut value: V) -> V {
+    let req = take(e, method);
+    value["@extra"] = req["@extra"].clone();
+    e.update(&value);
+    req
+}
+
+fn event(e: &mut Engine, stage: &str) -> V {
+    let events = e.flush();
+    let v = events
+        .iter()
+        .find(|v| v["event"] == "botInline")
+        .unwrap_or_else(|| panic!("no event {stage}"));
+    assert_eq!(v["stage"], stage, "{v}");
+    assert_eq!(v["session"], 7);
+    assert_eq!(v["owner"], 18);
+    assert_eq!(v["chat"], e.chat);
+    assert_eq!(v["generation"], e.generation);
+    v.clone()
+}
+
+fn rights() -> V {
+    json!({"can_send_basic_messages":true,"can_send_other_messages":true,"can_send_photos":true})
+}
+fn direct(id: i64) -> V {
+    json!({"@type":"chat","id":id,"type":{"@type":"chatTypePrivate","user_id":id},
+        "title":format!("Чат {id}"),"permissions":rights()})
+}
+fn user(id: i64) -> V {
+    json!({"@type":"user","id":id,"type":{"@type":"userTypeRegular"}})
+}
+fn bot() -> V {
+    json!({"@type":"user","id":91,"usernames":{"active_usernames":["picbot","other"]},
+        "type":{"@type":"userTypeBot","is_inline":true,"need_location":true}})
+}
+fn review(e: &mut Engine) -> V {
+    e.command(&prepare(e));
+    assert_eq!(
+        reply(e, "searchPublicChat", direct(91))["username"],
+        "PicBot"
+    );
+    assert_eq!(reply(e, "getUser", bot())["user_id"], 91);
+    assert_eq!(reply(e, "getChat", direct(77))["chat_id"], 77);
+    assert_eq!(reply(e, "getUser", user(77))["user_id"], 77);
+    event(e, "review")
+}
+fn query(e: &mut Engine) {
+    e.command(&json!({"cmd":"botInlineSearch","session":7}));
+}
+fn page(id: &str, next: &str) -> V {
+    json!({"@type":"inlineQueryResults","inline_query_id":id,"next_offset":next,"results":[
+        {"@type":"inlineQueryResultArticle","id":"server-a","title":"Article","url":"https://private.org/token"},
+        {"@type":"inlineQueryResultPhoto","id":"server-b","title":"Picture","photo":{"minithumbnail":{"data":"AA=="}}}
+    ]})
+}
+fn results(e: &mut Engine) -> V {
+    let origin = review(e);
+    assert_eq!(origin["username"], "picbot");
+    assert_eq!(origin["targetType"], "user");
+    assert_eq!(origin["needsLocation"], true);
+    assert_eq!(origin["title"], "Чат 77");
+    query(e);
+    let req = reply(
+        e,
+        "getInlineQueryResults",
+        page("-9007199254740993", "cursor"),
+    );
+    assert_eq!(req["offset"], "");
+    assert_eq!(req["bot_user_id"], 91);
+    assert_eq!(req["chat_id"], 77);
+    assert_eq!(req["query"], "кот");
+    assert!(req["user_location"].is_null());
+    let ev = event(e, "results");
+    assert_eq!(ev["items"][1]["thumb"], "AA==");
+    for secret in ["server-b", "cursor", "9007199254740993", "private.org"] {
+        assert!(!ev.to_string().contains(secret));
+    }
+    ev
+}
+fn send(e: &mut Engine, index: usize) {
+    e.command(
+        &json!({"cmd":"botInlineSend","session":7,"page":1,"index":index,
+        "query_id":123,"result_id":"fake","target":55,"hide_via_bot":true}),
+    );
+}
+fn permission(e: &mut Engine) {
+    assert_eq!(reply(e, "getUser", bot())["user_id"], 91);
+    assert_eq!(reply(e, "getUser", user(77))["user_id"], 77);
+    let req = reply(
+        e,
+        "canSendMessageToUser",
+        json!({"@type":"canSendMessageToUserResultOk"}),
+    );
+    assert_eq!(req["only_local"], false);
+    assert_eq!(req["user_id"], 77);
+}
+fn no_request(e: &Engine) {
+    assert!(
+        e.requests.iter().all(|v| v["@extra"][0] != "botInline"),
+        "{:?}",
+        e.requests.iter().map(ty).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn pages_keep_their_own_double_precision_unsafe_ids_and_never_resend() {
+    let mut e = room();
+    let first = results(&mut e);
+    assert_eq!(first["more"], true);
+    let more = json!({"cmd":"botInlineMore","session":7,"page":1});
+    e.command(&more);
+    e.command(&more);
+    let req = reply(&mut e, "getInlineQueryResults", page("29", "cursor"));
+    assert_eq!(req["offset"], "cursor");
+    let next = event(&mut e, "results");
+    assert_eq!(next["page"], 2);
+    assert_eq!(next["more"], false);
+    e.command(&more);
+    no_request(&e);
+    send(&mut e, 1);
+    send(&mut e, 0);
+    permission(&mut e);
+    reply(&mut e, "getChat", direct(77));
+    let req = reply(&mut e, "sendInlineQueryResultMessage", msg(77, 202));
+    assert_eq!(req["query_id"], "-9007199254740993");
+    assert_eq!(req["result_id"], "server-b");
+    assert_eq!(req["chat_id"], 77);
+    assert_eq!(req["hide_via_bot"], false);
+    assert!(req["topic_id"].is_null() && req["reply_to"].is_null());
+    assert_eq!(req["options"]["paid_message_star_count"], 0);
+    event(&mut e, "sent");
+    send(&mut e, 1);
+    no_request(&e);
+}
+
+#[test]
+fn no_query_without_exact_bot_name_inline_capability_and_confirmation() {
+    for problem in 0..5 {
+        let mut e = room();
+        e.command(&prepare(&e));
+        reply(&mut e, "searchPublicChat", direct(91));
+        let mut u = bot();
+        match problem {
+            0 => u["id"] = json!(90),
+            1 => u["type"]["is_inline"] = json!(false),
+            2 => u["usernames"]["active_usernames"] = json!(["p1cbot"]),
+            3 => u["type"]["@type"] = json!("userTypeRegular"),
+            _ => u["usernames"]["active_usernames"] = V::Null,
+        }
+        reply(&mut e, "getUser", u);
+        event(&mut e, "error");
+        query(&mut e);
+        no_request(&e);
+    }
+    let mut e = room();
+    review(&mut e);
+    e.command(&json!({"cmd":"botInlineSearch","session":8}));
+    send(&mut e, 1);
+    no_request(&e);
+}
+
+#[test]
+fn invalid_scopes_and_input_never_reach_a_public_search() {
+    for value in [
+        json!({"generation":0}),
+        json!({"session":0}),
+        json!({"topic":999}),
+        json!({"chat":55}),
+        json!({"username":"abc/def"}),
+        json!({"username":"  "}),
+        json!({"query":"x".repeat(257)}),
+        json!({"query":"👩".repeat(129)}),
+        json!({"target":55}),
+        json!({"query":"bad\u{202e}query"}),
+    ] {
+        let mut e = room();
+        let mut cmd = prepare(&e);
+        for (k, v) in value.as_object().unwrap() {
+            cmd[k] = v.clone();
+        }
+        e.command(&cmd);
+        no_request(&e);
+    }
+}
+
+fn switch_source(e: &mut Engine, chosen: bool) -> (V, V) {
+    let mut m = msg(77, 42);
+    m["sender_id"] = json!({"@type":"messageSenderUser","user_id":28});
+    m["via_bot_user_id"] = json!(91);
+    let target = if chosen {
+        json!({"@type":"targetChatChosen","types":{"@type":"targetChatTypes","allow_user_chats":true}})
+    } else {
+        json!({"@type":"targetChatCurrent"})
+    };
+    m["reply_markup"] = json!({"@type":"replyMarkupInlineKeyboard","rows":[[
+        {"text":"Find","type":{"@type":"inlineKeyboardButtonTypeSwitchInline","query":"new","target_chat":target}}
+    ]]});
+    post(e, m.clone());
+    e.flush();
+    e.requests.clear();
+    let button = &e.history.rows[&42]["inlineKeyboard"][0][0];
+    assert_eq!(button["value"], "new");
+    assert_eq!(button["choose"], chosen);
+    let mut c = prepare(e);
+    c.as_object_mut().unwrap().remove("username");
+    c["source"] = json!({"id":42,"row":0,"column":0,"button":button});
+    if chosen {
+        c["target"] = json!(55);
+        c["targetTitle"] = json!("Чат 55");
+    }
+    (c, m)
+}
+
+#[test]
+fn switch_inline_respects_the_message_sender_and_the_chosen_chat_filter() {
+    for recipient in [
+        user(55),
+        json!({"@type":"user","id":55,"type":{"@type":"userTypeBot"}}),
+    ] {
+        let mut e = room();
+        let (cmd, m) = switch_source(&mut e, true);
+        e.command(&cmd);
+        assert_eq!(reply(&mut e, "getMessage", m)["message_id"], 42);
+        assert_eq!(reply(&mut e, "getUser", bot())["user_id"], 91);
+        assert_eq!(reply(&mut e, "getChat", direct(55))["chat_id"], 55);
+        reply(&mut e, "getUser", recipient.clone());
+        if ty(&recipient["type"]) == "userTypeBot" {
+            event(&mut e, "error");
+            query(&mut e);
+            no_request(&e);
+        } else {
+            assert_eq!(event(&mut e, "review")["target"], 55);
+            query(&mut e);
+            assert_eq!(take(&mut e, "getInlineQueryResults")["chat_id"], 55);
+        }
+    }
+}
+
+#[test]
+fn switch_inline_cannot_substitute_target_or_outlive_the_keyboard() {
+    for issue in 0..4 {
+        let mut e = room();
+        let (mut cmd, mut m) = switch_source(&mut e, false);
+        if issue == 0 {
+            cmd["target"] = json!(55);
+        }
+        if issue == 1 {
+            cmd["source"]["button"]["value"] = json!("other");
+        }
+        e.command(&cmd);
+        if issue >= 2 {
+            if issue == 2 {
+                m["reply_markup"] = V::Null;
+            } else {
+                e.history.rows.get_mut(&42).unwrap()["pending"] = json!(true);
+            }
+            reply(&mut e, "getMessage", m);
+        }
+        no_request(&e);
+        assert!(!e.flush().iter().any(|v| v["stage"] == "review"));
+    }
+}
+
+#[test]
+fn cloud_draft_revoked_rights_renames_and_fees_block_sending() {
+    for issue in 0..7 {
+        let mut e = room();
+        results(&mut e);
+        send(&mut e, 1);
+        if issue == 0 {
+            let mut u = bot();
+            u["usernames"]["active_usernames"] = json!(["new_name"]);
+            reply(&mut e, "getUser", u);
+        } else if issue == 1 {
+            reply(&mut e, "getUser", bot());
+            reply(&mut e, "getUser", user(77));
+            reply(
+                &mut e,
+                "canSendMessageToUser",
+                json!({"@type":"canSendMessageToUserResultUserHasPaidMessages","outgoing_paid_message_star_count":4}),
+            );
+        } else {
+            permission(&mut e);
+            let mut chat = direct(77);
+            match issue {
+                2 => {
+                    chat["draft_message"] =
+                        json!({"@type":"draftMessage","input_message_text":{"text":"hidden draft"}})
+                }
+                3 => chat["permissions"]["can_send_photos"] = json!(false),
+                4 => chat["permissions"]["can_send_other_messages"] = json!(false),
+                5 => chat["title"] = json!("renamed"),
+                _ => chat["message_sender_id"] = json!({"@type":"messageSenderChat","chat_id":41}),
+            }
+            reply(&mut e, "getChat", chat);
+        }
+        let failure = event(&mut e, "error");
+        assert!(!s(&failure["text"]).is_empty());
+        assert!(!failure.to_string().contains("hidden draft"));
+        no_request(&e);
+    }
+}
+
+#[test]
+fn changing_context_or_cancelling_drops_stale_queries() {
+    for change in 0..6 {
+        let mut e = room();
+        review(&mut e);
+        query(&mut e);
+        let mut response = page("8", "");
+        response["@extra"] = take(&mut e, "getInlineQueryResults")["@extra"].clone();
+        match change {
+            0 => e.command(&json!({"cmd":"botInlineClose","session":7})),
+            1 => {
+                e.me += 1;
+            }
+            2 => {
+                open(&mut e, 55);
+            }
+            3 => {
+                e.command(&json!({"cmd":"foreground","active":false}));
+                e.foreground = true;
+            }
+            4 => {
+                e.chats.get_mut(&77).unwrap()["secret"] = json!(77);
+            }
+            _ => {
+                e.command(&prepare(&e));
+                take(&mut e, "searchPublicChat");
+            }
+        }
+        e.update(&response);
+        assert!(!e
+            .flush()
+            .iter()
+            .any(|v| v["event"] == "botInline" && v["stage"] == "results"));
+        send(&mut e, 0);
+        no_request(&e);
+    }
+}
+
+#[test]
+fn pending_results_report_delivery_once_even_when_updates_arrive_first() {
+    for early in [true, false] {
+        for ok in [true, false] {
+            let mut e = room();
+            results(&mut e);
+            send(&mut e, 0);
+            permission(&mut e);
+            reply(&mut e, "getChat", direct(77));
+            let update = json!({"@type":if ok {"updateMessageSendSucceeded"}else{"updateMessageSendFailed"},
+                "old_message_id":441,"message":msg(77,222)});
+            let mut pending = msg(77, 441);
+            pending["sending_state"] = json!({"@type":"messageSendingStatePending"});
+            if early {
+                e.update(&update);
+            }
+            reply(&mut e, "sendInlineQueryResultMessage", pending);
+            if !early {
+                assert!(!e.flush().iter().any(|v| v["event"] == "botInline"));
+                send(&mut e, 1);
+                no_request(&e);
+                e.update(&update);
+            }
+            event(&mut e, if ok { "sent" } else { "error" });
+            e.update(&update);
+            assert!(!e.flush().iter().any(|v| v["event"] == "botInline"));
+            no_request(&e);
+        }
+    }
+}
+
+fn forum() -> Engine {
+    let mut e = active();
+    e.me = 18;
+    let row = e.chats.get_mut(&77).unwrap();
+    row["user"] = json!(0);
+    row["supergroup"] = json!(42);
+    let lookup = open(&mut e, 77);
+    e.update(&json!({"@type":"supergroup","id":42,"is_forum":true,"@extra":lookup}));
+    let list = e.requests.last().unwrap()["@extra"].clone();
+    e.update(&json!({"@type":"forumTopics","topics":[{"info":{"forum_topic_id":2,"name":"Topic"}}],"@extra":list}));
+    e.open_topic(2);
+    assert_eq!(e.topic_id(), 2);
+    e.flush();
+    e.requests.clear();
+    e
+}
+
+fn group_chat() -> V {
+    json!({"@type":"chat","id":77,"type":{"@type":"chatTypeSupergroup","supergroup_id":42,"is_channel":false},
+        "view_as_topics":true,"title":"Чат 77","permissions":rights()})
+}
+
+fn send_to_topic(e: &mut Engine) {
+    e.command(&prepare(e));
+    reply(e, "searchPublicChat", direct(91));
+    reply(e, "getUser", bot());
+    reply(e, "getChat", group_chat());
+    let review = event(e, "review");
+    assert_eq!(review["targetType"], "group");
+    assert_eq!(review["topic"], 2);
+    query(e);
+    reply(e, "getInlineQueryResults", page("12", ""));
+    event(e, "results");
+    send(e, 1);
+    reply(e, "getUser", bot());
+}
+
+#[test]
+fn forum_sends_require_membership_current_rights_and_an_open_topic_without_a_draft() {
+    for issue in 0..8 {
+        let mut e = forum();
+        send_to_topic(&mut e);
+        let mut group = json!({"@type":"supergroup","id":42,"is_channel":false,"is_forum":true,"status":{"@type":"chatMemberStatusMember"}});
+        match issue {
+            0 => group["status"]["@type"] = json!("chatMemberStatusLeft"),
+            1 => {
+                group["status"] = json!({"@type":"chatMemberStatusRestricted","is_member":true,"permissions":{"can_send_basic_messages":true,"can_send_other_messages":true,"can_send_photos":false}})
+            }
+            2 => group["paid_message_star_count"] = json!(7),
+            3 => group["is_direct_messages_group"] = json!(true),
+            _ => {}
+        }
+        reply(&mut e, "getSupergroup", group);
+        if issue >= 4 {
+            reply(&mut e, "getChat", group_chat());
+            let mut t = json!({"@type":"forumTopic","info":{"chat_id":77,"forum_topic_id":2}});
+            match issue {
+                4 => t["info"]["is_closed"] = json!(true),
+                5 => t["draft_message"] = json!({"@type":"draftMessage"}),
+                6 => t["info"]["forum_topic_id"] = json!(1),
+                _ => {}
+            }
+            let req = reply(&mut e, "getForumTopic", t);
+            assert_eq!(req["forum_topic_id"], 2);
+        }
+        if issue == 7 {
+            let req = take(&mut e, "sendInlineQueryResultMessage");
+            assert_eq!(
+                req["topic_id"],
+                json!({"@type":"messageTopicForum","forum_topic_id":2})
+            );
+        } else {
+            event(&mut e, "error");
+        }
+        no_request(&e);
+    }
+}
+
+#[test]
+fn final_checks_never_override_a_newer_draft_or_permission_change() {
+    for update in [
+        json!({"@type":"updateChatDraftMessage","chat_id":77,"draft_message":{"@type":"draftMessage"}}),
+        json!({"@type":"updateChatPermissions","chat_id":77,"permissions":{"can_send_basic_messages":true,"can_send_other_messages":false}}),
+        json!({"@type":"updateChatPermissions","chat_id":77,"permissions":{"can_send_basic_messages":true,"can_send_other_messages":true,"can_send_photos":false}}),
+    ] {
+        let mut e = room();
+        results(&mut e);
+        send(&mut e, 1);
+        permission(&mut e);
+        let req = take(&mut e, "getChat");
+        e.update(&update);
+        let mut stale = direct(77);
+        stale["@extra"] = req["@extra"].clone();
+        e.update(&stale);
+        no_request(&e);
+        event(&mut e, "error");
+    }
+}
+
+#[test]
+fn an_admin_demotion_or_topic_closure_while_waiting_for_a_topic_cancels_the_send() {
+    for change in [
+        json!({"@type":"updateSupergroup","supergroup":{"id":42,"is_channel":false,"is_forum":true,"status":{"@type":"chatMemberStatusBanned"}}}),
+        json!({"@type":"updateForumTopicInfo","info":{"chat_id":77,"forum_topic_id":2,"is_closed":true}}),
+        json!({"@type":"updateChatPermissions","chat_id":77,"permissions":{"can_send_basic_messages":true,"can_send_other_messages":false}}),
+    ] {
+        let mut e = forum();
+        send_to_topic(&mut e);
+        reply(
+            &mut e,
+            "getSupergroup",
+            json!({"@type":"supergroup","id":42,"is_channel":false,"is_forum":true,"status":{"@type":"chatMemberStatusMember"}}),
+        );
+        reply(&mut e, "getChat", group_chat());
+        let ticket = take(&mut e, "getForumTopic")["@extra"].clone();
+        e.update(&change);
+        e.update(
+            &json!({"@type":"forumTopic","info":{"chat_id":77,"forum_topic_id":2},"@extra":ticket}),
+        );
+        no_request(&e);
+    }
+}
+
+#[test]
+fn a_new_username_or_recipient_cannot_inherit_consent() {
+    for change in [
+        json!({"@type":"updateUser","user":{"@type":"user","id":91,"usernames":{"active_usernames":["changed"]},"type":{"@type":"userTypeBot","is_inline":true}}}),
+        json!({"@type":"updateChatTitle","chat_id":77,"title":"Other"}),
+    ] {
+        let mut e = room();
+        review(&mut e);
+        e.update(&change);
+        query(&mut e);
+        no_request(&e);
+        event(&mut e, "error");
+    }
+}
+
+#[test]
+fn choose_a_different_destination_from_a_read_only_chat_but_never_a_protected_button() {
+    for protected in [false, true] {
+        let mut e = room();
+        let (cmd, m) = switch_source(&mut e, true);
+        let row = e.chats.get_mut(&77).unwrap();
+        row["write"] = json!(false);
+        row["channel"] = json!(true);
+        row["protected"] = json!(protected);
+        e.command(&cmd);
+        if !protected {
+            reply(&mut e, "getMessage", m);
+            reply(&mut e, "getUser", bot());
+            reply(&mut e, "getChat", direct(55));
+            reply(&mut e, "getUser", user(55));
+            assert_eq!(event(&mut e, "review")["target"], 55);
+        }
+        no_request(&e);
+        let mut current = cmd.clone();
+        current["target"] = json!(77);
+        current["targetTitle"] = json!("Чат 77");
+        e.command(&current);
+        no_request(&e);
+        e.command(&prepare(&e));
+        no_request(&e);
+    }
+}

@@ -606,6 +606,12 @@ pub fn bot_https_host(url: &str) -> Option<String> {
 
 // Preserve only bounded inline keyboard data. Callback data is kept as TDLib's
 // base64 string and must be selected from the current row, never from the UI.
+pub fn inline_query_text(value: &str) -> bool {
+    value.len() <= 512 && value.chars().count() <= 256
+        && !value.chars().any(|c| c.is_control() || matches!(c,
+            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+}
+
 pub fn inline_keyboard(markup: &V) -> V {
     if ty(markup) != "replyMarkupInlineKeyboard" {
         return json!([]);
@@ -623,6 +629,9 @@ pub fn inline_keyboard(markup: &V) -> V {
                     let key = match ty(kind) {
                         "inlineKeyboardButtonTypeCallback" => "data",
                         "inlineKeyboardButtonTypeUrl" => "url",
+                        "inlineKeyboardButtonTypeSwitchInline" if kind["query"].as_str().is_some_and(inline_query_text)
+                            && (ty(&kind["target_chat"])=="targetChatCurrent" ||
+                                 (ty(&kind["target_chat"])=="targetChatChosen" && kind["target_chat"]["types"].is_object())) => "query",
                         "inlineKeyboardButtonTypeLoginUrl"
                             if kind["id"]
                                 .as_i64()
@@ -642,6 +651,17 @@ pub fn inline_keyboard(markup: &V) -> V {
                         "type":clip(ty(kind),64),"value":value});
                     if ty(kind) == "inlineKeyboardButtonTypeLoginUrl" && value.is_some() {
                         view["buttonId"] = kind["id"].clone();
+                    }
+                    if ty(kind) == "inlineKeyboardButtonTypeSwitchInline" && value.is_some() {
+                        let chosen = ty(&kind["target_chat"]) == "targetChatChosen";
+                        view["choose"] = json!(chosen);
+                        if chosen {
+                            let allowed=&kind["target_chat"]["types"];
+                            view["types"]=json!({"allowUserChats":allowed["allow_user_chats"]==true,
+                                "allowBotChats":allowed["allow_bot_chats"]==true,
+                                "allowGroupChats":allowed["allow_group_chats"]==true,
+                                "allowChannelChats":allowed["allow_channel_chats"]==true});
+                        }
                     }
                     view
                 })

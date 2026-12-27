@@ -311,6 +311,7 @@ public class MainActivity extends Activity implements Native.Listener {
         calls.foreground(this,false);
         loginResumed=false;
         botLogin.close();
+        if(conversation!=null)conversation.closeInline();
         attachments.textResumed(false);
         if(viewer!=null)viewer.cancelCheck();
         if(conversation!=null){
@@ -723,6 +724,7 @@ public class MainActivity extends Activity implements Native.Listener {
     boolean markdown(){return client.prefs.getBoolean("markdown",true);}
     void comments(long chat,long post){
         if(!started || conversation==null || conversation.id!=chat)return;
+        conversation.closeInline();
         closeComments();
         comments=new Comments(this,chat,post);
     }
@@ -736,6 +738,7 @@ public class MainActivity extends Activity implements Native.Listener {
 
     void profile(JSONObject chat){
         if(!started)return;
+        if(conversation!=null)conversation.closeInline();
         closeProfile();
         profile=new Profile(this,chat);
     }
@@ -1349,6 +1352,7 @@ public class MainActivity extends Activity implements Native.Listener {
         if("failure".equals(e.optString("event")) || "initFailed".equals(e.optString("event")) ||
                 ("auth".equals(e.optString("event")) &&
                 !"Ready".equals(e.optString("stage")))){
+            if(conversation!=null)conversation.closeInline();
             botLogin.accountChanged();
             cache.close();
             downloads.account(0);
@@ -1373,7 +1377,10 @@ public class MainActivity extends Activity implements Native.Listener {
             case "error": endDownload();notice(e.optString("text"));break;
             case "notice":notice(e.optString("text"));break;
             case "me":
-                if(currentUser!=e.optLong("id")){botLogin.accountChanged();closeAccountSettings();}
+                if(currentUser!=e.optLong("id")){
+                    if(conversation!=null)conversation.closeInline();
+                    botLogin.accountChanged();closeAccountSettings();
+                }
                 currentName=e.optString("name");
                 currentUser=e.optLong("id");
                 promptSecondary();
@@ -1420,7 +1427,7 @@ public class MainActivity extends Activity implements Native.Listener {
                 conversation.render(e);
                 refreshChatPane();
                 break;
-            case "roomData":case "secretMedia":case "chatSearch":case "sharedMedia":case "selectionResult":case "selectionDeleteChoices":
+            case "botInline":case "roomData":case "secretMedia":case "chatSearch":case "sharedMedia":case "selectionResult":case "selectionDeleteChoices":
             case "sent":case "stickerSent":case "typing":case "stickers":case "copied":case "forwardChoices":case "forwardResult":
             case "reactionChoices":case "reactionPeople":case "deleteChoices":case "stickerSets":case "stickerCatalog":
             case "emojiSets":case "emojiSet":case "scheduledList":case "scheduledCancelResult":case "scheduledMoveResult":

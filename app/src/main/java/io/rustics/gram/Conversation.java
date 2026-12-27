@@ -30,6 +30,7 @@ final class Conversation {
     private final ImageButton botToggle, formatButton;
     private final BotReplyKeyboard botKeyboard;
     private final BotShare botShare;
+    private final InlineSearch inlineSearch;
     private boolean chatBot;
     private final ScheduledMessages scheduled;
     private ChatSearch search;
@@ -94,6 +95,7 @@ final class Conversation {
     Conversation(MainActivity host,LinearLayout page,JSONObject chat) {
         this.host=host;
         botShare=new BotShare(host,this);
+        inlineSearch=new InlineSearch(host,this);
         chatBot=chat.optBoolean("bot");
         this.page=page;
         ui=host.ui;
@@ -164,15 +166,24 @@ final class Conversation {
         rows.chatId=id;
         LinearLayout footer=ui.col();
         selection=new MessageSelection(host,this,rows,page,bar,footer);
-        rows.openInline=(mid,row,column,button)->{
-            if(host.showsConversation(this)){
+        rows.openInline=new InlineButtons.Press(){
+          @Override public boolean switchInline(boolean choose){
+              return !secret && !protectedContent && (choose || !composeHidden());
+          }
+          @Override public void button(long mid,int row,int column,JSONObject button){
+            if(host.showsConversation(Conversation.this)){
                 long gen=generation;
+                if(InlineButtons.switchInline(button)){
+                    inlineSearch.fromButton(mid,row,column,button);
+                    return;
+                }
                 if(!host.botLogin.pressed(list,rows,()->generation==gen && !secret,
                         id,0,gen,mid,row,column,button))return;
                 host.cmd("inlineButton","chat",id,"id",mid,
                         "loginAttempt",host.botLogin.attempt(),
                         "generation",generation,"row",row,"column",column,"button",button);
             }
+          }
         };
         if(!secret)rows.openReactions=this::chooseReaction;
         if(channel)rows.openComments=post->host.comments(id,post);
@@ -326,6 +337,7 @@ final class Conversation {
         SCHEDULED(R.string.ui_scheduled_messages),
         START_SECRET(R.string.ui_start_secret_chat),
         SEARCH(R.string.ui_search_chat),
+        BOT_SEARCH(R.string.bot_inline_title),
         ALERTS(R.string.chat_alerts_title),
         TRANSFERS(R.string.transfers_title),
         SHARED_MEDIA(R.string.ui_shared_media),
@@ -378,13 +390,22 @@ final class Conversation {
     }
 
     private void chatMenu(){
-        Action[] actions=user>0?new Action[]{Action.SCHEDULED,Action.START_SECRET,Action.SEARCH,Action.SHARED_MEDIA,Action.PINNED_MESSAGES,Action.ALERTS,Action.TRANSFERS}
-            :new Action[]{Action.SCHEDULED,Action.SEARCH,Action.SHARED_MEDIA,Action.PINNED_MESSAGES,Action.ALERTS,Action.TRANSFERS};
+        ArrayList<Action> entries=new ArrayList<>();
+        entries.add(Action.SCHEDULED);
+        if(user>0)entries.add(Action.START_SECRET);
+        entries.add(Action.SEARCH);
+        if(inlineReady(null))entries.add(Action.BOT_SEARCH);
+        entries.add(Action.SHARED_MEDIA);
+        entries.add(Action.PINNED_MESSAGES);
+        entries.add(Action.ALERTS);
+        entries.add(Action.TRANSFERS);
+        Action[] actions=entries.toArray(new Action[0]);
         Dialogs.alert(host).setItems(titles(actions),(dialog,index)->{
             if(!host.showsConversation(this))return;
             switch(actions[index]){
                 case SCHEDULED:scheduled.open(generation);break;
                 case SEARCH:openChatSearch();break;
+                case BOT_SEARCH:inlineSearch.open();break;
                 case ALERTS:host.chatAlerts.show(this);break;
                 case TRANSFERS:host.transfers.show();break;
                 case SHARED_MEDIA:openSharedMedia(false);break;
@@ -811,6 +832,16 @@ final class Conversation {
 
     long shareBotId(){return user;}
     void botShareEvent(JSONObject event){botShare.receive(event);}
+    boolean inlineReady(JSONObject origin){
+        JSONObject button=origin==null?null:origin.optJSONObject("button");
+        boolean choose=button!=null && button.optBoolean("choose");
+        return host.botLoginScreen(false) && !secret && (choose || !composeHidden()) && !selection.active()
+            && pending==null && uncertain==null && editId==0 && replyId==0
+            && owner==host.currentUser && owner>0 && host.connectionScope(roomSlot,roomEpoch);
+    }
+    String inlineDraft(){return draft.getText().toString();}
+    boolean inlineSourceCurrent(JSONObject source){return !protectedContent && InlineButtons.currentSwitch(rows,source);}
+    void closeInline(){inlineSearch.close();}
     private void toggleBotKeyboard(){
         if(botKeyboard.getVisibility()==View.VISIBLE){
             showBotKeyboard=botKeyboard.persistent();
@@ -1034,6 +1065,7 @@ final class Conversation {
     }
 
     void pause(){
+        inlineSearch.close();
         host.botLogin.close();
         botShare.close();
         rows.scrolling(false);
@@ -1296,6 +1328,7 @@ final class Conversation {
         host.checkMedia(this);
         host.attachments.documentChanged(this);
         selection.render(generation,chat);
+        inlineSearch.validate();
         int focus=focusId>0?rows.index(focusId):-1;
         int found=rows.index(anchor);
         if(focus>=0 && focusId==requestedPosition && !e.optBoolean("unreadFocus")){
@@ -1319,6 +1352,7 @@ final class Conversation {
 
     void event(JSONObject e){
         switch(e.optString("event")){
+            case "botInline":inlineSearch.event(e);break;
             case "roomData":roomData(e);break;
             case "secretMedia":if(secretViewer!=null)secretViewer.event(e);break;
             case "stickerCatalog":if(stickerCatalog!=null)stickerCatalog.event(e);break;

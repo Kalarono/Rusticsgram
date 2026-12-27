@@ -650,6 +650,10 @@ impl Engine {
             self.forum_response(u);
             return;
         }
+        if tag == "botInline" {
+            self.bot_inline_response(u);
+            return;
+        }
         if tag == "botLogin" {
             self.bot_login_response(u);
             return;
@@ -1328,6 +1332,7 @@ impl Engine {
         let kind = ty(u);
         self.picture_update(u);
         self.reply_keyboard_update(u);
+        self.bot_inline_update(u);
         self.update_quick_actions(u);
         self.comment_update(u);
         self.saved_update(u);
@@ -1790,6 +1795,7 @@ impl Engine {
         self.expire_quick_reactions();
         self.guard_clipboard();
         self.guard_bot_login();
+        self.guard_bot_inline();
         self.guard_quick_actions();
         if self.idle_requested
             && !self.foreground

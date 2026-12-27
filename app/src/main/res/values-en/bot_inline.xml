@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="bot_inline_title">Search via bot</string>
+    <string name="bot_inline_username">Bot username (@name)</string>
+    <string name="bot_inline_query">Search query</string>
+    <string name="bot_inline_check">Check bot</string>
+    <string name="bot_inline_search">Search</string>
+    <string name="bot_inline_review">Send query to bot?</string>
+    <string name="bot_inline_account">Account</string>
+    <string name="bot_inline_bot">Bot</string>
+    <string name="bot_inline_target">Destination</string>
+    <string name="bot_inline_type">Chat type</string>
+    <string name="bot_inline_direct">Private chat</string>
+    <string name="bot_inline_group">Group</string>
+    <string name="bot_inline_channel">Channel</string>
+    <string name="bot_inline_chat">Chat</string>
+    <string name="bot_inline_disclosure">The bot will receive your query and provide the results.</string>
+    <string name="bot_inline_location">The bot may use location. Results may be unavailable without it.</string>
+    <string name="bot_inline_loading">Waiting for the bot…</string>
+    <string name="bot_inline_timeout">The request timed out.</string>
+    <string name="bot_inline_results">Bot results</string>
+    <string name="bot_inline_more">More</string>
+    <string name="bot_inline_empty">The bot returned no results.</string>
+    <string name="bot_inline_sendTitle">Send result?</string>
+    <string name="bot_inline_sendDisclosure">The bot determines the message content. Telegram will show which bot you used.</string>
+    <string name="bot_inline_result">Result</string>
+    <string name="bot_inline_sent">Result sent.</string>
+    <string name="bot_inline_invalid">Check the bot username and query. The query must contain at most 256 characters and 512 bytes, without control characters.</string>
+    <string name="bot_inline_choose">Choose destination</string>
+    <string name="bot_inline_error">The request could not be completed.</string>
+    <string name="bot_inline_type_disclosure">It will also see the chat type. Your location stays private.</string>
+    <string name="bot_inline_send_timeout">Sending timed out. Check the chat before trying again.</string>
+    <string name="bot_inline_no_description">No description</string>
+    <string name="bot_inline_self">Saved Messages</string>
+    <string name="bot_inline_bot_chat">Bot chat</string>
+    <string name="bot_inline_checking">Checking the bot and recipient…</string>
+    <string name="bot_inline_delivery">Waiting for delivery confirmation. The message may still be delivered if you close this window.</string>
+</resources>

@@ -1,0 +1,334 @@
+use super::*;
+
+pub(super) fn forbidden() -> &'static str {
+    tr!(
+        "Проверьте права на отправку. Платные сообщения не поддерживаются.",
+        "Check your sending permissions. Paid messages are not supported."
+    )
+}
+
+fn draft() -> &'static str {
+    tr!(
+        "В чате есть облачный черновик. Завершите его и повторите поиск.",
+        "There is a cloud draft in this chat. Finish it before searching again."
+    )
+}
+
+fn failed() -> &'static str {
+    tr!(
+        "Результат не отправлен. Проверьте чат перед повтором.",
+        "Could not confirm delivery. Check the chat before retrying."
+    )
+}
+
+impl Session {
+    pub(super) fn select(&mut self, e: &mut Engine, c: &V) -> Checked {
+        let item = c["page"]
+            .as_u64()
+            .and_then(|i| i.checked_sub(1))
+            .and_then(|i| usize::try_from(i).ok())
+            .and_then(|i| self.pages.get_mut(i))
+            .and_then(|p| {
+                c["index"]
+                    .as_u64()
+                    .and_then(|i| usize::try_from(i).ok())
+                    .filter(|&i| i < p.len())
+                    .map(|i| p.swap_remove(i))
+            })
+            .ok_or_else(unavailable)?;
+        self.selection = Some(item);
+        self.pages.clear();
+        self.offsets.clear();
+        self.fetch_source(e);
+        Ok(())
+    }
+
+    pub(super) fn destination_topic(&self) -> i64 {
+        if self.chat == self.target {
+            self.topic
+        } else {
+            0
+        }
+    }
+
+    pub(super) fn check_permission(&mut self, e: &mut Engine) {
+        if self.group > 0 {
+            self.request(
+                e,
+                Step::Group,
+                json!({"@type":"getSupergroup","supergroup_id":self.group}),
+            );
+        } else if self.group < 0 {
+            self.request(
+                e,
+                Step::Group,
+                json!({"@type":"getBasicGroup","basic_group_id":-self.group}),
+            );
+        } else if self.target == self.owner {
+            self.last_check(e);
+        } else {
+            self.fetch_recipient(e);
+        }
+    }
+
+    fn last_check(&mut self, e: &mut Engine) {
+        self.request(
+            e,
+            Step::FinalChat,
+            json!({"@type":"getChat","chat_id":self.target}),
+        );
+    }
+
+    fn permits(&self, p: &V) -> bool {
+        p["can_send_basic_messages"] == true
+            && p["can_send_other_messages"] == true
+            && self
+                .selection
+                .as_ref()
+                .is_some_and(|item| item.permission.is_none_or(|key| p[key] == true))
+    }
+
+    // An unsolicited update can supersede an earlier getChat/getUser reply
+    // while Android is showing a result or TDLib is checking the destination.
+    fn apply_change(&mut self, u: &V) -> Checked {
+        let target = n(&u["chat_id"]) == self.target;
+        let user = &u["user"];
+        let info = &u["info"];
+        if ty(u) == "updateChatTitle" && target && clip(s(&u["title"]), 128) != self.title {
+            return Err(unavailable());
+        }
+        if ty(u) == "updateUser"
+            && self.bot != 0
+            && n(&user["id"]) == self.bot
+            && !self.username.is_empty()
+        {
+            self.identify_bot(user)?;
+        }
+        if self.selection.is_none() {
+            return Ok(());
+        }
+        match ty(u) {
+            "updateChatPermissions"
+                if target && !self.elevated && !self.permits(&u["permissions"]) =>
+            {
+                Err(forbidden())
+            }
+            "updateChatDraftMessage" | "updateForumTopic"
+                if target
+                    && (ty(u) == "updateChatDraftMessage"
+                        || n(&u["forum_topic_id"]) == self.destination_topic())
+                    && !u["draft_message"].is_null() =>
+            {
+                Err(draft())
+            }
+            "updateChatMessageSender" if target => Err(unavailable()),
+            "updateUser"
+                if n(&user["id"]) == self.target
+                    && self.target != self.owner
+                    && (n(&user["paid_message_star_count"]) != 0
+                        || !matches!(
+                            (self.kind, ty(&user["type"])),
+                            ("user", "userTypeRegular") | ("bot", "userTypeBot")
+                        )) =>
+            {
+                Err(forbidden())
+            }
+            "updateForumTopicInfo"
+                if self.destination_topic() != 0
+                    && n(&info["chat_id"]) == self.target
+                    && n(&info["forum_topic_id"]) == self.destination_topic()
+                    && (info["is_closed"] == true || info["is_hidden"] == true) =>
+            {
+                Err(forbidden())
+            }
+            "updateBasicGroup" | "updateSupergroup" if self.group != 0 => {
+                let g = if self.group > 0 {
+                    &u["supergroup"]
+                } else {
+                    &u["basic_group"]
+                };
+                if n(&g["id"]) == self.group.abs() {
+                    let was_admin = self.elevated;
+                    self.elevated = false;
+                    self.membership(g)?;
+                    if was_admin && !self.elevated {
+                        return Err(forbidden());
+                    }
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn membership(&mut self, u: &V) -> Checked {
+        self.elevated = false;
+        let channel = self.kind == "channel";
+        if self.group > 0 {
+            if ty(u) != "supergroup"
+                || n(&u["id"]) != self.group
+                || u["is_channel"] != channel
+                || u["is_direct_messages_group"] == true
+                || n(&u["paid_message_star_count"]) != 0
+                || (u["is_forum"] == true) != (self.destination_topic() != 0)
+            {
+                return Err(forbidden());
+            }
+        } else if ty(u) != "basicGroup"
+            || n(&u["id"]) != -self.group
+            || u["is_active"] != true
+            || n(&u["upgraded_to_supergroup_id"]) != 0
+        {
+            return Err(forbidden());
+        }
+        let status = &u["status"];
+        match ty(status) {
+            "chatMemberStatusCreator" if status["is_member"] == true => self.elevated = true,
+            "chatMemberStatusAdministrator"
+                if !channel || status["rights"]["can_post_messages"] == true =>
+            {
+                self.elevated = true
+            }
+            "chatMemberStatusMember" if !channel && u["is_broadcast_group"] != true => {}
+            "chatMemberStatusRestricted"
+                if !channel
+                    && u["is_broadcast_group"] != true
+                    && status["is_member"] == true
+                    && self.permits(&status["permissions"]) => {}
+            _ => return Err(forbidden()),
+        }
+        Ok(())
+    }
+
+    fn chat_check(&mut self, e: &mut Engine, u: &V) -> Checked {
+        let kind = &u["type"];
+        if !self.target_chat(u)
+            || !match ty(kind) {
+                "chatTypePrivate" => self.group == 0 && n(&kind["user_id"]) == self.target,
+                "chatTypeBasicGroup" => self.group < 0 && n(&kind["basic_group_id"]) == -self.group,
+                "chatTypeSupergroup" => {
+                    self.group > 0
+                        && n(&kind["supergroup_id"]) == self.group
+                        && kind["is_channel"] == (self.kind == "channel")
+                }
+                _ => false,
+            }
+        {
+            return Err(unavailable());
+        }
+        if !self.elevated && !self.permits(&u["permissions"]) {
+            return Err(forbidden());
+        }
+        // sendInlineQueryResultMessage clears the destination draft unconditionally.
+        if !u["draft_message"].is_null() {
+            return Err(draft());
+        }
+        let topic = self.destination_topic();
+        if topic != 0 {
+            self.request(
+                e,
+                Step::Topic,
+                json!({"@type":"getForumTopic","chat_id":self.target,"forum_topic_id":topic}),
+            );
+            return Ok(());
+        }
+        self.send(e)
+    }
+
+    fn send(&mut self, e: &mut Engine) -> Checked {
+        let item = self.selection.as_ref().ok_or_else(unavailable)?;
+        let topic = if self.destination_topic() != 0 {
+            e.topic_key()
+        } else {
+            V::Null
+        };
+        self.request(e,Step::Send,json!({"@type":"sendInlineQueryResultMessage","chat_id":self.target,
+            "topic_id":topic,"reply_to":null,"options":{"@type":"messageSendOptions","paid_message_star_count":0},
+            "query_id":item.query.to_string(),"result_id":item.result,"hide_via_bot":false}));
+        Ok(())
+    }
+
+    pub(super) fn send_response(&mut self, e: &mut Engine, u: &V) -> Checked {
+        match self.step {
+            Step::Permission if ty(u) == "canSendMessageToUserResultOk" => self.last_check(e),
+            Step::Group => {
+                self.membership(u)?;
+                self.last_check(e);
+            }
+            Step::FinalChat => return self.chat_check(e, u),
+            Step::Topic => {
+                let info = &u["info"];
+                if ty(u) != "forumTopic"
+                    || n(&info["chat_id"]) != self.target
+                    || n(&info["forum_topic_id"]) != self.destination_topic()
+                    || info["is_closed"] == true
+                    || info["is_hidden"] == true
+                {
+                    return Err(forbidden());
+                }
+                if !u["draft_message"].is_null() {
+                    return Err(draft());
+                }
+                return self.send(e);
+            }
+            Step::Send => {
+                if ty(u) != "message" || n(&u["chat_id"]) != self.target || n(&u["id"]) == 0 {
+                    return Err(failed());
+                }
+                if u["sending_state"].is_null() {
+                    self.finish(e, Ok(()));
+                } else if ty(&u["sending_state"]) == "messageSendingStatePending" {
+                    self.pending = n(&u["id"]);
+                    self.step = Step::Delivery;
+                    if let Some(ok) = self.early.remove(&self.pending) {
+                        self.finish(e, if ok { Ok(()) } else { Err(failed()) });
+                    }
+                } else {
+                    return Err(failed());
+                }
+            }
+            _ => return Err(forbidden()),
+        }
+        Ok(())
+    }
+}
+
+impl Engine {
+    pub(in crate::engine) fn bot_inline_update(&mut self, u: &V) {
+        let Some(mut f) = self.bot_inline.take() else {
+            return;
+        };
+        let m = &u["message"];
+        let old = n(&u["old_message_id"]);
+        match ty(u) {
+            "updateMessageSendSucceeded" | "updateMessageSendFailed"
+                if ty(m) == "message" && n(&m["chat_id"]) == f.target && old != 0 =>
+            {
+                let ok = ty(u) == "updateMessageSendSucceeded";
+                if f.step == Step::Delivery && f.pending == old {
+                    f.finish(self, if ok { Ok(()) } else { Err(failed()) });
+                } else if f.step == Step::Send && f.early.len() < 32 {
+                    f.early.insert(old, ok);
+                }
+            }
+            "updateDeleteMessages" if n(&u["chat_id"]) == f.target && u["from_cache"] != true => {
+                for id in array(&u["message_ids"]).iter().map(n).filter(|v| *v != 0) {
+                    if f.step == Step::Delivery && f.pending == id {
+                        f.finish(self, Err(failed()));
+                        break;
+                    }
+                    if f.step == Step::Send && f.early.len() < 32 {
+                        f.early.entry(id).or_insert(false);
+                    }
+                }
+            }
+            _ if !matches!(f.step, Step::Send | Step::Delivery | Step::Finished) => {
+                if let Err(message) = f.apply_change(u) {
+                    f.finish(self, Err(message));
+                }
+            }
+            _ => {}
+        }
+        self.bot_inline = Some(f);
+    }
+}

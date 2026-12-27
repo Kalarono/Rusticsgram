@@ -3,6 +3,7 @@ use serde_json::{json, Value as V};
 use std::collections::HashMap;
 pub(crate) mod albums;
 mod auto_download;
+mod bot_inline;
 mod cache;
 pub(crate) mod cards;
 mod chat_alerts;
@@ -133,6 +134,8 @@ pub struct Engine {
     inline_pending: Option<inline::Pending>,
     inline_copy_pending: Option<inline::Pending>,
     bot_login: Option<inline::Login>,
+    bot_inline: Option<bot_inline::Session>,
+    bot_inline_serial: u64,
     inline_serial: u64,
     reply_keyboard: Option<reply_keyboard::ReplyKeyboard>,
     reply_serial: u64,
@@ -469,6 +472,7 @@ impl Engine {
         self.inline_pending = None;
         self.inline_copy_pending = None;
         self.clear_bot_login();
+        self.clear_bot_inline();
         self.reply_keyboard = None;
         self.clear_bot_share();
         self.reply_serial += 1;
@@ -851,6 +855,10 @@ impl Engine {
         let id = n(&c["id"]);
         let value = s(&c["value"]);
         let cmd = s(&c["cmd"]);
+        if cmd.starts_with("botInline") {
+            self.bot_inline_command(c);
+            return;
+        }
         if cmd == "saved" {
             self.saved_command(c);
             return;
@@ -951,6 +959,7 @@ impl Engine {
                 if !self.foreground {
                     self.inline_copy_pending = None;
                     self.clear_bot_login();
+                    self.clear_bot_inline();
                     self.clear_bot_share();
                     self.cancel_emoji_motion(None);
                     self.close_proxies();

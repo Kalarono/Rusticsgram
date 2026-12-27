@@ -534,6 +534,7 @@ fn add(e: &mut Engine, id: i64, order: i64) {
     );
 }
 mod auto_download;
+mod bot_inline;
 mod bot_login;
 mod cache;
 mod document_viewer;
