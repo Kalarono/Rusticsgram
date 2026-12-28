@@ -193,6 +193,33 @@ public class UnreadNavigationTest {
         ShadowLooper.idleMainLooper();
     }
 
+    @Test public void dateHeadersSeparateYearsAndLocalMidnightOnRecycledRows(){
+        Ui.Rows rows=new Ui(host).new Rows(true);
+        java.util.Calendar date=java.util.Calendar.getInstance();
+        date.clear();
+        date.set(2019,java.util.Calendar.DECEMBER,31,23,59,58);
+        long first=date.getTimeInMillis()/1000;
+        date.add(java.util.Calendar.YEAR,1);
+        long second=date.getTimeInMillis()/1000;
+        rows.set(new JSONArray()
+                .put(obj("id",1,"date",first,"text","a"))
+                .put(obj("id",2,"date",second,"text","b"))
+                .put(obj("id",3,"date",second+1,"text","c"))
+                .put(obj("id",4,"date",second+2,"text","d")));
+        ListView parent=new ListView(host);
+        View row=rows.getView(0,null,parent);
+        TextView chip=ReflectionHelpers.getField(row.getTag(),"dateChip");
+        assertTrue(chip.getText().toString().contains("2019"));
+        rows.getView(1,row,parent);
+        assertEquals(View.VISIBLE,chip.getVisibility());
+        assertTrue(chip.getText().toString().contains("2020"));
+        rows.getView(2,row,parent);
+        assertEquals(View.GONE,chip.getVisibility());
+        rows.getView(3,row,parent);
+        assertEquals(View.VISIBLE,chip.getVisibility());
+        assertTrue(chip.getText().toString().contains("2021"));
+    }
+
     @Test public void firstUnreadGetsOneMarkerAndOnlyVisibleMessagesAreSeen() throws Exception {
         JSONObject event=history(42,7,30,true,111);
         host.onEvent(event);

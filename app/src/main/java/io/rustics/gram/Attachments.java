@@ -22,6 +22,8 @@ import org.json.JSONObject;
 import static io.rustics.gram.Ui.*;
 
 /** A selection belongs to one screen and account. A picker result never sends anything. */
+// Media3 transformer jobs are confined to the attachment and encoder layer.
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 final class Attachments {
     private static final int PHOTO=101, FILE=102, STORY=103, SAVE=104, VIDEO=105, CAMERA=106, STORY_VIDEO=107;
     private final MainActivity host;

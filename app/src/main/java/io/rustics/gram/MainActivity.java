@@ -400,6 +400,8 @@ public class MainActivity extends Activity implements Native.Listener {
         endDownload();
         wantStories=false;
     }
+    // Legacy dispatch only. API 33+ registers the same back() with OnBackInvokedDispatcher in onCreate.
+    @android.annotation.SuppressLint("GestureBackNavigation")
     @Override public void onBackPressed(){back();}
     void back(){
         if(deviceLock.locked()){moveTaskToBack(true);return;}

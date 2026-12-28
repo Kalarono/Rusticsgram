@@ -14,13 +14,14 @@ import android.os.Handler;
 import android.os.Looper;
 import org.json.JSONObject;
 
+@android.annotation.SuppressLint("AppCompatCustomView") // AppTheme uses the platform Material theme.
 final class Portrait extends TextView {
     private static final Handler main=new Handler(Looper.getMainLooper());
     private static final WeakHashMap<Portrait,Boolean> views=new WeakHashMap<>();
     private static final HashSet<String> pending=new HashSet<>();
     private static final HashMap<String,Long> failed=new HashMap<>();
     private static boolean moving;
-    private static long epoch;
+    private static volatile long epoch;
     private static final int[][] PAIRS={
         {0xff36b5a1,0xff00726e},{0xfff49a67,0xffce514c},{0xff65aafa,0xff2961bc},
         {0xffbc92f8,0xff7048bd},{0xffee8eab,0xffc44272},{0xff7abc67,0xff31806a},
@@ -31,7 +32,8 @@ final class Portrait extends TextView {
     private final GradientDrawable bg=new GradientDrawable();
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final Rect rect=new Rect();
-    private String key="";
+    private volatile String key="";
+    private long boundEpoch;
     private long chatId,fileId;
     private boolean retried;
     private final MainActivity host;
@@ -96,12 +98,15 @@ final class Portrait extends TextView {
                 return;
             }
         }
-        if(data.equals(key))return;
+        if(data.equals(key) && boundEpoch==epoch)return;
+        long generation=epoch;
+        boundEpoch=generation;
         key=data;
         bitmap=data.isEmpty()?null:images.get(data);
         invalidate();
         if(data.isEmpty() || data.length()>16384 || bitmap!=null)return;
         Media.DECODER.execute(()->{
+            if(generation!=epoch || !key.equals(data))return;
             Bitmap result=images.get(data);
             if(result==null)try{
                 byte[] raw=Base64.decode(data,Base64.DEFAULT);
@@ -110,11 +115,24 @@ final class Portrait extends TextView {
                 BitmapFactory.decodeByteArray(raw,0,raw.length,opts);
                 if(opts.outWidth<1 || opts.outHeight<1 || opts.outWidth>160 || opts.outHeight>160)return;
                 result=BitmapFactory.decodeByteArray(raw,0,raw.length);
-                if(result!=null)images.put(data,result);
             }catch(RuntimeException invalid){return;}
             Bitmap loaded=result;
-            post(()->{if(key.equals(data)){bitmap=loaded;invalidate();}});
+            if(loaded==null)return;
+            // Commit on the same thread as reset(). A late decoder must not refill
+            // the previous account's cache or keep callbacks on a detached row.
+            main.post(()->{
+                if(generation!=epoch || !key.equals(data))return;
+                images.put(data,loaded);
+                bitmap=loaded;
+                invalidate();
+            });
         });
+    }
+    void clearThumbnail(){
+        if(!photo || key.isEmpty())return;
+        key="";
+        bitmap=null;
+        invalidate();
     }
     private void request(){
         if(photo || fileId<=0 || bitmap!=null || !isAttachedToWindow() || moving)return;

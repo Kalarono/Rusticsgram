@@ -64,7 +64,7 @@ final class MiniPage implements BotMini.Page {
         view.setSaveFromParentEnabled(false);
         if(android.os.Build.VERSION.SDK_INT>=26)
             view.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-        if(android.os.Build.VERSION.SDK_INT>=29)
+        if(android.os.Build.VERSION.SDK_INT>=30)
             view.setImportantForContentCapture(android.view.View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
     }
 
@@ -238,6 +238,7 @@ final class MiniPage implements BotMini.Page {
         @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail detail){
             fail();return true;
         }
+        @androidx.annotation.RequiresApi(27)
         @Override public void onSafeBrowsingHit(WebView v,WebResourceRequest request,int threat,SafeBrowsingResponse callback){
             callback.backToSafety(false);
             if(request.isForMainFrame())fail();

@@ -96,7 +96,12 @@ public final class GroupCallService extends Service {
             stopSelf(startId);
             return START_NOT_STICKY;
         }
-        if (intent == null || intent.getLongExtra("token", -1) != state.token) return START_NOT_STICKY;
+        if (intent == null) return START_NOT_STICKY;
+        if (intent.getLongExtra("token", -1) != state.token) {
+            // A delayed startup for a replaced owner must still bring the current call foreground.
+            if (intent.getAction() == null) update(state);
+            return START_NOT_STICKY;
+        }
         if (END.equals(intent.getAction())) {
             if (!state.endDelivered) {
                 state.endDelivered = true;

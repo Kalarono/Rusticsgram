@@ -156,6 +156,7 @@ final class CallRoutes {
         return true;
     }
 
+    @androidx.annotation.RequiresApi(31)
     private List<AudioDeviceInfo> available() {
         try {
             return audio.getAvailableCommunicationDevices();

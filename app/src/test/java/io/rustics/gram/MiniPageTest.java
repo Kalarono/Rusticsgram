@@ -119,6 +119,9 @@ public class MiniPageTest {
         assertEquals(WebSettings.LOAD_NO_CACHE,settings.getCacheMode());
         assertFalse(view.isSaveEnabled());
         assertFalse(view.isSaveFromParentEnabled());
+        if(android.os.Build.VERSION.SDK_INT>=30)
+            assertEquals(android.view.View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS,
+                    view.getImportantForContentCapture());
         view.destroy();
     }
 }

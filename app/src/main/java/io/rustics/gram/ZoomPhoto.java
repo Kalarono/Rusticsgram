@@ -15,6 +15,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.ImageView;
 
 /** Zooms the displayed drawable without decoding or copying the underlying image. */
+@android.annotation.SuppressLint("AppCompatCustomView") // Platform Material theme, no AppCompat drawable tint.
 final class ZoomPhoto extends ImageView {
     private static final float MIN_ZOOM = 1f;
     private static final float MAX_ZOOM = 4f;

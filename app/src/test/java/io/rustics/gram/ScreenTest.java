@@ -103,6 +103,38 @@ public class ScreenTest {
         assertEquals("Л",view.getText().toString());
         assertNull(ReflectionHelpers.getField(view,"bitmap"));
     }
+    @Test public void lateThumbnailCannotRefillCacheAfterAccountReset() throws Exception {
+        Portrait view=new Portrait(activity.ui,true);
+        android.graphics.Bitmap image=android.graphics.Bitmap.createBitmap(8,8,android.graphics.Bitmap.Config.ARGB_8888);
+        java.io.ByteArrayOutputStream data=new java.io.ByteArrayOutputStream();
+        assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,data));
+        String thumb=android.util.Base64.encodeToString(data.toByteArray(),android.util.Base64.NO_WRAP);
+        JSONObject item=obj("id",1,"thumb",thumb);
+        android.util.LruCache<String,android.graphics.Bitmap> cache=ReflectionHelpers.getStaticField(Portrait.class,"images");
+        Portrait.reset();
+        java.util.concurrent.CountDownLatch release=new java.util.concurrent.CountDownLatch(1);
+        Media.DECODER.execute(()->{
+            try{release.await(5,java.util.concurrent.TimeUnit.SECONDS);}
+            catch(InterruptedException e){Thread.currentThread().interrupt();}
+        });
+        try{
+            view.bind(item);
+            Portrait.reset();
+        }finally{release.countDown();}
+        Media.DECODER.submit(()->{}).get(5,java.util.concurrent.TimeUnit.SECONDS);
+        ShadowLooper.idleMainLooper();
+        assertNull(cache.get(thumb));
+        assertNull(ReflectionHelpers.getField(view,"bitmap"));
+        view.bind(item);
+        Media.DECODER.submit(()->{}).get(5,java.util.concurrent.TimeUnit.SECONDS);
+        ShadowLooper.idleMainLooper();
+        assertNotNull(cache.get(thumb));
+        assertNotNull(ReflectionHelpers.getField(view,"bitmap"));
+        view.clearThumbnail();
+        assertNull(ReflectionHelpers.getField(view,"bitmap"));
+        assertEquals("",ReflectionHelpers.getField(view,"key"));
+    }
+
     @Test public void partialInboxDoesNotClaimEverythingIsRead(){
         activity.onEvent(obj("event","auth","stage","Ready"));
         JSONArray chats=new JSONArray().put(obj("id",9,"title","Никита","unread",0));

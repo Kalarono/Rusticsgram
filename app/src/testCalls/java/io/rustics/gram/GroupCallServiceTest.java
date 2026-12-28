@@ -174,7 +174,7 @@ public class GroupCallServiceTest {
         }
     }
 
-    @Test public void replacementIgnoresDelayedStartAndOldFinish(){
+    @Test public void delayedReplacementStartBringsCurrentOwnerForeground(){
         Application app=app();
         Owner first=new Owner(), second=new Owner();
         GroupCallService service=Robolectric.buildService(GroupCallService.class).create().get();
@@ -186,7 +186,7 @@ public class GroupCallServiceTest {
             Intent latest=next(app);
             GroupCallService.finish(app,first);
             service.onStartCommand(old,0,1);
-            assertEquals(0,ready[0]);
+            assertEquals(1,ready[0]);
             service.onStartCommand(latest,0,2);
             assertEquals(1,ready[0]);
             assertEquals(0,first.failures);

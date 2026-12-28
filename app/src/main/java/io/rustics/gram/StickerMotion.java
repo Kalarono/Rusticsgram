@@ -92,7 +92,7 @@ final class StickerMotion extends FrameLayout {
         image.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         animation = new LottieDrawable();
         animation.setComposition(composition);
-        animation.setRepeatMode(ValueAnimator.RESTART);
+        animation.setRepeatMode(LottieDrawable.RESTART);
         animation.setRepeatCount(ValueAnimator.INFINITE);
         image.setImageDrawable(animation);
         addView(image, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));

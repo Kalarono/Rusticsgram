@@ -160,6 +160,24 @@ class Ui {
         private final SimpleDateFormat hour = new SimpleDateFormat("HH:mm",Texts.locale());
         private final SimpleDateFormat day = new SimpleDateFormat("dd.MM",Texts.locale());
         private final SimpleDateFormat dayLabel = new SimpleDateFormat("d MMMM",Texts.locale());
+        private final SimpleDateFormat datedLabel = new SimpleDateFormat("d MMMM yyyy",Texts.locale());
+        private final java.util.TimeZone zone = hour.getTimeZone();
+
+        // Compare local calendar days without formatting two strings for every row.
+        // Look up each offset separately so DST transitions keep the correct midnight.
+        private long localDay(long millis){
+            long local=millis+zone.getOffset(millis);
+            return local>=0?local/86400000L:(local+1)/86400000L-1;
+        }
+        private String dateLabel(Date date){
+            long now=System.currentTimeMillis();
+            if(localDay(date.getTime())==localDay(now))return Texts.get(R.string.ui_today);
+            java.util.Calendar calendar=dayLabel.getCalendar();
+            calendar.setTimeInMillis(now);
+            int year=calendar.get(java.util.Calendar.YEAR);
+            calendar.setTime(date);
+            return (year==calendar.get(java.util.Calendar.YEAR)?dayLabel:datedLabel).format(date);
+        }
         private final Runnable ready;
         long readOutbox, unreadStart;
         private long focusedId;
@@ -385,11 +403,11 @@ class Ui {
             Holder(){
                 outer.setTag(this);
                 title=text("",messages?13:17,messages?accent:ink,true);
-                line(title);
-                if(largeChatText){
-                    title.setSingleLine(false);
+                if(messages || largeChatText){
+                    // A forwarded message has separate sender and source lines at every width.
+                    title.setEllipsize(TextUtils.TruncateAt.END);
                     title.setMaxLines(3);
-                }
+                }else line(title);
                 messageSize=messages?AppSettings.messageSize(ctx):15;
                 preview=text("",messageSize,messages?ink:muted,false);
                 time=text("",12,muted,false);
@@ -486,13 +504,7 @@ class Ui {
                 }
             }
             private void sizeMessageContent(int available){
-                boolean wasCompact=compact;
                 compact=available<=dp(400) || ctx.getResources().getConfiguration().fontScale>=1.3f;
-                if(wasCompact!=compact){
-                    title.setSingleLine(!compact);
-                    title.setMaxLines(compact?3:1);
-                    title.setEllipsize(TextUtils.TruncateAt.END);
-                }
                 int room=Math.max(1,available-dp(20)-dp(24));
                 int width=Math.min(dp(430),Math.min(room,compact?room:Math.round(available*.74f)));
                 if(preview.getMaxWidth()!=width){
@@ -516,9 +528,11 @@ class Ui {
                 }
             }
             private void bindSegments(JSONObject item,boolean visible,int color){
-                richViews.clear();
-                richSegments.removeAllViews();
-                ArrayList<int[]> quotes=visible?RichText.expandableQuotes(item):new ArrayList<>();
+                if(richSegments.getChildCount()!=0){
+                    richViews.clear();
+                    richSegments.removeAllViews();
+                }
+                java.util.List<int[]> quotes=visible?RichText.expandableQuotes(item):java.util.Collections.emptyList();
                 richSegments.setVisibility(quotes.isEmpty()?View.GONE:View.VISIBLE);
                 if(quotes.isEmpty())return;
                 preview.setVisibility(View.GONE);
@@ -566,6 +580,7 @@ class Ui {
                 part.toggle=toggle;
                 return toggle;
             }
+            @android.annotation.SuppressLint("AppCompatCustomView") // Match the native message text under AppTheme.
             private final class QuotePart extends TextView {
                 TextView toggle;
                 QuotePart(int color){
@@ -638,7 +653,8 @@ class Ui {
                 h.boundId=id;
                 boolean mine=item.optBoolean("out");
                 JSONObject previous=pos>0?getItem(pos-1):null;
-                boolean newDay=millis>0 && (previous==null || !day.format(date).equals(day.format(new Date(previous.optLong("date")*1000))));
+                long previousMillis=previous==null?0:previous.optLong("date")*1000;
+                boolean newDay=millis>0 && (previousMillis<=0 || localDay(millis)!=localDay(previousMillis));
                 boolean firstUnread=id>0 && id==unreadStart;
                 boolean grouped=!newDay && !firstUnread && previous!=null && !previous.optBoolean("ad") &&
                     mine==previous.optBoolean("out") && item.optString("sender").equals(previous.optString("sender")) &&
@@ -646,7 +662,7 @@ class Ui {
                 h.outer.setPadding(dp(10),dp(grouped?1:6),dp(10),dp(1));
                 h.dateChip.setVisibility(newDay || firstUnread?View.VISIBLE:View.GONE);
                 if(newDay || firstUnread){
-                    String dayText=newDay?(android.text.format.DateUtils.isToday(millis)?Texts.get(R.string.ui_today):dayLabel.format(date)):"";
+                    String dayText=newDay?dateLabel(date):"";
                     h.dateChip.setText(firstUnread?(newDay?dayText+" · ":"")+Texts.get(R.string.ui_unread_2):dayText);
                 }
                 h.outer.setGravity((mine?Gravity.END:Gravity.START)|Gravity.CENTER_VERTICAL);
@@ -718,6 +734,7 @@ class Ui {
                 h.sizeThumbnail(h.preview.getMaxWidth());
                 h.portrait.setVisibility(photo?View.VISIBLE:View.GONE);
                 if(photo)h.portrait.bind(item);
+                else h.portrait.clearThumbnail();
                 h.preview.setTextColor(item.optJSONObject("media")!=null ? accent : ink);
                 h.preview.setVisibility(stickerPreview==null?View.VISIBLE:View.GONE);
                 h.preview.setTextSize(largeEmoji?(emojiCount==1?54:emojiCount==2?42:34):h.messageSize);
@@ -749,7 +766,8 @@ class Ui {
                 boolean read=mine && !item.optBoolean("pending") && !item.optBoolean("failed")
                         && id>0 && readOutbox>=id;
                 String check=mine && !item.optBoolean("pending") && !item.optBoolean("failed")?(read?"  ✓✓":"  ✓"):"";
-                h.time.setText((checked?"☑ ":"")+(item.optBoolean("pinned")?"📌 ":"")+state+hour.format(date)+check);
+                String clock=hour.format(date);
+                h.time.setText((checked?"☑ ":"")+(item.optBoolean("pinned")?"📌 ":"")+state+clock+check);
                 ArrayList<String> status=new ArrayList<>();
                 if(checked)status.add(Texts.get(R.string.ui_selected_3));
                 if(item.optBoolean("pinned"))status.add(Texts.get(R.string.ui_pinned_message));
@@ -762,7 +780,7 @@ class Ui {
                 else if(item.optBoolean("pending"))status.add(Texts.get(R.string.ui_sending_2));
                 else if(mine)status.add(read?Texts.get(R.string.ui_read):Texts.get(R.string.ui_sent));
                 if(item.optBoolean("edited"))status.add(Texts.get(R.string.ui_edited_2));
-                if(millis>0)status.add(Texts.get(R.string.ui_time)+hour.format(date));
+                if(millis>0)status.add(Texts.get(R.string.ui_time)+clock);
                 h.time.setContentDescription(TextUtils.join(", ",status));
                 boolean canDiscuss=!choosing && openComments!=null && !item.isNull("comments");
                 h.commentLink.setVisibility(canDiscuss?View.VISIBLE:View.GONE);
@@ -794,7 +812,7 @@ class Ui {
                 if(pinned)label="📌  "+label;
                 h.title.setText(item.optBoolean("bot")?label+Texts.get(R.string.ui_bot_2):label);
                 h.preview.setText(body.isEmpty()?Texts.get(R.string.ui_no_messages_2):body);
-                h.time.setText(millis==0?"":android.text.format.DateUtils.isToday(millis)?hour.format(date):day.format(date));
+                h.time.setText(millis==0?"":localDay(millis)==localDay(System.currentTimeMillis())?hour.format(date):day.format(date));
                 int unread=item.optInt("unread");
                 h.time.setTextColor(unread>0?accent:muted);
                 h.count.setVisibility(unread>0?View.VISIBLE:h.largeChatText?View.GONE:View.INVISIBLE);

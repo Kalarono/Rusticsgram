@@ -227,6 +227,7 @@ final class GifViewer extends FrameLayout {
     }
 
     @SuppressWarnings("deprecation")
+    @android.annotation.SuppressLint("AppCompatCustomView") // Platform ImageDecoder drawable on API 28+.
     private void showImage(Object decoded) {
         if (decoded instanceof Movie) {
             movieView = new MovieView((Movie) decoded);

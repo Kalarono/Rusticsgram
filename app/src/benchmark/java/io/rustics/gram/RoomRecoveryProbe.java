@@ -38,6 +38,9 @@ final class RoomRecoveryProbe {
             try{
                 Vault vault=new Vault(host,host.getSharedPreferences("offline-benchmark",Context.MODE_PRIVATE));
                 store=new RoomStore(host,vault,host.client.slot(),host.client.epoch());
+                // Reset only the synthetic room fixture on a fresh run. The second
+                // process must read the exact pending sends left by the first one.
+                if(!restart)store.event(obj("event","auth","stage","WaitPhoneNumber"));
                 store.event(auth);
                 store.event(me);
                 host.main.post(()->{

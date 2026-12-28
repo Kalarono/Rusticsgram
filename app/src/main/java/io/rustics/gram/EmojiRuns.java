@@ -96,6 +96,7 @@ final class EmojiRuns {
                 ((cp>=0x2194 && cp<=0x2B55) || cp==0xA9 || cp==0xAE || cp==0x203C || cp==0x2049));
     }
 
+    @androidx.annotation.RequiresApi(24)
     private static final class IcuEmoji {
         static boolean hasProperty(int cp,boolean explicit){
             return android.icu.lang.UCharacter.hasBinaryProperty(cp,explicit

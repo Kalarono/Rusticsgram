@@ -10,6 +10,7 @@ import java.util.HashSet;
 import java.util.WeakHashMap;
 
 /** Only reaction labels animate. A recycled row must release its share of the frame budget. */
+@android.annotation.SuppressLint("AppCompatCustomView") // Platform Material text and custom reaction spans.
 final class ReactionText extends TextView {
     private static final int LIMIT=4;
     private static final WeakHashMap<ReactionText,Boolean> views=new WeakHashMap<>();

@@ -282,11 +282,11 @@ final class RichText {
         }
     }
 
-    static ArrayList<int[]> expandableQuotes(JSONObject item){
+    static java.util.List<int[]> expandableQuotes(JSONObject item){
+        JSONArray entities=item.optJSONArray("entities");
+        if(entities==null || entities.length()==0)return Collections.emptyList();
         ArrayList<int[]> ranges=new ArrayList<>();
         String text=item.optString("text","");
-        JSONArray entities=item.optJSONArray("entities");
-        if(entities==null)return ranges;
         for(int i=0;i<entities.length();i++){
             JSONObject entity=entities.optJSONObject(i);
             JSONObject type=entity==null?null:entity.optJSONObject("type");
@@ -298,6 +298,7 @@ final class RichText {
                     (end<text.length() && Character.isLowSurrogate(text.charAt(end))))continue;
             ranges.add(new int[]{start,end});
         }
+        if(ranges.size()<2)return ranges;
         Collections.sort(ranges,(a,b)->Integer.compare(a[0],b[0]));
         ArrayList<int[]> merged=new ArrayList<>();
         for(int[] range:ranges){

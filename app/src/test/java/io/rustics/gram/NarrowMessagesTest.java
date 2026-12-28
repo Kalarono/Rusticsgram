@@ -270,6 +270,9 @@ public class NarrowMessagesTest {
         assertNotNull(heading);
         assertTrue(heading.getLayout().getLineCount()>=2);
         assertEquals("Александра Ковалевская\n".length(),heading.getLayout().getLineEnd(0));
+        measure(row,640);
+        assertTrue(heading.getLayout().getLineCount()>=2);
+        assertEquals("Александра Ковалевская\n".length(),heading.getLayout().getLineEnd(0));
     }
 
     @Test public void inlineKeyboardReflowsAndKeepsOriginalButtonActions() throws Exception {
