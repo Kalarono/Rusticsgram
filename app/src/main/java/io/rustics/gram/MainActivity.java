@@ -31,6 +31,7 @@ public class MainActivity extends Activity implements Native.Listener {
     final SettingsTransfer transfer=new SettingsTransfer(this);
     final CrashReport crashReport=new CrashReport(this);
     final Devices devices=new Devices(this);
+    final Wallet wallet=new Wallet(this);
     final Privacy privacy=new Privacy(this);
     final OwnProfile ownProfile=new OwnProfile(this);
     final Saved saved=new Saved(this);
@@ -79,7 +80,7 @@ public class MainActivity extends Activity implements Native.Listener {
     private boolean openNotificationSettings;
     private Conversation microphoneRoom;
     private int microphoneSlot, microphoneEpoch, microphoneRequest=-1;
-    private static int nextMediaCode;
+    private static int nextMediaCode,nextProjection;
     private long callTarget, microphoneGeneration;
     private boolean videoTarget;
     private AlertDialog downloading;
@@ -308,12 +309,15 @@ public class MainActivity extends Activity implements Native.Listener {
         if(!DeviceLock.enabled(this))super.onRestoreInstanceState(state);
     }
     @Override protected void onPause(){
+        wallet.close();
         calls.foreground(this,false);
         loginResumed=false;
         botLogin.close();
+        if(conversation!=null)conversation.closeInline();
         attachments.textResumed(false);
         if(viewer!=null)viewer.cancelCheck();
         if(conversation!=null){
+            conversation.closePaidReaction();
             conversation.closeSecret();
             conversation.saveDraft();
         }
@@ -470,6 +474,7 @@ public class MainActivity extends Activity implements Native.Listener {
     }
 
     private void reset(String name,boolean secure){
+        wallet.close();
         botLogin.close();
         closeChatPane();
         microphoneRoom=null;
@@ -723,6 +728,7 @@ public class MainActivity extends Activity implements Native.Listener {
     boolean markdown(){return client.prefs.getBoolean("markdown",true);}
     void comments(long chat,long post){
         if(!started || conversation==null || conversation.id!=chat)return;
+        conversation.closeInline();
         closeComments();
         comments=new Comments(this,chat,post);
     }
@@ -736,6 +742,7 @@ public class MainActivity extends Activity implements Native.Listener {
 
     void profile(JSONObject chat){
         if(!started)return;
+        if(conversation!=null)conversation.closeInline();
         closeProfile();
         profile=new Profile(this,chat);
     }
@@ -813,6 +820,13 @@ public class MainActivity extends Activity implements Native.Listener {
     }
     boolean connectionScope(int slot,int epoch){
         return started && !isFinishing() && client!=null && client.currentConnection(slot,epoch);
+    }
+
+    boolean walletScreen(int slot,int epoch,long owner){
+        return owner>0 && currentUser==owner && connectionScope(slot,epoch) && loginResumed
+                && !isDestroyed() && deviceLock!=null && !deviceLock.locked()
+                && screen.equals("list") && conversation==null && forum==null && profile==null
+                && comments==null && community==null && globalSearch==null;
     }
     void proxy(){diagnostics.editProxy();}
     private void inbox(){
@@ -1125,6 +1139,8 @@ public class MainActivity extends Activity implements Native.Listener {
     // Permission results can outlive a screen, chat or incoming call. Use a
     // separate range from the contact and location pickers on this Activity.
     static int mediaPermissionCode(){return 0x4000+(nextMediaCode++ & 0x3fff);}
+    // Activity results use a separate range. AlbumPicker uses 0x5xxx, AttachmentQuality uses 0x6a00.
+    static int projectionCode(){return 0x8000+(nextProjection++ & 0x3fff);}
 
     void microphone(long user){
         microphone(user,false);
@@ -1206,6 +1222,15 @@ public class MainActivity extends Activity implements Native.Listener {
         return started && !isFinishing() && !isDestroyed() && conversation==room;
     }
 
+    BotMini.Page miniPage(){return new MiniPage(this);}
+
+    boolean groupCallScreen(long owner,long chat,long generation){
+        return currentUser==owner && conversation!=null && conversation.id==chat
+                && conversation.attachmentGeneration()==generation && conversation.attachmentTopic()==0
+                && showsConversation(conversation) && screen.equals("room") && !deviceLock.locked()
+                && profile==null && comments==null && community==null && !voice.recording();
+    }
+
     boolean botShareScreen(Conversation room){
         return showsConversation(room) && screen.equals("room") && !deviceLock.locked()
             && profile==null && comments==null && community==null
@@ -1227,6 +1252,11 @@ public class MainActivity extends Activity implements Native.Listener {
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
         if(deviceLock.result(requestCode,resultCode))return;
+        // A projection grant goes only to the requesting call, never to the deferred picker queue.
+        if(requestCode>=0x8000 && requestCode<0xc000){
+            calls.groupResult(this,requestCode,resultCode,data);
+            return;
+        }
         if(deviceLock.locked()){
             protectedResults.add(()->activityResult(requestCode,resultCode,data));
             return;
@@ -1349,6 +1379,8 @@ public class MainActivity extends Activity implements Native.Listener {
         if("failure".equals(e.optString("event")) || "initFailed".equals(e.optString("event")) ||
                 ("auth".equals(e.optString("event")) &&
                 !"Ready".equals(e.optString("stage")))){
+            wallet.close();
+            if(conversation!=null)conversation.closeInline();
             botLogin.accountChanged();
             cache.close();
             downloads.account(0);
@@ -1373,7 +1405,11 @@ public class MainActivity extends Activity implements Native.Listener {
             case "error": endDownload();notice(e.optString("text"));break;
             case "notice":notice(e.optString("text"));break;
             case "me":
-                if(currentUser!=e.optLong("id")){botLogin.accountChanged();closeAccountSettings();}
+                if(currentUser!=e.optLong("id")){
+                    wallet.close();
+                    if(conversation!=null)conversation.closeInline();
+                    botLogin.accountChanged();closeAccountSettings();
+                }
                 currentName=e.optString("name");
                 currentUser=e.optLong("id");
                 promptSecondary();
@@ -1385,6 +1421,7 @@ public class MainActivity extends Activity implements Native.Listener {
                 incomingShares.account(e.optLong("id"),currentName);
                 break;
             case "devices":devices.event(e);break;
+            case "wallet":wallet.event(e);break;
             case "saved":saved.event(e);break;
             case "messageLink":messageLinks.event(e);break;
             case "chatAlerts":chatAlerts.event(e);break;
@@ -1420,9 +1457,9 @@ public class MainActivity extends Activity implements Native.Listener {
                 conversation.render(e);
                 refreshChatPane();
                 break;
-            case "roomData":case "secretMedia":case "chatSearch":case "sharedMedia":case "selectionResult":case "selectionDeleteChoices":
+            case "botMini":case "botInline":case "roomData":case "secretMedia":case "chatSearch":case "sharedMedia":case "selectionResult":case "selectionDeleteChoices":
             case "sent":case "stickerSent":case "typing":case "stickers":case "copied":case "forwardChoices":case "forwardResult":
-            case "reactionChoices":case "reactionPeople":case "deleteChoices":case "stickerSets":case "stickerCatalog":
+            case "paidReaction":case "reactionChoices":case "reactionPeople":case "deleteChoices":case "stickerSets":case "stickerCatalog":
             case "emojiSets":case "emojiSet":case "scheduledList":case "scheduledCancelResult":case "scheduledMoveResult":
             case "scheduledUploadResult":
                 if(conversation!=null && conversation.id==e.optLong("chat"))conversation.event(e);

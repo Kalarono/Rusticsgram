@@ -30,7 +30,9 @@ final class Conversation {
     private final ImageButton botToggle, formatButton;
     private final BotReplyKeyboard botKeyboard;
     private final BotShare botShare;
-    private boolean chatBot;
+    private final BotMini mini;
+    private final InlineSearch inlineSearch;
+    private boolean chatBot,botMiniMenu;
     private final ScheduledMessages scheduled;
     private ChatSearch search;
     private SharedMedia sharedMedia;
@@ -61,12 +63,15 @@ final class Conversation {
     private boolean secretReady;
     private SecretMedia secretViewer;
     private final boolean channel;
-    private final boolean linkableChat;
+    private boolean inlinePost;
+    private String inlineChatTitle="";
+    private final boolean linkableChat, groupChat;
     private final HashSet<Long> adViews = new HashSet<>();
     private boolean typing, detached, protectedContent;
     // TDLib can finish after the user has opened another topic of the same chat.
     // The main thread assigns each submission a process-wide ID, including retries.
     private static long nextSendToken;
+    private PaidReaction paidReaction;
     private long typedAt, generation, replyId, token, reactionToken, deleteToken, actionToken;
     private static long nextReplyToken;
     private long replyToken;
@@ -94,6 +99,8 @@ final class Conversation {
     Conversation(MainActivity host,LinearLayout page,JSONObject chat) {
         this.host=host;
         botShare=new BotShare(host,this);
+        mini=new BotMini(host,this);
+        inlineSearch=new InlineSearch(host,this);
         chatBot=chat.optBoolean("bot");
         this.page=page;
         ui=host.ui;
@@ -102,6 +109,8 @@ final class Conversation {
         secret=chat.optInt("secret")!=0;
         channel=chat.optBoolean("channel");
         linkableChat=!secret && (channel || chat.optLong("supergroup")!=0);
+        groupChat=!secret && id<0 && !chat.optBoolean("direct")
+                && (chat.optLong("basicGroup")>0 || chat.optLong("supergroup")>0);
         scheduled=new ScheduledMessages(host,this);
         LinearLayout bar=ui.row();
         ui.pad(bar,4,4);
@@ -164,15 +173,29 @@ final class Conversation {
         rows.chatId=id;
         LinearLayout footer=ui.col();
         selection=new MessageSelection(host,this,rows,page,bar,footer);
-        rows.openInline=(mid,row,column,button)->{
-            if(host.showsConversation(this)){
+        rows.openInline=new InlineButtons.Press(){
+          @Override public boolean miniApp(){return chatBot && !secret && user==id && topic==0;}
+          @Override public boolean switchInline(boolean choose){
+              return !secret && !protectedContent && (choose || canUseInline());
+          }
+          @Override public void button(long mid,int row,int column,JSONObject button){
+            if(host.showsConversation(Conversation.this)){
                 long gen=generation;
+                if(BotMini.inline(button)){
+                    mini.press("inline",mid,0,row,column,button);
+                    return;
+                }
+                if(InlineButtons.switchInline(button)){
+                    inlineSearch.fromButton(mid,row,column,button);
+                    return;
+                }
                 if(!host.botLogin.pressed(list,rows,()->generation==gen && !secret,
                         id,0,gen,mid,row,column,button))return;
                 host.cmd("inlineButton","chat",id,"id",mid,
                         "loginAttempt",host.botLogin.attempt(),
                         "generation",generation,"row",row,"column",column,"button",button);
             }
+          }
         };
         if(!secret)rows.openReactions=this::chooseReaction;
         if(channel)rows.openComments=post->host.comments(id,post);
@@ -326,6 +349,10 @@ final class Conversation {
         SCHEDULED(R.string.ui_scheduled_messages),
         START_SECRET(R.string.ui_start_secret_chat),
         SEARCH(R.string.ui_search_chat),
+        BOT_SEARCH(R.string.bot_inline_title),
+        MINI_APP(R.string.mini_menu),
+        GROUP_CALL(R.string.group_menu),
+        GROUP_STREAM(R.string.group_menu_live),
         ALERTS(R.string.chat_alerts_title),
         TRANSFERS(R.string.transfers_title),
         SHARED_MEDIA(R.string.ui_shared_media),
@@ -377,16 +404,39 @@ final class Conversation {
                         || "voice".equals(media.optString("kind"))));
     }
 
+    private boolean groupReady(){
+        return groupChat && Calls.available() && owner>0 && generation>0 && topic==0
+                && owner==host.currentUser && host.connectionScope(roomSlot,roomEpoch)
+                && host.botShareScreen(this) && !host.audioBusy() && !Calls.ringing();
+    }
+
     private void chatMenu(){
-        Action[] actions=user>0?new Action[]{Action.SCHEDULED,Action.START_SECRET,Action.SEARCH,Action.SHARED_MEDIA,Action.PINNED_MESSAGES,Action.ALERTS,Action.TRANSFERS}
-            :new Action[]{Action.SCHEDULED,Action.SEARCH,Action.SHARED_MEDIA,Action.PINNED_MESSAGES,Action.ALERTS,Action.TRANSFERS};
+        long menuGeneration=generation,menuOwner=owner;
+        ArrayList<Action> entries=new ArrayList<>();
+        entries.add(Action.SCHEDULED);
+        if(user>0)entries.add(Action.START_SECRET);
+        entries.add(Action.SEARCH);
+        if(inlineReady(null))entries.add(Action.BOT_SEARCH);
+        if(botMiniMenu && miniReady())entries.add(Action.MINI_APP);
+        entries.add(Action.SHARED_MEDIA);
+        entries.add(Action.PINNED_MESSAGES);
+        entries.add(Action.ALERTS);
+        entries.add(Action.TRANSFERS);
+        if(groupReady())entries.add(channel?Action.GROUP_STREAM:Action.GROUP_CALL);
+        Action[] actions=entries.toArray(new Action[0]);
         Dialogs.alert(host).setItems(titles(actions),(dialog,index)->{
             if(!host.showsConversation(this))return;
             switch(actions[index]){
                 case SCHEDULED:scheduled.open(generation);break;
                 case SEARCH:openChatSearch();break;
+                case BOT_SEARCH:inlineSearch.open();break;
+                case MINI_APP:if(botMiniMenu && miniReady())mini.press("menu",0,0,0,0,null);break;
                 case ALERTS:host.chatAlerts.show(this);break;
                 case TRANSFERS:host.transfers.show();break;
+                case GROUP_CALL:case GROUP_STREAM:
+                    if(menuGeneration==generation && menuOwner==owner && groupReady())
+                        host.calls.openGroup(owner,id,generation,destination());
+                    break;
                 case SHARED_MEDIA:openSharedMedia(false);break;
                 case PINNED_MESSAGES:openSharedMedia(true);break;
                 case START_SECRET:
@@ -572,6 +622,26 @@ final class Conversation {
                     host.cmd("deleteMessage","chat",id,"id",message,"generation",gen,"revoke",revoke);
                 }));
         }).setNegativeButton(Texts.get(R.string.ui_cancel),null));
+    }
+    private boolean paidEligible(long message,long gen,long account,int slot,int epoch){
+        if(!channel || secret || message<=0 || gen<=0 || gen!=generation || account<=0
+                || account!=owner || account!=host.currentUser || slot!=roomSlot || epoch!=roomEpoch
+                || !host.connectionScope(slot,epoch) || !host.showsConversation(this)
+                || !host.botLoginScreen(false))return false;
+        JSONObject row=currentItem(message);
+        return row!=null && !row.optBoolean("ad") && !row.optBoolean("pending")
+                && !row.optBoolean("timed") && !row.optBoolean("ephemeral")
+                && !row.optBoolean("failed") && !row.optBoolean("spoiler");
+    }
+    void closePaidReaction(){
+        if(paidReaction!=null){paidReaction.cancel();paidReaction=null;}
+    }
+    private void startPaidReaction(long message,long gen){
+        long account=owner; int slot=roomSlot,epoch=roomEpoch;
+        if(!paidEligible(message,gen,account,slot,epoch) || (paidReaction!=null && paidReaction.active()))return;
+        paidReaction=new PaidReaction(host,()->paidEligible(message,gen,account,slot,epoch),
+                id,message,gen,account);
+        paidReaction.start();
     }
     private void chooseReaction(long message){
         host.cmd("reactionChoices","chat",id,"id",message,"token",++reactionToken);
@@ -793,6 +863,11 @@ final class Conversation {
     private void pressBotKey(long message,long revision,int row,int column){
         if(!host.canAttach(this) || botKeyboard.getVisibility()!=View.VISIBLE || pending!=null || editId!=0
                 || botKeyboard.message()!=message || botKeyboard.revision()!=revision)return;
+        JSONObject key=botKeyboard.button(row,column);
+        if(key!=null && "webApp".equals(key.optString("kind"))){
+            mini.press("keyboard",message,revision,row,column,key);
+            return;
+        }
         botShare.pressed(message,revision,row,column,botKeyboard.shareKind(row,column));
         host.cmd("replyKeyboardPress","chat",id,"message",message,"generation",generation,
                 "revision",revision,"row",row,"column",column);
@@ -811,6 +886,41 @@ final class Conversation {
 
     long shareBotId(){return user;}
     void botShareEvent(JSONObject event){botShare.receive(event);}
+    // TDLib groups permission to use inline bots with stickers and other messages.
+    private boolean canUseInline(){return channel?inlinePost:allowSticker;}
+    String inlineDestination(){return inlineChatTitle;}
+    boolean inlineReady(JSONObject origin){
+        JSONObject button=origin==null?null:origin.optJSONObject("button");
+        boolean choose=button!=null && button.optBoolean("choose");
+        return host.botLoginScreen(false) && !secret && (choose || canUseInline()) && !selection.active()
+            && pending==null && uncertain==null && editId==0 && replyId==0
+            && owner==host.currentUser && owner>0 && host.connectionScope(roomSlot,roomEpoch);
+    }
+    String inlineDraft(){return draft.getText().toString();}
+    boolean inlineSourceCurrent(JSONObject source){return !protectedContent && InlineButtons.currentSwitch(rows,source);}
+    boolean miniReady(){return chatBot && id>0 && user==id && topic==0 && !composeHidden() && inlineReady(null);}
+    boolean miniSource(String kind,JSONObject source){
+        if("menu".equals(kind))return botMiniMenu && source==null;
+        if(source==null)return false;
+        int r=source.optInt("row",-1),c=source.optInt("column",-1);
+        long message=source.optLong("id");
+        JSONObject original=source.optJSONObject("button");
+        if(original==null || message<=0)return false;
+        if("keyboard".equals(kind)){
+            JSONObject now=botKeyboard.button(r,c);
+            return botKeyboard.message()==message && botKeyboard.revision()==source.optLong("revision")
+                && now!=null && now.optBoolean("enabled") && "webApp".equals(now.optString("kind"))
+                && now.toString().equals(original.toString());
+        }
+        JSONObject item=currentItem(message);
+        if(item==null || item.optBoolean("pending") || item.optBoolean("timed")
+                || item.optBoolean("ephemeral") || item.optBoolean("spoiler"))return false;
+        JSONArray keyboard=item.optJSONArray("inlineKeyboard");
+        JSONArray line=keyboard==null?null:keyboard.optJSONArray(r);
+        JSONObject now=line==null?null:line.optJSONObject(c);
+        return "inline".equals(kind) && BotMini.inline(now) && now.toString().equals(original.toString());
+    }
+    void closeInline(){inlineSearch.close();mini.close();}
     private void toggleBotKeyboard(){
         if(botKeyboard.getVisibility()==View.VISIBLE){
             showBotKeyboard=botKeyboard.persistent();
@@ -1034,6 +1144,8 @@ final class Conversation {
     }
 
     void pause(){
+        closePaidReaction();
+        closeInline();
         host.botLogin.close();
         botShare.close();
         rows.scrolling(false);
@@ -1229,7 +1341,10 @@ final class Conversation {
     void render(JSONObject e){
         JSONObject chat=e.optJSONObject("chat");
         chatBot=chat.optBoolean("bot");
+        botMiniMenu=chat.optBoolean("botMiniMenu");
         title.setText(chat.optString("title"));
+        inlineChatTitle=chat.optString("inlineChatTitle",chat.optString("title"));
+        inlinePost=chat.optBoolean("inlinePost");
         portrait.bind(chat);
         rows.readOutbox=chat.optLong("outbox");
         protectedContent=chat.optBoolean("protected");
@@ -1276,6 +1391,7 @@ final class Conversation {
         }
         if(focusId!=0 || generation!=updatedGeneration)rows.focus(focusId,list);
         if(generation!=updatedGeneration){
+            closePaidReaction();
             reactionToken++;deleteToken++;scheduled.close();closeSearchPanels();
             if(stickerCatalog!=null){stickerCatalog.close();stickerCatalog=null;}
         }
@@ -1290,12 +1406,15 @@ final class Conversation {
         older.setVisibility(e.optBoolean("older")&&!e.optBoolean("loading")?View.VISIBLE:View.GONE);
         updateNavigation(e,chat.optInt("unread"));
         rows.set(e.optJSONArray("items"));
+        if(paidReaction!=null)paidReaction.validate();
         host.botLogin.validate();
         bindRoom();
         if(secretViewer!=null)secretViewer.validate();
         host.checkMedia(this);
         host.attachments.documentChanged(this);
         selection.render(generation,chat);
+        inlineSearch.validate();
+        mini.validate();
         int focus=focusId>0?rows.index(focusId):-1;
         int found=rows.index(anchor);
         if(focus>=0 && focusId==requestedPosition && !e.optBoolean("unreadFocus")){
@@ -1319,6 +1438,8 @@ final class Conversation {
 
     void event(JSONObject e){
         switch(e.optString("event")){
+            case "botInline":inlineSearch.event(e);break;
+            case "botMini":mini.event(e);break;
             case "roomData":roomData(e);break;
             case "secretMedia":if(secretViewer!=null)secretViewer.event(e);break;
             case "stickerCatalog":if(stickerCatalog!=null)stickerCatalog.event(e);break;
@@ -1334,6 +1455,7 @@ final class Conversation {
                     :Texts.get(R.string.ui_couldnt_schedule_the_attachment));
                 break;
             case "deleteChoices":deleteChoices(e);break;
+            case "paidReaction":if(paidReaction!=null)paidReaction.event(e);break;
             case "reactionPeople":showReactionPeople(e);break;
             case "reactionChoices":
                 if(e.optLong("token")!=reactionToken || e.optLong("generation")!=generation)return;
@@ -1343,7 +1465,8 @@ final class Conversation {
                 Reactions.show(host,e.optJSONObject("available"),rows.getItem(reactionIndex).optJSONArray("reactions"),(type,remove)->{
                     if(requestToken!=reactionToken || reactionGeneration!=generation || rows.index(reactionMessage)<0)return;
                     host.cmd("reaction","chat",id,"id",reactionMessage,"generation",reactionGeneration,"reaction",type,"remove",remove);
-                });break;
+                },paidEligible(reactionMessage,reactionGeneration,owner,roomSlot,roomEpoch)
+                    ?()->{if(requestToken==reactionToken)startPaidReaction(reactionMessage,reactionGeneration);}:null);break;
             case "forwardChoices":forwardChoices(e);break;
             case "inlineAnswer":
                 if(e.has("copy") && !cardsExportAllowed())break;

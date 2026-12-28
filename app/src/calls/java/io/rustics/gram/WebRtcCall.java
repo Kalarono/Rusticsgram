@@ -141,7 +141,7 @@ final class WebRtcCall implements CallMedia {
         if(receive!=playbackVideo)playback(receive);
     }
 
-    private static VideoDescription camera(List<DeviceInfo> devices,Lens lens)throws Exception{
+    static VideoDescription camera(List<DeviceInfo> devices,Lens lens)throws Exception{
         for(DeviceInfo device:devices){
             if(device==null || device.metadata==null)continue;
             JSONObject data;

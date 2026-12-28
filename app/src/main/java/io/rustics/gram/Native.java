@@ -79,6 +79,7 @@ final class Native {
     Calls calls(){
         if(callSession==null)callSession=new Calls(app,new Calls.Sink(){
             public void send(JSONObject request){submit(obj("cmd","call","request",request));}
+            public void group(JSONObject request){submit(request);}
             public void error(String text){notice(text);}
         });
         return callSession;
@@ -232,6 +233,13 @@ final class Native {
     private void deliver(JSONObject e, int generation) {
         if (generation != epoch) return;
         String type = e.optString("event");
+        if(type.equals("groupCall")){
+            if(!switching && callSession!=null){
+                callSession.groupEvent(e);
+                if(!callSession.active() && listener==null)idleLater(15000);
+            }
+            return;
+        }
         if(type.equals("secondaryState") || type.equals("secondaryAlert")){
             if(!switching)secondary.accept(e);
             return;
@@ -335,6 +343,7 @@ final class Native {
             if (!"Ready".equals(e.optString("stage"))) screen = profile = null;
         }
         if (type.equals("me")) {
+            if(calls!=null && profile!=null && profile.optLong("id")!=e.optLong("id"))calls.resetAccount();
             profile=e;
         }
         if (type.equals("connection")) {

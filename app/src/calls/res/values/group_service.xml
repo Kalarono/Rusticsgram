@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="group_service_title">Групповой звонок</string>
+    <string name="group_service_return">Нажмите, чтобы вернуться к звонку</string>
+    <string name="group_service_sharing">Вы показываете экран</string>
+    <string name="group_service_end">Завершить</string>
+    <string name="group_service_stop">Остановить показ</string>
+</resources>

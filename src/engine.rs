@@ -3,6 +3,7 @@ use serde_json::{json, Value as V};
 use std::collections::HashMap;
 pub(crate) mod albums;
 mod auto_download;
+mod bot_inline;
 mod cache;
 pub(crate) mod cards;
 mod chat_alerts;
@@ -22,12 +23,14 @@ mod diagnostics;
 mod diagnostics_tests;
 mod forum;
 mod global_search;
+mod group_call;
 mod inline;
 mod markdown;
 mod message_links;
 mod message_pins;
 mod music;
 mod own_profile;
+mod paid_reaction;
 mod picture;
 pub(crate) mod polls;
 mod privacy;
@@ -56,6 +59,7 @@ mod tests;
 mod transfers;
 mod unread;
 mod updates;
+mod wallet;
 
 const EMOJI_LIMIT: i64 = 128 * 1024;
 const STICKER_LIMIT: i64 = 256 * 1024;
@@ -133,6 +137,8 @@ pub struct Engine {
     inline_pending: Option<inline::Pending>,
     inline_copy_pending: Option<inline::Pending>,
     bot_login: Option<inline::Login>,
+    bot_inline: Option<bot_inline::Session>,
+    bot_inline_serial: u64,
     inline_serial: u64,
     reply_keyboard: Option<reply_keyboard::ReplyKeyboard>,
     reply_serial: u64,
@@ -140,6 +146,7 @@ pub struct Engine {
     keyboard_sends: HashMap<(i64, i64), reply_keyboard::Delivery>,
     bot_share: Option<reply_keyboard::BotShare>,
     bot_share_serial: u64,
+    bot_mini: reply_keyboard::MiniState,
     pending_schedules: HashMap<schedule::ScheduleKey, schedule::PendingSchedule>,
     scheduled_view: scheduled_list::ScheduledView,
     reply_hidden: HashMap<i64, i64>,
@@ -157,6 +164,9 @@ pub struct Engine {
     file_consumers: Vec<(i64, V)>,
     polls: polls::Polls,
     quick_reactions: quick_reaction::QuickReactions,
+    paid_reactions: paid_reaction::PaidReactions,
+    wallet: wallet::Wallet,
+    group_calls: group_call::GroupCalls,
     pin_serial: u64,
     pending_pins: HashMap<(i64, bool), u64>,
     selection: Option<selection::Selection>,
@@ -311,9 +321,11 @@ impl Engine {
         self.attachment_sends.clear();
         self.polls.clear();
         self.quick_reactions.clear();
+        self.clear_paid_reaction();
         self.pending_pins.clear();
     }
     fn clear_panels(&mut self) {
+        self.clear_wallet();
         self.clear_chat_alerts();
         self.clear_message_links();
         self.clear_saved();
@@ -334,6 +346,7 @@ impl Engine {
     }
     fn authorize(&mut self, a: &V) {
         if ty(a).strip_prefix("authorizationState") != Some(self.auth.as_str()) {
+            self.clear_wallet();
             self.clear_own_profile();
             self.clear_privacy();
             self.clear_devices();
@@ -469,8 +482,10 @@ impl Engine {
         self.inline_pending = None;
         self.inline_copy_pending = None;
         self.clear_bot_login();
+        self.clear_bot_inline();
         self.reply_keyboard = None;
         self.clear_bot_share();
+        self.clear_bot_mini();
         self.reply_serial += 1;
         self.comments = None;
         self.forum = None;
@@ -851,6 +866,29 @@ impl Engine {
         let id = n(&c["id"]);
         let value = s(&c["value"]);
         let cmd = s(&c["cmd"]);
+        if cmd == "groupCall" {
+            self.group_command(c);
+            return;
+        }
+        if matches!(cmd, "close" | "logout") {
+            self.stop_group_call();
+        }
+        if cmd.starts_with("wallet") {
+            self.wallet_command(c);
+            return;
+        }
+        if cmd.starts_with("paidReaction") {
+            self.paid_command(c);
+            return;
+        }
+        if cmd.starts_with("botMini") {
+            self.bot_mini_command(c);
+            return;
+        }
+        if cmd.starts_with("botInline") {
+            self.bot_inline_command(c);
+            return;
+        }
         if cmd == "saved" {
             self.saved_command(c);
             return;
@@ -937,7 +975,10 @@ impl Engine {
                     self.chat_pane_token = None;
                 }
                 if c["active"] != true {self.dismiss_secret_media(); self.pause_picture_check();}
-                if c["active"]==true { self.resume_network(); }
+                if c["active"]==true {
+                    if !self.foreground {self.retry_mini_menu();}
+                    self.resume_network();
+                }
                 if self.chat!=0 && self.foreground!=(c["active"]==true) && self.auth=="Ready" {
                     self.send(json!({"@type":if c["active"]==true {"openChat"}else{"closeChat"},"chat_id":self.chat,"@extra":["quiet"]}));
                 }
@@ -951,7 +992,9 @@ impl Engine {
                 if !self.foreground {
                     self.inline_copy_pending = None;
                     self.clear_bot_login();
+                    self.clear_bot_inline();
                     self.clear_bot_share();
+                    self.clear_bot_mini();
                     self.cancel_emoji_motion(None);
                     self.close_proxies();
                     self.diagnostics_invalidate();

@@ -137,6 +137,10 @@ final class AppSettings {
         if(signedIn){
             section(Texts.get(R.string.ui_profile));
             accountRow(R.string.own_profile_title,R.string.own_profile_summary,host.ownProfile::show);
+            long walletOwner=host.currentUser;
+            accountRow(R.string.wallet_title,R.string.wallet_summary,()->{
+                if(host.currentUser==walletOwner)host.wallet.show();
+            });
             accountRow(R.string.privacy_title,R.string.privacy_summary,host.privacy::show);
             accountRow(R.string.devices_title,R.string.devices_summary,host.devices::show);
         }

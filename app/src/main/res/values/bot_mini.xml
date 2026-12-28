@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mini_menu">Мини-приложение бота</string>
+    <string name="mini_title">Открыть мини-приложение?</string>
+    <string name="mini_checking">Проверяем бота и кнопку…</string>
+    <string name="mini_opening">Открываем мини-приложение…</string>
+    <string name="mini_sending">Ждём подтверждения отправки. Данные могут дойти до бота и после закрытия окна.</string>
+    <string name="mini_disabled">Для мини-приложений нужен обновлённый Android System WebView с поддержкой изолированного профиля и проверки источника.</string>
+    <string name="mini_error">Не удалось открыть мини-приложение. Попробуйте ещё раз из чата.</string>
+    <string name="mini_timeout">Время ожидания истекло. Попробуйте ещё раз.</string>
+    <string name="mini_uncertain">Бот мог получить данные. Проверьте чат перед повтором.</string>
+    <string name="mini_domain">Сайт</string>
+    <string name="mini_bot">Бот</string>
+    <string name="mini_account">Аккаунт</string>
+    <string name="mini_button">Кнопка</string>
+    <string name="mini_disclosure">Сайт бота увидит ваш IP-адрес и всё, что вы вводите. Telegram может передать ему ваш ID, имя, имя пользователя, фото и язык.</string>
+    <string name="mini_keyboard">Перед отправкой результата боту через Telegram вы увидите данные и сможете отменить отправку.</string>
+    <string name="mini_inline">Разрешаю боту отправить сообщение в этот чат от моего имени</string>
+    <string name="mini_temporary">После закрытия окна приложение очистит данные сайта.</string>
+    <string name="mini_review">Отправить данные боту?</string>
+    <string name="mini_payload">Данные для отправки</string>
+    <string name="mini_sent">Данные отправлены боту.</string>
+    <string name="mini_chat_sent">Мини-приложение отправило сообщение в этот чат от вашего имени.</string>
+    <string name="mini_unsupported">Это действие недоступно в мини-приложении.</string>
+    <string name="mini_invalid">Бот запросил данные в неподдерживаемом формате.</string>
+    <string name="mini_blocked">Переход на другой сайт заблокирован.</string>
+    <string name="mini_loading">Загрузка…</string>
+    <string name="mini_back">Назад в мини-приложении</string>
+    <string name="mini_close">Закрыть мини-приложение</string>
+</resources>

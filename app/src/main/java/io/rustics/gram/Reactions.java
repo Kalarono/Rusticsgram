@@ -62,7 +62,7 @@ final class Reactions {
                     view.setMinHeight(host.ui.dp(48));
                 }
                 SpannableStringBuilder text=new SpannableStringBuilder();
-                appendEmoji(text,view,getItem(position));
+                if("paidChoice".equals(getItem(position).optString("@type")))text.append(Texts.get(R.string.pr_title)); else appendEmoji(text,view,getItem(position));
                 view.setText(text.append(suffixes[position]));
                 return view;
             }
@@ -78,6 +78,9 @@ final class Reactions {
         });
     }
     static void show(MainActivity host, JSONObject available, JSONArray current, Choice choice) {
+        show(host,available,current,choice,null);
+    }
+    static void show(MainActivity host, JSONObject available, JSONArray current, Choice choice, Runnable paid) {
         ArrayList<JSONObject> types=new ArrayList<>();
         ArrayList<Boolean> selected=new ArrayList<>();
         if(current!=null)for(int i=0;i<current.length();i++) {
@@ -86,7 +89,7 @@ final class Reactions {
             if(t!=null && !t.optString("@type").equals("reactionTypePaid")) {types.add(t);selected.add(true);}
         }
         for(String key:new String[]{"top_reactions","recent_reactions","popular_reactions"}) {
-            JSONArray list=available.optJSONArray(key); if(list==null)continue;
+            JSONArray list=available==null?null:available.optJSONArray(key); if(list==null)continue;
             for(int i=0;i<list.length();i++) {
                 JSONObject r=list.optJSONObject(i), t=r==null?null:r.optJSONObject("type");
                 if(t==null || r.optBoolean("needs_premium") || label(t).isEmpty() || t.optString("@type").equals("reactionTypePaid"))continue;
@@ -94,10 +97,11 @@ final class Reactions {
                 if(!found){types.add(t);selected.add(false);}
             }
         }
+        if(paid!=null && PaidReaction.available(available)){types.add(Native.obj("@type","paidChoice"));selected.add(false);}
         if(types.isEmpty()){host.notice(Texts.get(R.string.ui_no_reactions_available));return;}
         String[] suffixes=new String[types.size()];
         for(int i=0;i<suffixes.length;i++)suffixes[i]=selected.get(i)?"  ✓":"";
         showList(Dialogs.alert(host).setTitle(Texts.get(R.string.ui_reaction)).setAdapter(rows(host,types,suffixes),
-                (d,i)->choice.choose(types.get(i),selected.get(i))).setNegativeButton(Texts.get(R.string.ui_cancel),null));
+                (d,i)->{if("paidChoice".equals(types.get(i).optString("@type"))){if(paid!=null)paid.run();}else choice.choose(types.get(i),selected.get(i));}).setNegativeButton(Texts.get(R.string.ui_cancel),null));
     }
 }

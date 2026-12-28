@@ -534,15 +534,19 @@ fn add(e: &mut Engine, id: i64, order: i64) {
     );
 }
 mod auto_download;
+mod bot_inline;
 mod bot_login;
 mod cache;
 mod document_viewer;
+mod group_call;
+mod paid_reaction;
 mod proxy_list;
 mod quick_reaction;
 mod resource_policy;
 mod secret_media;
 mod sign_in;
 mod transfers;
+mod wallet;
 
 fn active() -> Engine {
     let mut e = Engine::new(&json!({"dir":"account-1","api":42,"hash":"private","key":"key"}));

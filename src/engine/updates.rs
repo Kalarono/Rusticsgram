@@ -268,6 +268,13 @@ impl Engine {
                 80
             ));
         }
+        if n(&m["via_bot_user_id"]) > 0 {
+            row["viaInlineBot"] = json!(true);
+        }
+        if n(&m["sender_business_bot_user_id"]) != 0 {
+            row["businessBot"] = json!(true);
+        }
+        bot_inline::restrict_switch(&mut row);
         self.history.rows.insert(id, row);
         if !history {
             self.history.trim(false);
@@ -384,7 +391,13 @@ impl Engine {
         self.error(&clip(msg, 180));
     }
     fn handle_response(&mut self, u: &V) {
-        if self.quick_reaction_response(u) {
+        if self.group_response(u) {
+            return;
+        }
+        if self.wallet_response(u) {
+            return;
+        }
+        if self.paid_response(u) || self.quick_reaction_response(u) {
             return;
         }
         if self.picture_response(u) {
@@ -617,6 +630,14 @@ impl Engine {
             self.bot_share_response(u);
             return;
         }
+        if tag == "miniMenu" {
+            self.mini_menu_response(u);
+            return;
+        }
+        if tag == "botMini" {
+            self.bot_mini_response(u);
+            return;
+        }
         if tag == "replyKeyboardSend" {
             self.reply_keyboard_sent(u);
             return;
@@ -648,6 +669,10 @@ impl Engine {
                 | "forumIcons"
         ) {
             self.forum_response(u);
+            return;
+        }
+        if tag == "botInline" {
+            self.bot_inline_response(u);
             return;
         }
         if tag == "botLogin" {
@@ -1326,8 +1351,13 @@ impl Engine {
     }
     pub fn update(&mut self, u: &V) {
         let kind = ty(u);
+        self.paid_update(u);
+        self.wallet_update(u);
+        self.group_update(u);
+        self.bot_mini_update(u);
         self.picture_update(u);
         self.reply_keyboard_update(u);
+        self.bot_inline_update(u);
         self.update_quick_actions(u);
         self.comment_update(u);
         self.saved_update(u);
@@ -1467,6 +1497,7 @@ impl Engine {
                 self.diagnostics_connection(ty(&u["state"]));
                 if !was_online && self.connection_available() {
                     self.composer_reconnected();
+                    self.retry_mini_menu();
                 }
                 self.sticker_catalog_connection(ty(&u["state"]));
                 self.events
@@ -1740,6 +1771,7 @@ impl Engine {
                         row["edited"] = json!(true);
                         row["inlineKeyboard"] = inline_keyboard(&u["reply_markup"]);
                     }
+                    bot_inline::restrict_switch(row);
                     self.dirty_history = true;
                 }
             }
@@ -1788,8 +1820,13 @@ impl Engine {
         self.guard_secret_media();
         self.expire_share();
         self.expire_quick_reactions();
+        self.expire_paid_reaction();
+        self.guard_wallet();
+        self.guard_group_call();
         self.guard_clipboard();
         self.guard_bot_login();
+        self.guard_bot_inline();
+        self.guard_bot_mini();
         self.guard_quick_actions();
         if self.idle_requested
             && !self.foreground
@@ -1866,10 +1903,14 @@ impl Engine {
             self.check_composer_boost();
             if let Some(chat) = self.composer_chat() {
                 let mut chat = chat.into_owned();
+                if self.has_mini_menu() {
+                    chat["botMiniMenu"] = json!(true);
+                }
                 if self.me != 0 && n(&chat["user"]) == self.me {
                     chat["saved"] = json!(true);
                 }
                 if let Some(topic) = self.topic_snapshot() {
+                    chat["inlineChatTitle"] = chat["title"].clone();
                     chat["title"] = topic["title"].clone();
                     chat["outbox"] = topic["outbox"].clone();
                     chat["readInbox"] = topic["read"].clone();

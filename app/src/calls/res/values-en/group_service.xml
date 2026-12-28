@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="group_service_title">Group call</string>
+    <string name="group_service_return">Tap to return to the call</string>
+    <string name="group_service_sharing">You are sharing your screen</string>
+    <string name="group_service_end">Hang up</string>
+    <string name="group_service_stop">Stop sharing</string>
+</resources>
