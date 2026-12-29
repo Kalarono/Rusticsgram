@@ -233,6 +233,21 @@ public class CallSessionTest {
             assertTrue(errors.isEmpty());
             assertEquals(0,peer.starts);
         }finally{app.grantPermissions(Manifest.permission.RECORD_AUDIO);}
+        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertEquals("acceptCall",last().optString("@type"));
+        deliver(state(84,false,"callStateReady"));
+        assertEquals(1,peer.starts);
+        screen.pause();
+        app.denyPermissions(Manifest.permission.RECORD_AUDIO);
+        try{
+            screen.resume();
+            assertFalse(owner.active());
+            assertEquals(1,peer.stops);
+            assertEquals("discardCall",last().optString("@type"));
+            assertEquals(84,last().optInt("call_id"));
+            assertEquals(2,sent.size());
+        }finally{app.grantPermissions(Manifest.permission.RECORD_AUDIO);}
     }
 
     @Test public void focusDeniedNeverCreatesACallOrLeavesAService(){
