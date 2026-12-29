@@ -145,7 +145,7 @@ public class MainActivity extends Activity implements Native.Listener {
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::back);
         incomingShares=new IncomingShares(this,source->source.prepare(getApplicationContext()));
         deviceLock=new DeviceLock(this,ui,root,this::resumeContent,this::hideContent);
-        loading(state==null && !deviceLock.locked() && client.prefs.getBoolean(CourierView.SETTING,false));
+        loading(state==null && !deviceLock.locked() && AppSettings.preferences(this).getBoolean(CourierView.SETTING,false));
         if(state==null)acceptIntent(getIntent());
     }
     @Override protected void onNewIntent(Intent intent){

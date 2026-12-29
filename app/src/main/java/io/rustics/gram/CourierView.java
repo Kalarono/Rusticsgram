@@ -17,7 +17,7 @@ final class CourierView extends View {
     // The paths below use the original illustration's coordinate space.
     private static final int SIDE=1254;
     private static final int INK=0xff1a1115;
-    private final Drawable art;
+    private Drawable art;
     private final Path path=new Path();
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Shader iris=new LinearGradient(487,376,499,404,
@@ -31,8 +31,6 @@ final class CourierView extends View {
     CourierView(Context context){
         super(context);
         size=Math.round(184*getResources().getDisplayMetrics().density);
-        art=context.getDrawable(R.drawable.courier);
-        art.setBounds(0,0,SIDE,SIDE);
         paint.setStrokeJoin(Paint.Join.ROUND);
         paint.setStrokeCap(Paint.Cap.ROUND);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -84,6 +82,11 @@ final class CourierView extends View {
     }
 
     void drawFrame(Canvas canvas,long ms){
+        // A ready chat can replace the splash before it ever needs a frame.
+        if(art==null){
+            art=getContext().getDrawable(R.drawable.courier);
+            art.setBounds(0,0,SIDE,SIDE);
+        }
         float side=Math.min(getWidth(),getHeight());
         canvas.save();
         canvas.translate((getWidth()-side)/2,(getHeight()-side)/2);

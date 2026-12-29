@@ -1,10 +1,13 @@
 package io.rustics.gram;
 
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.os.PowerManager;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
@@ -20,8 +23,10 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowAlertDialog;
 import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.shadows.ShadowPowerManager;
 import org.robolectric.util.ReflectionHelpers;
 
 import static io.rustics.gram.Native.obj;
@@ -30,27 +35,32 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=34,qualifiers="w320dp-h568dp-mdpi")
 public class CourierTest {
+    public static class Host extends MainActivity {
+        @Override void connect(){}
+        @Override void cmd(String name,Object... fields){}
+    }
+
     private SharedPreferences prefs;
-    private ActivityController<InterfaceSettingsTest.OfflineActivity> screen;
+    private ActivityController<Host> screen;
     private MainActivity host;
     private AlertDialog about;
 
     @Before public void setup(){
         prefs=AppSettings.preferences(RuntimeEnvironment.getApplication());
         prefs.edit().remove(CourierView.SETTING).remove("accessibility.reduceMotion")
-                .remove("security.deviceLock").commit();
+                .remove(ResourcePolicy.MODE).remove("security.deviceLock").commit();
     }
 
     private void launch(){
         if(screen!=null)screen.pause().stop().destroy();
-        screen=Robolectric.buildActivity(InterfaceSettingsTest.OfflineActivity.class).setup();
+        screen=Robolectric.buildActivity(Host.class).setup();
         host=screen.get();
     }
 
     @After public void close(){
-        if(screen!=null)screen.pause().stop().destroy();
         prefs.edit().remove(CourierView.SETTING).remove("accessibility.reduceMotion")
-                .remove("security.deviceLock").commit();
+                .remove(ResourcePolicy.MODE).remove("security.deviceLock").commit();
+        if(screen!=null)screen.pause().stop().destroy();
     }
 
     private View find(View view,int label){
@@ -144,6 +154,7 @@ public class CourierTest {
     public void actualFramesMoveTheEyeAndLetterOnlyAndEndOnTheStaticIllustration(){
         launch();
         CourierView courier=new CourierView(host);
+        assertNull(ReflectionHelpers.getField(courier,"art"));
         Bitmap start=frame(courier,0),middle=frame(courier,450),end=frame(courier,CourierView.DURATION);
         assertFalse(start.sameAs(end));
         assertFalse(middle.sameAs(end));
@@ -159,6 +170,41 @@ public class CourierTest {
         courier.layout(0,0,256,256);
         courier.drawFrame(new Canvas(image),ms);
         return image;
+    }
+
+    @Test public void systemAndResourceLimitsStopPlaybackUntilAnExplicitReplay(){
+        prefs.edit().putBoolean(CourierView.SETTING,true).commit();
+        launch();
+        CourierView view=(CourierView)find(decor(),0);
+        assertNotNull(view);
+        ShadowPowerManager power=Shadow.extract(host.getSystemService(PowerManager.class));
+        float scale=Settings.Global.getFloat(host.getContentResolver(),Settings.Global.ANIMATOR_DURATION_SCALE,1f);
+        try{
+            view.replay();
+            assertEquals(Boolean.TRUE,ReflectionHelpers.getField(view,"playing"));
+            Settings.Global.putFloat(host.getContentResolver(),Settings.Global.ANIMATOR_DURATION_SCALE,0f);
+            ShadowLooper.idleMainLooper();
+            assertEquals(Boolean.FALSE,ReflectionHelpers.getField(view,"playing"));
+            Settings.Global.putFloat(host.getContentResolver(),Settings.Global.ANIMATOR_DURATION_SCALE,1f);
+            ShadowLooper.idleMainLooper();
+            assertEquals(Boolean.FALSE,ReflectionHelpers.getField(view,"playing"));
+            view.replay();
+            assertEquals(Boolean.TRUE,ReflectionHelpers.getField(view,"playing"));
+            power.setIsPowerSaveMode(true);
+            host.sendBroadcast(new Intent(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED));
+            ShadowLooper.idleMainLooper();
+            assertEquals(Boolean.FALSE,ReflectionHelpers.getField(view,"playing"));
+            power.setIsPowerSaveMode(false);
+            view.replay();
+            assertEquals(Boolean.TRUE,ReflectionHelpers.getField(view,"playing"));
+            prefs.edit().putString(ResourcePolicy.MODE,"ultra").commit();
+            assertEquals(Boolean.FALSE,ReflectionHelpers.getField(view,"playing"));
+            view.replay();
+            assertEquals(Boolean.FALSE,ReflectionHelpers.getField(view,"playing"));
+        }finally{
+            power.setIsPowerSaveMode(false);
+            Settings.Global.putFloat(host.getContentResolver(),Settings.Global.ANIMATOR_DURATION_SCALE,scale);
+        }
     }
 
     @Test public void reducedMotionAndLeavingTheScreenStopPlayback(){
