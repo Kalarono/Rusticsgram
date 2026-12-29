@@ -796,20 +796,26 @@ impl Engine {
             }
             "text" => {
                 let topic = n(&extra[4]);
+                let pending = ty(&u["sending_state"]) == "messageSendingStatePending";
                 let accepted = ty(u) == "message"
                     && n(&u["chat_id"]) == key
                     && n(&u["id"]) != 0
                     && (topic == 0
                         || (ty(&u["topic_id"]) == "messageTopicForum"
                             && n(&u["topic_id"]["forum_topic_id"]) == topic))
-                    && (u["sending_state"].is_null()
-                        || ty(&u["sending_state"]) == "messageSendingStatePending");
+                    && (u["sending_state"].is_null() || pending);
                 let mut ack = json!({"event":"sent","chat":key,"token":extra[2],"ok":accepted});
-                if accepted && ty(&u["sending_state"]) == "messageSendingStatePending" {
+                if accepted && pending {
                     // This unlocks the composer, but the server has not acknowledged delivery.
                     ack["pendingId"] = u["id"].clone();
                 }
                 self.events.push(ack);
+                // TDLib also emits updateNewMessage for outgoing texts. Let that
+                // update own the pending row: a late reply could resurrect it
+                // after the final delivery update replaced its temporary ID.
+                if pending {
+                    return;
+                }
             }
             _ => {}
         }
