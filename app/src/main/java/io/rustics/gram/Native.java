@@ -54,6 +54,7 @@ final class Native {
     // TDLib and the microphone service outlive individual Activity windows.
     private Calls callSession;
     private JSONObject auth, screen, connection, profile;
+    private String deferredLoginError;
     // Keep the result while the Activity is stopped. Never retain the message text here.
     private JSONObject deferredSent, deferredSticker, deferredSelection;
     private int epoch;
@@ -159,6 +160,11 @@ final class Native {
         } else {
             Push.restoreRetry(app);
             if (auth != null) target.onEvent(auth);
+            if (deferredLoginError != null && listener==target) {
+                String message=deferredLoginError;
+                deferredLoginError=null;
+                target.onEvent(obj("event","error","text",message));
+            }
             if (profile != null) target.onEvent(profile);
             if (connection != null) target.onEvent(connection);
             if (screen != null) target.onEvent(screen);
@@ -192,6 +198,7 @@ final class Native {
     private void start() {
         started = true;
         epoch++;
+        deferredLoginError=null;
         deferredSent = deferredSticker = deferredSelection = null;
         prefs.edit().putInt("slot",slot).apply();
         submit(obj("cmd","begin","slot",slot,"epoch",epoch,"background",listener==null));
@@ -217,6 +224,7 @@ final class Native {
         alerts.clear();
         slot = selected;
         retriedClose = false;
+        deferredLoginError=null;
         deferredSent = deferredSticker = deferredSelection = null;
         screen = auth = connection = profile = null;
         if (started) {
@@ -294,6 +302,7 @@ final class Native {
             return;
         }
         Calls calls = callSession;
+        if(type.equals("failure") || type.equals("auth"))deferredLoginError=null;
         if (type.equals("failure") || (type.equals("auth") && !"Ready".equals(e.optString("stage")))) {
             secondary.session(slot,epoch,false);
             VideoPicture.stopAll();
@@ -323,6 +332,16 @@ final class Native {
                 submit(obj("cmd","close"));
             }
             return;
+        }
+        if(type.equals("error") && e.has("authRevision")){
+            long revision=e.optLong("authRevision");
+            if(auth==null || revision<=0 || auth.optLong("revision")!=revision
+                    || !auth.optString("stage").startsWith("Wait"))return;
+            if(listener==null){
+                // Keep only the localized explanation, never the request or the user's input.
+                deferredLoginError=e.optString("text");
+                return;
+            }
         }
         if (type.equals("auth")) {
             auth = e;
@@ -486,8 +505,9 @@ final class Native {
                     try{input.put("other",vault.otherUsers(account));}
                     catch(Exception unavailable){
                         final int current=generation;
+                        final long revision=input.optLong("revision");
                         main.post(()->deliver(obj("event","error","text",
-                                Texts.get(R.string.ui_to_log_in_with_a_qr_code)),current));
+                                Texts.get(R.string.ui_to_log_in_with_a_qr_code),"authRevision",revision),current));
                         continue;
                     }
                 }

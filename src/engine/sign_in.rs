@@ -97,6 +97,11 @@ impl Engine {
         self.events.push(event);
     }
 
+    pub(super) fn sign_in_error(&mut self, message: &str) {
+        self.events.push(json!({"event":"error","text":message,
+            "authRevision":self.sign_in.revision}));
+    }
+
     pub(super) fn sign_in_command(&mut self, c: &V) {
         let value = s(&c["value"]);
         let cmd = s(&c["cmd"]);
@@ -143,7 +148,7 @@ impl Engine {
                     || !(1..=64).contains(&first.chars().count())
                     || last.chars().count() > 64
                 {
-                    self.error(tr!(
+                    self.sign_in_error(tr!(
                         "Проверьте имя и подтвердите условия Telegram",
                         "Check your name and confirm Telegram's terms"
                     ));
@@ -209,7 +214,7 @@ impl Engine {
                 self.td_error(u, "login");
                 return;
             }
-            self.error(match s(&u["@extra"][3]) {
+            self.sign_in_error(match s(&u["@extra"][3]) {
                 _ if n(&u["code"]) == 429 => tr!(
                     "Слишком много попыток. Попробуйте позже",
                     "Too many attempts. Try again later"

@@ -32,6 +32,11 @@ import static org.junit.Assert.*;
 public class SignInTest {
     public static class Host extends ScreenTest.OfflineActivity {
         JSONObject submitted;
+        int errors;
+        @Override public void onEvent(JSONObject event){
+            if("error".equals(event.optString("event")))errors++;
+            super.onEvent(event);
+        }
         @Override void cmd(String command,Object... fields) {
             if(command.equals("qrLogin") || command.equals("register") || command.equals("cancelLogin")
                     || command.equals("auth")) {
@@ -45,11 +50,62 @@ public class SignInTest {
     private Host host;
 
     @Before public void start(){
+        ReflectionHelpers.setStaticField(Native.class,"instance",null);
         controller=Robolectric.buildActivity(Host.class).setup();
         host=controller.get();
     }
 
-    @After public void stop(){ controller.pause().stop().destroy(); }
+    @After public void stop(){
+        controller.pause().stop().destroy();
+        ReflectionHelpers.setStaticField(Native.class,"instance",null);
+    }
+
+    private void deliver(JSONObject event){
+        ReflectionHelpers.callInstanceMethod(host.client,"deliver",
+                ReflectionHelpers.ClassParameter.from(JSONObject.class,event),
+                ReflectionHelpers.ClassParameter.from(int.class,host.client.epoch()));
+    }
+
+    @Test public void passwordRejectionWhileDetachedIsShownOnceOnTheSameForm(){
+        deliver(obj("event","auth","stage","WaitPassword","revision",7));
+        host.client.detach(host);
+        deliver(obj("event","error","text","Неверный облачный пароль","authRevision",7));
+        assertEquals(0,host.errors);
+        host.client.attach(host);
+        assertEquals(1,host.errors);
+        assertTrue(find("Неверный облачный пароль").isShown());
+        host.client.detach(host);
+        host.client.attach(host);
+        assertEquals(1,host.errors);
+        assertNull(host.submitted);
+    }
+
+    @Test @Config(sdk=23) public void onlyTheCurrentPromptCanReceiveALoginError(){
+        deliver(obj("event","auth","stage","WaitEmailAddress","revision",5));
+        host.client.detach(host);
+        deliver(obj("event","error","text","old email","authRevision",5));
+        deliver(obj("event","auth","stage","WaitEmailCode","revision",6));
+        deliver(obj("event","error","text","late email","authRevision",5));
+        deliver(obj("event","error","text","unrelated"));
+        host.client.attach(host);
+        assertEquals(0,host.errors);
+        deliver(obj("event","error","text","expired","authRevision",5));
+        assertEquals(0,host.errors);
+        deliver(obj("event","error","text","current","authRevision",6));
+        assertTrue(find("current").isShown());
+        assertEquals(1,host.errors);
+        assertNull(host.submitted);
+    }
+
+    @Test public void changingProfilesDropsThePreviousLoginError(){
+        deliver(obj("event","auth","stage","WaitCode","revision",3));
+        host.client.detach(host);
+        deliver(obj("event","error","text","old profile","authRevision",3));
+        host.client.change(2,false);
+        host.client.attach(host);
+        assertEquals(0,host.errors);
+        assertNull(host.submitted);
+    }
 
     @Test public void qrExcludesOtherProfilesAfterRestartAndForgetsLoggedOutUsers() throws Exception {
         android.content.SharedPreferences prefs=host.getSharedPreferences("test-logins",0);

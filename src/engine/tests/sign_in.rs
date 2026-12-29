@@ -173,6 +173,37 @@ fn confirmed_login_reset_requires_an_unchanged_unfinished_authorization() {
 }
 
 #[test]
+fn rejected_login_is_identified_without_forwarding_input_or_raw_server_errors() {
+    let mut e = Engine::new(&json!({}));
+    for (stage, reason) in [
+        ("WaitPhoneNumber", "PHONE_NUMBER_INVALID"),
+        ("WaitPassword", "PASSWORD_HASH_INVALID"),
+        ("WaitCode", "PHONE_CODE_EXPIRED"),
+        ("WaitEmailAddress", "private server detail"),
+        ("WaitEmailCode", "private server detail"),
+    ] {
+        let prompt = enter(
+            &mut e,
+            json!({"@type":format!("authorizationState{stage}")}),
+        );
+        e.requests.clear();
+        e.command(&json!({"cmd":"auth","value":"private input","revision":prompt["revision"]}));
+        let request = e.requests.pop().unwrap();
+        e.foreground = false;
+        e.update(&json!({"@type":"error","code":400,"message":reason,"@extra":request["@extra"]}));
+        let error = e.flush().pop().unwrap();
+        assert_eq!(error["event"], "error");
+        assert_eq!(error["authRevision"], prompt["revision"]);
+        assert!(!s(&error["text"]).is_empty());
+        assert!(!error.to_string().contains("private"));
+        assert!(!error.to_string().contains(reason));
+        e.foreground = true;
+    }
+    e.error("unrelated");
+    assert!(e.flush()[0].get("authRevision").is_none());
+}
+
+#[test]
 fn pending_phone_and_qr_attempts_cannot_overwrite_each_other() {
     let mut e = Engine::new(&json!({}));
     e.requests.clear();
@@ -191,7 +222,9 @@ fn pending_phone_and_qr_attempts_cannot_overwrite_each_other() {
     let request = e.requests.pop().unwrap();
     assert_eq!(ty(&request), "requestQrCodeAuthentication");
     e.update(&json!({"@type":"error","code":429,"message":"sensitive","@extra":request["@extra"]}));
-    assert!(!json!(e.flush()).to_string().contains("sensitive"));
+    let qr_error = e.flush().pop().unwrap();
+    assert_eq!(qr_error["authRevision"], phone["revision"]);
+    assert!(!qr_error.to_string().contains("sensitive"));
     e.command(&number);
     let retry = e.requests.pop().unwrap();
     enter(&mut e, json!({"@type":"authorizationStateWaitCode"}));
