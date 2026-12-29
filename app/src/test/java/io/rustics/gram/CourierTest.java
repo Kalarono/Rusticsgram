@@ -44,9 +44,14 @@ public class CourierTest {
     private ActivityController<Host> screen;
     private MainActivity host;
     private AlertDialog about;
+    private float scale;
 
     @Before public void setup(){
         prefs=AppSettings.preferences(RuntimeEnvironment.getApplication());
+        scale=Settings.Global.getFloat(RuntimeEnvironment.getApplication().getContentResolver(),
+                Settings.Global.ANIMATOR_DURATION_SCALE,1f);
+        Settings.Global.putFloat(RuntimeEnvironment.getApplication().getContentResolver(),
+                Settings.Global.ANIMATOR_DURATION_SCALE,1f);
         prefs.edit().remove(CourierView.SETTING).remove("accessibility.reduceMotion")
                 .remove(ResourcePolicy.MODE).remove("security.deviceLock").commit();
     }
@@ -61,6 +66,8 @@ public class CourierTest {
         prefs.edit().remove(CourierView.SETTING).remove("accessibility.reduceMotion")
                 .remove(ResourcePolicy.MODE).remove("security.deviceLock").commit();
         if(screen!=null)screen.pause().stop().destroy();
+        Settings.Global.putFloat(RuntimeEnvironment.getApplication().getContentResolver(),
+                Settings.Global.ANIMATOR_DURATION_SCALE,scale);
     }
 
     private View find(View view,int label){
@@ -172,14 +179,26 @@ public class CourierTest {
         return image;
     }
 
-    @Test public void systemAndResourceLimitsStopPlaybackUntilAnExplicitReplay(){
-        prefs.edit().putBoolean(CourierView.SETTING,true).commit();
+    private CourierView visibleCourier(){
         launch();
+        screen.visible().windowFocusChanged(true);
+        ShadowLooper.idleMainLooper();
         CourierView view=(CourierView)find(decor(),0);
         assertNotNull(view);
+        // As in the sticker tests, Robolectric can leave an attached window invisible.
+        Object info=ReflectionHelpers.getField(view,"mAttachInfo");
+        ReflectionHelpers.setField(info,"mWindowVisibility",View.VISIBLE);
+        assertTrue(view.isShown());
+        assertEquals(View.VISIBLE,view.getWindowVisibility());
+        return view;
+    }
+
+    @Test public void systemAndResourceLimitsStopPlaybackUntilAnExplicitReplay(){
+        prefs.edit().putBoolean(CourierView.SETTING,true).commit();
+        CourierView view=visibleCourier();
         ShadowPowerManager power=Shadow.extract(host.getSystemService(PowerManager.class));
-        float scale=Settings.Global.getFloat(host.getContentResolver(),Settings.Global.ANIMATOR_DURATION_SCALE,1f);
         try{
+            assertFalse(MotionSettings.disabled(host));
             view.replay();
             assertEquals(Boolean.TRUE,ReflectionHelpers.getField(view,"playing"));
             Settings.Global.putFloat(host.getContentResolver(),Settings.Global.ANIMATOR_DURATION_SCALE,0f);
@@ -195,25 +214,32 @@ public class CourierTest {
             ShadowLooper.idleMainLooper();
             assertEquals(Boolean.FALSE,ReflectionHelpers.getField(view,"playing"));
             power.setIsPowerSaveMode(false);
+            host.sendBroadcast(new Intent(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED));
+            ShadowLooper.idleMainLooper();
             view.replay();
             assertEquals(Boolean.TRUE,ReflectionHelpers.getField(view,"playing"));
             prefs.edit().putString(ResourcePolicy.MODE,"ultra").commit();
             assertEquals(Boolean.FALSE,ReflectionHelpers.getField(view,"playing"));
             view.replay();
             assertEquals(Boolean.FALSE,ReflectionHelpers.getField(view,"playing"));
+            prefs.edit().putString(ResourcePolicy.MODE,"auto").commit();
+            host.onTrimMemory(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW);
+            assertTrue(ResourcePolicy.lightweight());
+            view.replay();
+            assertEquals(Boolean.FALSE,ReflectionHelpers.getField(view,"playing"));
         }finally{
             power.setIsPowerSaveMode(false);
-            Settings.Global.putFloat(host.getContentResolver(),Settings.Global.ANIMATOR_DURATION_SCALE,scale);
         }
     }
 
     @Test public void reducedMotionAndLeavingTheScreenStopPlayback(){
         prefs.edit().putBoolean(CourierView.SETTING,true).putBoolean("accessibility.reduceMotion",true).commit();
-        launch();
-        CourierView view=(CourierView)find(decor(),0);
+        CourierView view=visibleCourier();
+        assertTrue(MotionSettings.disabled(host));
         view.replay();
         assertEquals(Boolean.FALSE,ReflectionHelpers.getField(view,"playing"));
         prefs.edit().putBoolean("accessibility.reduceMotion",false).commit();
+        assertFalse(MotionSettings.disabled(host));
         view.replay();
         assertEquals(Boolean.TRUE,ReflectionHelpers.getField(view,"playing"));
         ReflectionHelpers.setField(view,"started",SystemClock.uptimeMillis()-CourierView.DURATION);
