@@ -32,6 +32,7 @@
     <string name="update_no_space">Недостаточно места для обновления. Освободите место и повторите попытку.</string>
     <string name="update_interrupted">Загрузка прервана. Нажмите «Скачать», чтобы начать заново.</string>
     <string name="update_cancelled">Действие отменено.</string>
+    <string name="update_check_again">Android закрыл экран установки. Чтобы продолжить, проверьте обновления заново.</string>
     <string name="update_failed">Android не смог установить обновление. Проверьте разрешения и свободное место.</string>
     <string name="update_complete">Обновление установлено.</string>
     <string name="update_incompatible">Не удалось определить вариант и архитектуру установленного APK.</string>

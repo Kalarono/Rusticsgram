@@ -29,12 +29,22 @@ public class ReleaseUpdates extends Activity implements ReleaseInstall.Owner {
     private int generation;
     private Thread worker;
     private GithubReleases.Release candidate;
+    private String checkedChannel;
     private ReleaseDownload verified;
     private boolean foreground;
     private DeviceLock deviceLock;
     private boolean checkAfterUnlock;
     private Runnable pendingPermission;
     private int installing=-1;
+
+    private static final class PermissionRequest {
+        final ReleaseDownload file;
+        final String channel;
+        PermissionRequest(ReleaseDownload file,String channel){
+            this.file=file;
+            this.channel=channel;
+        }
+    }
 
     @Override protected void attachBaseContext(Context base){
         applyOverrideConfiguration(AppSettings.configuration(base));
@@ -126,10 +136,7 @@ public class ReleaseUpdates extends Activity implements ReleaseInstall.Owner {
         status=label(R.string.update_checking,16,false);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setVisibility(View.GONE);
-        cancel=ui.button(Texts.get(R.string.update_cancel),false,()->{
-            reset();
-            report(R.string.update_cancelled);
-        });
+        cancel=ui.button(Texts.get(R.string.update_cancel),false,()->finishAttempt(R.string.update_cancelled));
         cancel.setVisibility(View.GONE);
         content.addView(cancel,Ui.FILL,Ui.WRAP);
         download=action(R.string.update_download,this::download);
@@ -143,7 +150,36 @@ public class ReleaseUpdates extends Activity implements ReleaseInstall.Owner {
         notes=label(R.string.update_empty_notes,15,false);
         notes.setVisibility(View.GONE);
         content.addView(ui.button(Texts.get(R.string.ui_close),false,this::finish),Ui.FILL,Ui.WRAP);
-        if(state==null && getIntent().getBooleanExtra("check",false))requestCheck();
+        Object pending=getLastNonConfigurationInstance();
+        if(pending instanceof PermissionRequest)restorePermission((PermissionRequest)pending);
+        else if(state!=null && state.getBoolean("waitingForInstallPermission"))report(R.string.update_check_again);
+        else if(state==null && getIntent().getBooleanExtra("check",false))requestCheck();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state){
+        super.onSaveInstanceState(DeviceLock.enabled(this)?new Bundle():state);
+        if(verified!=null && allow.getVisibility()==View.VISIBLE)state.putBoolean("waitingForInstallPermission",true);
+    }
+
+    @Override public Object onRetainNonConfigurationInstance(){
+        // Transfer ownership only inside this process. Never restore an APK path from a Bundle.
+        if(isFinishing() || verified==null || allow.getVisibility()!=View.VISIBLE)return null;
+        PermissionRequest request=new PermissionRequest(verified,checkedChannel);
+        verified=null;
+        return request;
+    }
+
+    private void restorePermission(PermissionRequest request){
+        ReleaseDownload file=request.file;
+        if(!installBuild() || !request.channel.equals(ReleaseCheckJob.channel(this))){
+            file.close();
+            return;
+        }
+        showRelease(file.release,request.channel,R.string.update_available);
+        verified=file;
+        download.setVisibility(View.GONE);
+        report(R.string.update_permission);
+        allow.setVisibility(View.VISIBLE);
     }
 
     private Button action(int title,Runnable run){
@@ -232,6 +268,7 @@ public class ReleaseUpdates extends Activity implements ReleaseInstall.Owner {
     private void reset(){
         invalidateRequest();
         candidate=null;
+        checkedChannel=null;
         busy(false);
         status.setVisibility(View.GONE);
         download.setVisibility(View.GONE);
@@ -239,6 +276,28 @@ public class ReleaseUpdates extends Activity implements ReleaseInstall.Owner {
         allow.setVisibility(View.GONE);
         description.setVisibility(View.GONE);
         notes.setVisibility(View.GONE);
+    }
+
+    private void showRelease(GithubReleases.Release release,String channel,int message){
+        candidate=release;
+        checkedChannel=channel;
+        report(message);
+        if(message!=R.string.update_available)status.append("\n"+Texts.get(R.string.update_available));
+        status.append(" "+release.version+"\n"+release.apk);
+        if(installBuild())download.setVisibility(View.VISIBLE);
+        else status.append("\n"+Texts.get(R.string.update_test_build));
+        description.setVisibility(View.VISIBLE);
+        notes.setText(release.notes.isEmpty()?Texts.get(R.string.update_empty_notes):release.notes);
+        notes.setVisibility(View.VISIBLE);
+    }
+
+    private void finishAttempt(int message){
+        GithubReleases.Release release=candidate;
+        String channel=checkedChannel;
+        reset();
+        if(message!=R.string.update_complete && release!=null && channel.equals(ReleaseCheckJob.channel(this)))
+            showRelease(release,channel,message);
+        else report(message);
     }
 
     private boolean current(int request){
@@ -266,14 +325,7 @@ public class ReleaseUpdates extends Activity implements ReleaseInstall.Owner {
                     if(!current(request))return;
                     busy(false);
                     if(release==null){report(R.string.update_current);return;}
-                    candidate=release;
-                    report(R.string.update_available);
-                    status.append(" "+release.version+"\n"+release.apk);
-                    if(installBuild())download.setVisibility(View.VISIBLE);
-                    else status.append("\n"+Texts.get(R.string.update_test_build));
-                    description.setVisibility(View.VISIBLE);
-                    notes.setText(release.notes.isEmpty()?Texts.get(R.string.update_empty_notes):release.notes);
-                    notes.setVisibility(View.VISIBLE);
+                    showRelease(release,channel,R.string.update_available);
                 });
             }catch(IOException | RuntimeException e){
                 runOnUiThread(()->{
@@ -318,12 +370,10 @@ public class ReleaseUpdates extends Activity implements ReleaseInstall.Owner {
             }catch(IOException | RuntimeException e){
                 runOnUiThread(()->{
                     if(!current(request))return;
-                    busy(false);
-                    download.setVisibility(View.VISIBLE);
-                    if(e instanceof ReleaseDownload.NoSpace)report(R.string.update_no_space);
-                    else if(e instanceof ReleaseClient.Invalid)report(R.string.update_bad);
-                    else if(e instanceof ReleaseClient.RateLimit)report(R.string.update_rate);
-                    else report(R.string.update_interrupted);
+                    if(e instanceof ReleaseDownload.NoSpace)finishAttempt(R.string.update_no_space);
+                    else if(e instanceof ReleaseClient.Invalid)finishAttempt(R.string.update_bad);
+                    else if(e instanceof ReleaseClient.RateLimit)finishAttempt(R.string.update_rate);
+                    else finishAttempt(R.string.update_interrupted);
                 });
             }
         });
@@ -349,8 +399,7 @@ public class ReleaseUpdates extends Activity implements ReleaseInstall.Owner {
                     if(!current(request)){abandon(id);return;}
                     if(!foreground){
                         abandon(id);
-                        reset();
-                        report(R.string.update_cancelled);
+                        finishAttempt(R.string.update_cancelled);
                         return;
                     }
                     installing=id;
@@ -366,10 +415,9 @@ public class ReleaseUpdates extends Activity implements ReleaseInstall.Owner {
             }catch(IOException | RuntimeException e){
                 runOnUiThread(()->{
                     if(!current(request))return;
-                    reset();
-                    if(e instanceof ReleaseClient.Invalid)report(R.string.update_bad);
-                    else if(e instanceof ReleaseDownload.NoSpace)report(R.string.update_no_space);
-                    else report(R.string.update_failed);
+                    if(e instanceof ReleaseClient.Invalid)finishAttempt(R.string.update_bad);
+                    else if(e instanceof ReleaseDownload.NoSpace)finishAttempt(R.string.update_no_space);
+                    else finishAttempt(R.string.update_failed);
                 });
             }
         });
@@ -386,9 +434,8 @@ public class ReleaseUpdates extends Activity implements ReleaseInstall.Owner {
     @Override public void finished(int session,int message){
         if(session!=installing || session<0 || isFinishing() || isDestroyed())return;
         installing=-1;
-        reset();
         for(int i=0;i<channels.getChildCount();i++)channels.getChildAt(i).setEnabled(true);
-        report(message);
+        finishAttempt(message);
     }
 
     @Override protected void onResume(){
@@ -398,6 +445,9 @@ public class ReleaseUpdates extends Activity implements ReleaseInstall.Owner {
 
     private void resumeContent(){
         foreground=true;
+        View selected=channels.findViewWithTag(ReleaseCheckJob.channel(this));
+        if(installing<0 && selected!=null && selected.getId()!=channels.getCheckedRadioButtonId())
+            channels.check(selected.getId()); // The listener discards results for the old channel.
         if(pendingPermission!=null){
             pendingPermission.run();
             pendingPermission=null;
@@ -406,7 +456,9 @@ public class ReleaseUpdates extends Activity implements ReleaseInstall.Owner {
             checkAfterUnlock=false;
             requestCheck();
         }
-        if(verified!=null && allow.getVisibility()==View.VISIBLE && installationAllowed()){
+        if(verified!=null && (!verified.apk.isFile() || verified.apk.length()!=verified.release.size)){
+            finishAttempt(R.string.update_interrupted);
+        }else if(verified!=null && allow.getVisibility()==View.VISIBLE && installationAllowed()){
             allow.setVisibility(View.GONE);
             install.setVisibility(View.VISIBLE);
             report(R.string.update_verified);

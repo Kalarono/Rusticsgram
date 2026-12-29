@@ -128,7 +128,7 @@ public class ReleaseUpdatesTest {
     }
 
     public static class Signed extends Offline {
-        boolean allowed,bad,low;
+        boolean allowed,bad,low,stageFull;
         int downloads,commits,abandoned;
         ReleaseDownload downloaded;
         @Override boolean installBuild(){return true;}
@@ -140,8 +140,9 @@ public class ReleaseUpdatesTest {
             return downloaded=ReleaseDownload.fetch(this,release,new ReleaseClientTest.Fake(
                     ReleaseClientTest.HASH+"  "+ReleaseClientTest.APK+"\n","abc"),progress);
         }
-        @Override int stage(ReleaseDownload download){
+        @Override int stage(ReleaseDownload download)throws java.io.IOException{
             assertSame(downloaded,download);
+            if(stageFull)throw new ReleaseDownload.NoSpace();
             return 71;
         }
         @Override void commit(int id){assertEquals(71,id);commits++;}
@@ -154,6 +155,117 @@ public class ReleaseUpdatesTest {
         assertNull(visible(host,"Перейти к установке"));
         visible(host,"Скачать и проверить APK").performClick();
         host.finishRequest();
+    }
+
+    @Test public void recreatingThePermissionScreenKeepsTheFileWithoutStartingInstall(){
+        ActivityController<Signed> controller=Robolectric.buildActivity(Signed.class).setup();
+        Signed host=controller.get();
+        try{
+            available(host);
+            ReleaseDownload file=host.downloaded;
+            visible(host,"Перейти к установке").performClick();
+            visible(host,"Открыть разрешения Android").performClick();
+            controller.recreate();
+            Signed restored=controller.get();
+            assertNotSame(host,restored);
+            assertTrue(file.apk.isFile());
+            assertNotNull(visible(restored,"Открыть разрешения Android"));
+            assertNotNull(visible(restored,"Three changes"));
+            assertNull(visible(restored,"Скачать и проверить APK"));
+            assertNull(restored.pending);
+            assertEquals(0,restored.checks);
+            assertEquals(0,restored.downloads);
+            controller.pause();
+            restored.allowed=true;
+            controller.resume();
+            assertNotNull(visible(restored,"Перейти к установке"));
+            assertNull(visible(restored,"Открыть разрешения Android"));
+            assertNull(restored.pending);
+            assertEquals(0,restored.commits);
+            visible(restored,"Только стабильные").performClick();
+            assertFalse(file.apk.exists());
+            assertNull(visible(restored,"Перейти к установке"));
+        }finally{controller.pause().stop().destroy();}
+    }
+
+    @Test public void returningFromSettingsWithoutTheCachedFileRequiresANewDownload(){
+        ActivityController<Signed> controller=Robolectric.buildActivity(Signed.class).setup();
+        Signed host=controller.get();
+        try{
+            available(host);
+            visible(host,"Перейти к установке").performClick();
+            controller.pause();
+            host.downloaded.close();
+            host.allowed=true;
+            controller.resume();
+            assertNull(visible(host,"Перейти к установке"));
+            assertNull(visible(host,"Открыть разрешения Android"));
+            assertNotNull(visible(host,"Загрузка прервана"));
+            assertNotNull(visible(host,"Скачать и проверить APK"));
+            assertEquals(1,host.checks);
+            assertNull(host.pending);
+        }finally{controller.pause().stop().destroy();}
+    }
+
+    @Test public void channelChangeWhileInSettingsDropsTheOldDownloadOnResume(){
+        ActivityController<Signed> controller=Robolectric.buildActivity(Signed.class).setup();
+        Signed host=controller.get();
+        try{
+            available(host);
+            visible(host,"Перейти к установке").performClick();
+            controller.pause();
+            ReleaseCheckJob.channel(host,"stable");
+            host.allowed=true;
+            controller.resume();
+            assertFalse(host.downloaded.apk.exists());
+            assertNull(visible(host,"Перейти к установке"));
+            assertNull(visible(host,"Three changes"));
+            assertTrue(((android.widget.RadioButton)visible(host,"Только стабильные")).isChecked());
+            assertNull(host.pending);
+        }finally{controller.pause().stop().destroy();}
+    }
+
+    @Test public void aDifferentChannelWhileInSettingsInvalidatesThePermissionHandoff(){
+        ActivityController<Signed> controller=Robolectric.buildActivity(Signed.class).setup();
+        Signed host=controller.get();
+        try{
+            available(host);
+            visible(host,"Перейти к установке").performClick();
+            ReleaseCheckJob.channel(host,"stable");
+            controller.recreate();
+            Signed restored=controller.get();
+            assertFalse(host.downloaded.apk.exists());
+            assertNull(visible(restored,"Открыть разрешения Android"));
+            assertNull(visible(restored,"Перейти к установке"));
+            assertNull(visible(restored,"Three changes"));
+            assertNull(restored.pending);
+        }finally{controller.pause().stop().destroy();}
+    }
+
+    @Test public void processRestorationDoesNotTrustAnOldPermissionOrAnIntent(){
+        ActivityController<Signed> original=Robolectric.buildActivity(Signed.class).setup();
+        Signed host=original.get();
+        android.os.Bundle state=new android.os.Bundle();
+        available(host);
+        visible(host,"Перейти к установке").performClick();
+        original.pause().saveInstanceState(state).stop().destroy();
+        assertFalse(host.downloaded.apk.exists());
+        Intent intent=new Intent().putExtra("check",true).putExtra("url","https://example.com");
+        ActivityController<Signed> next=Robolectric.buildActivity(Signed.class,intent)
+                .create(state).start().restoreInstanceState(state).resume().visible();
+        Signed restored=next.get();
+        try{
+            assertNotNull(visible(restored,"Проверить обновления"));
+            assertNotNull(visible(restored,"проверьте обновления заново"));
+            assertNull(visible(restored,"example.com"));
+            assertNull(visible(restored,"Скачать и проверить APK"));
+            assertNull(visible(restored,"Перейти к установке"));
+            assertNull(restored.pending);
+            assertEquals(0,restored.commits);
+            available(restored);
+            assertEquals(1,restored.checks);
+            assertEquals(1,restored.downloads);
+        }finally{next.pause().stop().destroy();}
     }
 
     @Test public void permissionAndSystemPromptEachRequireAnExplicitAction(){
@@ -191,6 +303,66 @@ public class ReleaseUpdatesTest {
         }finally{controller.pause().stop().destroy();}
     }
 
+    @Test public void cancelledInstallerKeepsReleaseDetailsButRequiresAFreshDownload(){
+        ActivityController<Signed> controller=Robolectric.buildActivity(Signed.class).setup();
+        Signed host=controller.get();
+        try{
+            host.allowed=true;
+            available(host);
+            visible(host,"Перейти к установке").performClick();
+            host.finishRequest();
+            host.finished(70,R.string.update_cancelled);
+            assertNull(visible(host,"Скачать и проверить APK"));
+            host.finished(71,R.string.update_cancelled);
+            assertFalse(host.downloaded.apk.exists());
+            assertNotNull(visible(host,"Действие отменено"));
+            assertNotNull(visible(host,"Three changes"));
+            assertNotNull(visible(host,"9.1.1"));
+            assertNotNull(visible(host,ReleaseClientTest.APK));
+            assertNull(visible(host,"Перейти к установке"));
+            assertNull(host.pending);
+            host.finished(71,R.string.update_complete);
+            host.bad=true;
+            visible(host,"Скачать и проверить APK").performClick();
+            host.finishRequest();
+            assertNotNull(visible(host,"не прошли проверку"));
+            assertNull(visible(host,"Перейти к установке"));
+            assertEquals(1,host.commits);
+            host.bad=false;
+            visible(host,"Скачать и проверить APK").performClick();
+            host.finishRequest();
+            assertEquals(1,host.checks);
+            assertEquals(3,host.downloads);
+            assertEquals(1,host.commits);
+            visible(host,"Перейти к установке").performClick();
+            host.finishRequest();
+            assertEquals(2,host.commits);
+            host.finished(71,R.string.update_complete);
+            assertNotNull(visible(host,"Обновление установлено"));
+            assertNull(visible(host,"Скачать и проверить APK"));
+            assertNull(visible(host,"Three changes"));
+        }finally{controller.pause().stop().destroy();}
+    }
+
+    @Test @Config(sdk=23) public void failedInstallAllowsRetryUntilTheChannelChanges(){
+        ActivityController<Signed> controller=Robolectric.buildActivity(Signed.class).setup();
+        Signed host=controller.get();
+        try{
+            host.allowed=true;
+            available(host);
+            visible(host,"Перейти к установке").performClick();
+            host.finishRequest();
+            host.finished(71,R.string.update_no_space);
+            assertNotNull(visible(host,"Недостаточно места"));
+            assertNotNull(visible(host,"Скачать и проверить APK"));
+            assertNull(visible(host,"Перейти к установке"));
+            visible(host,"Только стабильные").performClick();
+            assertNull(visible(host,"Three changes"));
+            assertNull(visible(host,"Скачать и проверить APK"));
+            assertNull(host.pending);
+        }finally{controller.pause().stop().destroy();}
+    }
+
     @Test public void badFilesOrStorageErrorsBlockInstallationAndCanBeRetried(){
         ActivityController<Signed> controller=Robolectric.buildActivity(Signed.class).setup();
         Signed host=controller.get();
@@ -216,6 +388,28 @@ public class ReleaseUpdatesTest {
         }finally{controller.pause().stop().destroy();}
     }
 
+    @Test public void stagingFailureDiscardsTheFileAndOffersANewDownload(){
+        ActivityController<Signed> controller=Robolectric.buildActivity(Signed.class).setup();
+        Signed host=controller.get();
+        try{
+            host.allowed=true;
+            host.stageFull=true;
+            available(host);
+            visible(host,"Перейти к установке").performClick();
+            host.finishRequest();
+            assertFalse(host.downloaded.apk.exists());
+            assertEquals(0,host.commits);
+            assertNotNull(visible(host,"Недостаточно места"));
+            assertNull(visible(host,"Перейти к установке"));
+            visible(host,"Скачать и проверить APK").performClick();
+            host.finishRequest();
+            assertEquals(1,host.checks);
+            assertEquals(2,host.downloads);
+            assertNotNull(visible(host,"Перейти к установке"));
+            assertEquals(0,host.commits);
+        }finally{controller.pause().stop().destroy();}
+    }
+
     @Test public void leavingTheScreenDuringStagingNeverStartsInstallationInBackground(){
         ActivityController<Signed> controller=Robolectric.buildActivity(Signed.class).setup();
         Signed host=controller.get();
@@ -229,7 +423,11 @@ public class ReleaseUpdatesTest {
             assertEquals(1,host.abandoned);
             assertFalse(host.downloaded.apk.exists());
             assertFalse(host.confirm(71,new Intent("system-confirm")));
-        }finally{controller.stop().destroy();}
+            controller.resume();
+            assertNotNull(visible(host,"Скачать и проверить APK"));
+            assertNull(visible(host,"Перейти к установке"));
+            assertNull(host.pending);
+        }finally{controller.pause().stop().destroy();}
     }
 
     @Test public void cancelledDownloadAndLateCallbackLeaveNoUsableFile(){
@@ -244,6 +442,31 @@ public class ReleaseUpdatesTest {
             assertFalse(host.downloaded.apk.exists());
             assertNull(visible(host,"Перейти к установке"));
             assertNotNull(visible(host,"Действие отменено"));
+            assertNotNull(visible(host,"Скачать и проверить APK"));
+            assertNotNull(visible(host,"Three changes"));
+            assertNull(host.pending);
+        }finally{controller.pause().stop().destroy();}
+    }
+
+    @Test public void aCancelledDownloadCannotReplaceItsSuccessfulRetry(){
+        ActivityController<Signed> controller=Robolectric.buildActivity(Signed.class).setup();
+        Signed host=controller.get();
+        try{
+            visible(host,"Проверить обновления").performClick();
+            host.finishRequest();
+            visible(host,"Скачать и проверить APK").performClick();
+            Runnable stale=host.pending;
+            visible(host,"Отменить").performClick();
+            visible(host,"Скачать и проверить APK").performClick();
+            host.finishRequest();
+            ReleaseDownload current=host.downloaded;
+            stale.run();
+            assertFalse(host.downloaded.apk.exists());
+            assertTrue(current.apk.isFile());
+            assertNotNull(visible(host,"Перейти к установке"));
+            assertNull(visible(host,"Скачать и проверить APK"));
+            assertEquals(1,host.checks);
+            assertEquals(0,host.commits);
         }finally{controller.pause().stop().destroy();}
     }
 
