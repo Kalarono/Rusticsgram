@@ -756,6 +756,7 @@
     <string name="ui_saving_limit">"Saving limit…"</string>
     <string name="ui_saving_proxy">"Saving proxy…"</string>
     <string name="ui_schedule">"Schedule"</string>
+    <string name="ui_schedule_local_time_changed">"The local time has changed. Check the delivery date and time."</string>
     <string name="ui_scheduled_for">"Scheduled for "</string>
     <string name="ui_scheduled_message">"Scheduled message"</string>
     <string name="ui_scheduled_messages">"Scheduled messages"</string>

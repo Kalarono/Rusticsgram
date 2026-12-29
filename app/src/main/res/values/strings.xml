@@ -767,6 +767,7 @@
     <string name="ui_saving_limit">"Сохраняем лимит…"</string>
     <string name="ui_saving_proxy">"Сохранение прокси…"</string>
     <string name="ui_schedule">"Запланировать"</string>
+    <string name="ui_schedule_local_time_changed">"Местное время изменилось. Проверьте дату и время отправки."</string>
     <string name="ui_scheduled_for">"Запланировано на "</string>
     <string name="ui_scheduled_message">"Отложенное сообщение"</string>
     <string name="ui_scheduled_messages">"Отложенные сообщения"</string>
