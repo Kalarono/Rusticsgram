@@ -388,7 +388,12 @@ impl Engine {
             ),
             _ => s(&u["message"]),
         };
-        self.error(&clip(msg, 180));
+        let text = clip(msg, 180);
+        if tag == "login" {
+            self.sign_in_error(&text);
+        } else {
+            self.error(&text);
+        }
     }
     fn handle_response(&mut self, u: &V) {
         if self.group_response(u) {
