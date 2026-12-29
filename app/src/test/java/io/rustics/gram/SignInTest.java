@@ -2,6 +2,7 @@ package io.rustics.gram;
 
 import android.app.AlertDialog;
 import android.content.DialogInterface;
+import android.text.Layout;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -180,6 +181,30 @@ public class SignInTest {
             ShadowLooper.idleMainLooper();
             assertNull(host.submitted);
         } finally { ReflectionHelpers.setField(host.client,"epoch",epoch); }
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void cancellingQrCentersTheLoadingMessageOnNarrowAndWideScreens(){
+        host.onEvent(code(2,"111111110011111111111"));
+        find("Отменить вход").performClick();
+        ShadowAlertDialog.getLatestAlertDialog().getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertEquals("cancelLogin",host.submitted.optString("cmd"));
+        host.onEvent(obj("event","auth","stage","LoggingOut","revision",3));
+        TextView caption=(TextView)find(Texts.get(R.string.ui_opening_rusticsgram));
+        assertNotNull(caption);
+        View panel=(View)caption.getParent();
+        for(int width:new int[]{1280,320,180}){
+            panel.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(720,View.MeasureSpec.EXACTLY));
+            panel.layout(0,0,width,720);
+            Layout text=caption.getLayout();
+            for(int line=0;line<text.getLineCount();line++){
+                float center=caption.getLeft()+caption.getTotalPaddingLeft()+
+                        (text.getLineLeft(line)+text.getLineRight(line))/2f;
+                assertEquals("width "+width+", line "+line,width/2f,center,1f);
+            }
+        }
     }
 
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
