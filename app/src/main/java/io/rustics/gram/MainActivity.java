@@ -527,7 +527,10 @@ public class MainActivity extends Activity implements Native.Listener {
         ui.gap(page,16);
         page.addView(new ProgressBar(this),ui.dp(34),ui.dp(34));
         ui.gap(page,16);
-        page.addView(ui.text(Texts.get(R.string.ui_opening_rusticsgram),16,ui.muted,false));
+        TextView caption=ui.text(Texts.get(R.string.ui_opening_rusticsgram),16,ui.muted,false);
+        caption.setGravity(Gravity.CENTER);
+        ui.pad(caption,16,0);
+        page.addView(caption,FILL,WRAP);
     }
     private void failure(String message) {
         LinearLayout form=form("failure",Texts.get(R.string.ui_couldnt_connect),message);
