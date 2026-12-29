@@ -391,8 +391,8 @@ final class Native {
         });
     }
 
-    static JSONObject rejectedSubmission(JSONObject local){
-        return obj("event","sent","ok",false,"notSubmitted",true,
+    static JSONObject rejectedSubmission(JSONObject local,JSONObject failure){
+        return obj("event","sent","ok",false,"needsDraftSave",!failure.optBoolean("draftSaved"),
                 "chat",local.optLong("chat"),"token",local.optLong("token"));
     }
 
@@ -477,7 +477,7 @@ final class Native {
                     JSONObject failed=rooms.command(local);
                     if(failed!=null){
                         final int current=generation;
-                        JSONObject rejected=rejectedSubmission(local);
+                        JSONObject rejected=rejectedSubmission(local,failed);
                         main.post(()->{deliver(rejected,current);deliver(failed,current);});
                         continue;
                     }

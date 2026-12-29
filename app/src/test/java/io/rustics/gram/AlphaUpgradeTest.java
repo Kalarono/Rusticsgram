@@ -173,6 +173,34 @@ public class AlphaUpgradeTest {
         assertFalse(reopened.getBoolean("waiting"));
     }
 
+    @Test public void rejectedSubmissionRecoversAsADraftEvenAfterLeavingBeforeTheCallback()throws Exception{
+        oldRooms(1,1111,"Previous");
+        SharedPreferences rooms=app.getSharedPreferences("rooms.v1.1",Context.MODE_PRIVATE);
+        AtomicInteger writes=new AtomicInteger();
+        RoomStore room=open(withRoomStorage(failingCommits(rooms,()->{
+            int attempt=writes.incrementAndGet();
+            return attempt==1 || attempt==3;
+        })),1,1111,4);
+        room.command(command(1,1111,4));
+        JSONObject attempt=command(1,1111,4).put("action","sending").put("token",23)
+                .put("draft",obj("text","Last edit","reply",87));
+        JSONObject rejected=room.command(attempt);
+        assertTrue(rejected.getBoolean("error"));
+        assertTrue(rejected.getBoolean("draftSaved"));
+        assertFalse(Native.rejectedSubmission(attempt,rejected).getBoolean("needsDraftSave"));
+        // No callback reaches the old composer and no submission goes to TDLib.
+        JSONObject reopened=open(app,1,1111,4).command(command(1,1111,4));
+        assertEquals("Last edit",reopened.getJSONObject("draft").getString("text"));
+        assertEquals(87,reopened.getJSONObject("draft").getLong("reply"));
+        assertTrue(reopened.isNull("uncertain"));
+        assertNull(room.event(obj("event","sent","chat",-77,"token",23,"ok",true)));
+        room.command(command(1,1111,4).put("action","save").put("afterToken",23)
+                .put("draft",obj("text","Newer edit","reply",87)));
+        JSONObject newer=open(app,1,1111,4).command(command(1,1111,4)).getJSONObject("draft");
+        assertEquals("Newer edit",newer.getString("text"));
+        assertEquals(87,newer.getLong("reply"));
+    }
+
     @Test public void aFailedRetryStopsAndPreservesTheLastDurableDraft()throws Exception{
         oldRooms(1,1111,"Previous");
         SharedPreferences rooms=app.getSharedPreferences("rooms.v1.1",Context.MODE_PRIVATE);

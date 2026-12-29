@@ -96,6 +96,19 @@ public class RoomStoreTest {
         }
     }
 
+    @Test public void aDispatchedReplyCannotAttachItsTargetToNewerTyping()throws Exception{
+        RoomStore store=session(1,123);
+        read(store,1,123,8);
+        assertNull(dispatch(store,77));
+        // The worker has received the acknowledgement before the UI handles it.
+        store.event(obj("event","sent","chat",-77,"token",77,"ok",true));
+        store.command(obj("action","save","slot",1,"epoch",3,"owner",123,"chat",-77,
+                "topic",8,"request",17,"afterToken",77,"draft",obj("text","second","reply",51)));
+        JSONObject next=read(session(1,123),1,123,8).getJSONObject("draft");
+        assertEquals("second",next.getString("text"));
+        assertEquals(0,next.optLong("reply"));
+    }
+
     @Test public void aFailedQueuedMessageMustNotOverwriteLaterTyping(){
         RoomStore store=session(1,123);
         read(store,1,123,8);

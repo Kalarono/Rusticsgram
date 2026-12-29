@@ -991,7 +991,8 @@ final class Conversation {
 
     private void roomCommand(String action,JSONObject content){
         host.cmd("roomData","action",action,"chat",id,"topic",topic,"request",roomRequest,
-                "owner",owner,"slot",roomSlot,"epoch",roomEpoch,"draft",content,"revision",pendingSave);
+                "owner",owner,"slot",roomSlot,"epoch",roomEpoch,"draft",content,"revision",pendingSave,
+                "afterToken",editedWhileSending && pending!=null?token:0);
     }
 
     private void draftChanged(){
@@ -1014,7 +1015,7 @@ final class Conversation {
     }
 
     private JSONObject snapshot(String text,JSONArray custom){
-        return Native.obj("text",text,"reply",editedWhileSending && pending!=null?0:replyId,
+        return Native.obj("text",text,"reply",replyId,
                 "customEmoji",custom,"markdown",usesMarkdown());
     }
 
@@ -1037,7 +1038,7 @@ final class Conversation {
             }
         }
         if(event.optBoolean("error")){
-            host.notice(Texts.get(R.string.room_save_error));
+            host.notice(Texts.get(event.optBoolean("draftSaved")?R.string.ui_not_sent_2:R.string.room_save_error));
             return;
         }
         JSONObject next=event.optJSONObject("uncertain");
@@ -1500,8 +1501,8 @@ final class Conversation {
                 }else if(sendAt!=0)host.notice(Texts.get(R.string.ui_couldnt_schedule_message));
                 draft.setEnabled(true);reply.setEnabled(true);
                 pending=null;
-                // Pre-dispatch rejection leaves no journal entry to restore on reopen.
-                if(!e.optBoolean("ok") && e.optBoolean("notSubmitted") && !editedWhileSending)draftChanged();
+                // Resume autosave if neither the outgoing copy nor the draft was written.
+                if(!e.optBoolean("ok") && e.optBoolean("needsDraftSave") && !editedWhileSending)draftChanged();
                 action.setEnabled(true);break;
             case "emojiSets":
                 if(e.optLong("generation")!=generation)return;

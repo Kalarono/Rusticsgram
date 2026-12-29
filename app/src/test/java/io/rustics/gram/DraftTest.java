@@ -105,7 +105,7 @@ public class DraftTest {
         JSONObject attempt=host.lastText;
         assertNotNull(attempt);
         host.lastText=null;
-        host.onEvent(Native.rejectedSubmission(attempt.optJSONObject("local")));
+        host.onEvent(Native.rejectedSubmission(attempt.optJSONObject("local"),obj("error",true)));
         assertEquals("keep this reply",input().getText().toString());
         open(9);
         assertNotNull("A local failure left no durable outgoing copy",host.write);
@@ -126,10 +126,29 @@ public class DraftTest {
         JSONObject later=host.write;
         saveResult(later,false);
         host.write=null;
-        host.onEvent(Native.rejectedSubmission(attempt.optJSONObject("local")));
+        host.onEvent(Native.rejectedSubmission(attempt.optJSONObject("local"),obj("error",true)));
         assertEquals("second",input().getText().toString());
         open(9);
         assertNull(host.write);
+        assertNull(host.lastText);
+    }
+
+    @Test public void editsBeforeALocalRejectionKeepTheOriginalReplyTarget(){
+        open(8);
+        restore(host.read,obj("text","first","reply",51));
+        button(host.getWindow().getDecorView(),"Отправить").performClick();
+        JSONObject attempt=host.lastText;
+        assertEquals(51,attempt.optLong("reply"));
+        host.lastText=null;
+        input().setText("second");
+        host.onLowMemory();
+        JSONObject later=host.write;
+        assertEquals("second",later.optJSONObject("draft").optString("text"));
+        assertEquals(51,later.optJSONObject("draft").optLong("reply"));
+        assertEquals(attempt.optLong("token"),later.optLong("afterToken"));
+        saveResult(later,false);
+        host.onEvent(Native.rejectedSubmission(attempt.optJSONObject("local"),obj("error",true)));
+        assertEquals("second",input().getText().toString());
         assertNull(host.lastText);
     }
 
