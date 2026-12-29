@@ -147,11 +147,14 @@ final class RoomStore {
         String record=vault.seal(name,obj("owner",owner,"rooms",rooms).toString());
         if(record.length()>MAX_BYTES)throw new IOException();
         String previous=storage.getString("sealed",null);
-        if(!storage.edit().putString("sealed",record).commit()){
+        // The conversation may already be gone when its last save completes.
+        // Retry only the local commit, never the command or the Telegram request.
+        for(int attempt=0;attempt<2;attempt++){
+            if(storage.edit().putString("sealed",record).commit())return;
             // A failed commit can still publish its new value to in-process readers.
-            storage.edit().putString("sealed",previous).commit();
-            throw new IOException();
+            if(!storage.edit().putString("sealed",previous).commit())break;
         }
+        throw new IOException();
     }
 
     private boolean matches(JSONObject c){

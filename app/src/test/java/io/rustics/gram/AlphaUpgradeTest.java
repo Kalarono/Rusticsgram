@@ -6,6 +6,8 @@ import android.util.Base64;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -126,16 +128,76 @@ public class AlphaUpgradeTest {
         assertTrue(open(app,1,3333,4).command(command(1,3333,4)).isNull("draft"));
     }
 
+    private Context withRoomStorage(SharedPreferences storage){
+        return new android.content.ContextWrapper(app){
+            @Override public SharedPreferences getSharedPreferences(String name,int mode){
+                return "rooms.v1.1".equals(name)?storage:super.getSharedPreferences(name,mode);
+            }
+        };
+    }
+
+    @Test public void lastSaveCanSurviveOneFailedCommitAfterTheConversationCloses()throws Exception{
+        oldRooms(1,1111,"Previous");
+        SharedPreferences rooms=app.getSharedPreferences("rooms.v1.1",Context.MODE_PRIVATE);
+        AtomicInteger writes=new AtomicInteger();
+        Context busy=withRoomStorage(failingCommits(rooms,()->writes.incrementAndGet()==1));
+        RoomStore room=open(busy,1,1111,4);
+        room.command(command(1,1111,4));
+        // The screen has already gone away. No listener can request a second save.
+        room.command(command(1,1111,4).put("action","save").put("revision",22)
+                .put("draft",obj("text","Last edit","reply",87,"markdown",true)));
+        JSONObject reopened=open(app,1,1111,4).command(command(1,1111,4));
+        assertEquals("Last edit",reopened.getJSONObject("draft").getString("text"));
+        assertEquals(87,reopened.getJSONObject("draft").getLong("reply"));
+        assertTrue(reopened.getJSONObject("draft").getBoolean("markdown"));
+        assertEquals(3,writes.get()); // failed write, rollback, retry
+        assertEquals(910,open(app,1,1111,5).command(command(1,1111,5)).getJSONObject("uncertain").getLong("token"));
+    }
+
+    @Test public void transientJournalFailureDoesNotDuplicateAnOutgoingAttempt()throws Exception{
+        oldRooms(1,1111,"Previous");
+        SharedPreferences rooms=app.getSharedPreferences("rooms.v1.1",Context.MODE_PRIVATE);
+        AtomicInteger writes=new AtomicInteger();
+        RoomStore room=open(withRoomStorage(failingCommits(rooms,()->writes.incrementAndGet()==1)),1,1111,4);
+        room.command(command(1,1111,4));
+        JSONObject attempt=command(1,1111,4).put("action","sending").put("token",23)
+                .put("draft",obj("text","Last edit"));
+        assertNull(room.command(attempt));
+        assertEquals(3,writes.get());
+        assertTrue(room.command(attempt).getBoolean("error"));
+        assertTrue(room.command(command(1,1111,4)).getBoolean("waiting"));
+        assertEquals(3,writes.get());
+        JSONObject reopened=open(app,1,1111,4).command(command(1,1111,4));
+        assertEquals(23,reopened.getJSONObject("uncertain").getLong("token"));
+        assertTrue(reopened.isNull("draft"));
+        assertFalse(reopened.getBoolean("waiting"));
+    }
+
+    @Test public void aFailedRetryStopsAndPreservesTheLastDurableDraft()throws Exception{
+        oldRooms(1,1111,"Previous");
+        SharedPreferences rooms=app.getSharedPreferences("rooms.v1.1",Context.MODE_PRIVATE);
+        String previous=rooms.getString("sealed",null);
+        AtomicInteger writes=new AtomicInteger();
+        Context busy=withRoomStorage(failingCommits(rooms,()->{
+            int attempt=writes.incrementAndGet();
+            return attempt==1 || attempt==3;
+        }));
+        RoomStore room=open(busy,1,1111,4);
+        room.command(command(1,1111,4));
+        JSONObject result=room.command(command(1,1111,4).put("action","save").put("revision",22)
+                .put("draft",obj("text","Last edit")));
+        assertTrue(result.getBoolean("error"));
+        assertEquals(22,result.getLong("revision"));
+        assertEquals(4,writes.get());
+        assertEquals(previous,rooms.getString("sealed",null));
+    }
+
     @Test public void noSpaceDuringUpgradeOrDraftEditPreservesThePreviousData()throws Exception{
         String database=oldAccount(1,1111);
         oldRooms(1,1111,"Сохранённый черновик");
         SharedPreferences rooms=app.getSharedPreferences("rooms.v1.1",Context.MODE_PRIVATE);
         String previous=rooms.getString("sealed",null);
-        Context low=new android.content.ContextWrapper(app){
-            @Override public SharedPreferences getSharedPreferences(String name,int mode){
-                return "rooms.v1.1".equals(name)?diskFull(rooms):super.getSharedPreferences(name,mode);
-            }
-        };
+        Context low=withRoomStorage(diskFull(rooms));
         assertThrows(ReleaseDownload.NoSpace.class,()->ReleaseDownload.checkSpace(1024,12_000_000));
         RoomStore room=open(low,1,1111,4);
         room.command(command(1,1111,4));
@@ -151,13 +213,17 @@ public class AlphaUpgradeTest {
 
     // Android may update in-memory preferences even if writing them to disk failed.
     private static SharedPreferences diskFull(SharedPreferences memory){
+        return failingCommits(memory,()->true);
+    }
+
+    private static SharedPreferences failingCommits(SharedPreferences memory,BooleanSupplier fail){
         return (SharedPreferences)Proxy.newProxyInstance(AlphaUpgradeTest.class.getClassLoader(),
                 new Class<?>[]{SharedPreferences.class},(ignored,method,args)->{
             if(!"edit".equals(method.getName()))return method.invoke(memory,args);
             SharedPreferences.Editor transaction=memory.edit();
             return Proxy.newProxyInstance(AlphaUpgradeTest.class.getClassLoader(),
                     new Class<?>[]{SharedPreferences.Editor.class},(editor,operation,values)->{
-                if("commit".equals(operation.getName())){
+                if("commit".equals(operation.getName()) && fail.getAsBoolean()){
                     transaction.apply();
                     return false;
                 }

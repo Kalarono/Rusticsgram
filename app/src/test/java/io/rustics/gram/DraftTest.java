@@ -97,6 +97,56 @@ public class DraftTest {
         assertNull(host.write);
     }
 
+    @Test public void aFailedLocalSubmissionRestoresAutosaveWithoutSendingAgain(){
+        open(8);
+        restore(host.read,null);
+        input().setText("keep this reply");
+        button(host.getWindow().getDecorView(),"Отправить").performClick();
+        JSONObject attempt=host.lastText;
+        assertNotNull(attempt);
+        host.lastText=null;
+        host.onEvent(Native.rejectedSubmission(attempt.optJSONObject("local")));
+        assertEquals("keep this reply",input().getText().toString());
+        open(9);
+        assertNotNull("A local failure left no durable outgoing copy",host.write);
+        assertEquals(8,host.write.optLong("topic"));
+        assertEquals("keep this reply",host.write.optJSONObject("draft").optString("text"));
+        assertNull(host.lastText);
+    }
+
+    @Test public void localFailureMustNotReviveTheSubmittedTextOverLaterTyping(){
+        open(8);
+        restore(host.read,null);
+        input().setText("first");
+        button(host.getWindow().getDecorView(),"Отправить").performClick();
+        JSONObject attempt=host.lastText;
+        host.lastText=null;
+        input().setText("second");
+        host.onLowMemory();
+        JSONObject later=host.write;
+        saveResult(later,false);
+        host.write=null;
+        host.onEvent(Native.rejectedSubmission(attempt.optJSONObject("local")));
+        assertEquals("second",input().getText().toString());
+        open(9);
+        assertNull(host.write);
+        assertNull(host.lastText);
+    }
+
+    @Test public void aRegularRejectionLeavesRecoveryToTheExistingJournal(){
+        open(8);
+        restore(host.read,null);
+        input().setText("try later");
+        button(host.getWindow().getDecorView(),"Отправить").performClick();
+        JSONObject attempt=host.lastText;
+        host.lastText=null;
+        host.onEvent(obj("event","sent","chat",-77,"token",attempt.optLong("token"),"ok",false));
+        assertEquals("try later",input().getText().toString());
+        open(9);
+        assertNull(host.write);
+        assertNull(host.lastText);
+    }
+
     @Test public void ordinaryTextCannotBypassRecoveryBeforeTheProfileIsKnown(){
         host.onEvent(obj("event","me","id",0));
         open(8);

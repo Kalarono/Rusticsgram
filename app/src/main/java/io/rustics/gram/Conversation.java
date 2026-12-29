@@ -1500,6 +1500,8 @@ final class Conversation {
                 }else if(sendAt!=0)host.notice(Texts.get(R.string.ui_couldnt_schedule_message));
                 draft.setEnabled(true);reply.setEnabled(true);
                 pending=null;
+                // Pre-dispatch rejection leaves no journal entry to restore on reopen.
+                if(!e.optBoolean("ok") && e.optBoolean("notSubmitted") && !editedWhileSending)draftChanged();
                 action.setEnabled(true);break;
             case "emojiSets":
                 if(e.optLong("generation")!=generation)return;
