@@ -45,16 +45,7 @@ final class SchedulePicker {
                     host.notice(Texts.get(R.string.ui_this_local_time_does_not_exist_choose));
                     return;
                 }
-                if(!valid(host,seconds))return;
-                String message=label(host,seconds);
-                if(item!=null && item.optBoolean("grouped"))
-                    message+=Texts.get(R.string.ui_the_time_will_also_change_for_messages);
-                Dialogs.alert(host).setTitle(item==null?Texts.get(R.string.ui_send_later_2):Texts.get(R.string.ui_reschedule_sending))
-                    .setMessage(message)
-                    .setNegativeButton(Texts.get(R.string.ui_cancel),null)
-                    .setPositiveButton(item==null?Texts.get(R.string.ui_schedule):Texts.get(R.string.ui_reschedule),(d,i)->{
-                        if(guard.valid() && valid(host,seconds))selection.send(seconds);
-                    }).show();
+                if(valid(host,seconds))confirm(host,guard,item,selection,seconds,false);
             },initial.get(Calendar.HOUR_OF_DAY),initial.get(Calendar.MINUTE),DateFormat.is24HourFormat(host))).show();
         },initial.get(Calendar.YEAR),initial.get(Calendar.MONTH),initial.get(Calendar.DAY_OF_MONTH));
         date.getDatePicker().setMinDate(now);
@@ -62,11 +53,34 @@ final class SchedulePicker {
         Dialogs.track(date).show();
     }
 
+    private static void confirm(MainActivity host,Guard guard,org.json.JSONObject item,
+                                Selection selection,long seconds,boolean changed){
+        String displayed=label(host,seconds);
+        String message=changed?Texts.get(R.string.ui_schedule_local_time_changed)+"\n\n"+displayed:displayed;
+        if(item!=null && item.optBoolean("grouped"))
+            message+=Texts.get(R.string.ui_the_time_will_also_change_for_messages);
+        Dialogs.alert(host).setTitle(item==null?Texts.get(R.string.ui_send_later_2):Texts.get(R.string.ui_reschedule_sending))
+            .setMessage(message)
+            .setNegativeButton(Texts.get(R.string.ui_cancel),null)
+            .setPositiveButton(item==null?Texts.get(R.string.ui_schedule):Texts.get(R.string.ui_reschedule),(d,i)->{
+                if(!guard.valid() || !valid(host,seconds))return;
+                if(!displayed.equals(label(host,seconds))){
+                    confirm(host,guard,item,selection,seconds,true);
+                    return;
+                }
+                selection.send(seconds);
+            }).show();
+    }
+
     private static boolean valid(MainActivity host,long seconds){
-        long delay=seconds-System.currentTimeMillis()/1000;
-        if(delay>=60 && delay<=367L*86400 && seconds<=Integer.MAX_VALUE)return true;
+        if(inWindow(seconds,System.currentTimeMillis()/1000))return true;
         host.notice(Texts.get(R.string.ui_choose_a_time_between_one_minute_and));
         return false;
+    }
+
+    static boolean inWindow(long seconds,long now){
+        long delay=seconds-now;
+        return delay>=60 && delay<=367L*86400 && seconds<=Integer.MAX_VALUE;
     }
 
     static String label(MainActivity host,long seconds){

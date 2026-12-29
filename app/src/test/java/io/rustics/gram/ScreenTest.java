@@ -9,6 +9,7 @@ import android.widget.*;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
+import java.util.TimeZone;
 import org.json.*;
 import org.junit.*;
 import org.junit.runner.RunWith;
@@ -632,6 +633,56 @@ public class ScreenTest {
         assertFalse(host.lastText.has("sendAt"));
     }
 
+    @Test public void schedulingRequiresFreshConfirmationWhenTheLocalTimeChanges(){
+        OfflineActivity host=(OfflineActivity)activity;
+        host.onEvent(obj("event","me","id",123,"name","Me"));
+        host.onEvent(obj("event","history","chat",obj("id",7,"title","Диалог","write",true),
+                "items",new JSONArray(),"generation",1));
+        Conversation room=ReflectionHelpers.getField(host,"conversation");
+        ImageButton send=ReflectionHelpers.getField(room,"action");
+        EditText draft=first(EditText.class);
+        draft.setText("Встреча");
+        TimeZone original=TimeZone.getDefault();
+        try{
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+            Calendar when=Calendar.getInstance();
+            when.add(Calendar.DAY_OF_MONTH,1);
+            when.set(Calendar.HOUR_OF_DAY,22);
+            when.set(Calendar.MINUTE,15);
+            when.set(Calendar.SECOND,0);
+            pickSendTime(send,when);
+            android.app.AlertDialog first=ShadowAlertDialog.getLatestAlertDialog();
+            String previous=Shadow.<ShadowAlertDialog>extract(first).getMessage().toString();
+            TimeZone.setDefault(TimeZone.getTimeZone("GMT+05:30"));
+            first.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            ShadowLooper.idleMainLooper();
+            assertNull(host.lastText);
+            assertEquals("Встреча",draft.getText().toString());
+            android.app.AlertDialog updated=ShadowAlertDialog.getLatestAlertDialog();
+            assertNotSame(first,updated);
+            assertTrue(updated.isShowing());
+            long seconds=when.getTimeInMillis()/1000;
+            String prompt=Shadow.<ShadowAlertDialog>extract(updated).getMessage().toString();
+            assertNotEquals(previous,SchedulePicker.label(host,seconds));
+            assertTrue(prompt.contains(Texts.get(R.string.ui_schedule_local_time_changed)));
+            assertTrue(prompt.contains(SchedulePicker.label(host,seconds)));
+            updated.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            ShadowLooper.idleMainLooper();
+            assertEquals(seconds,host.lastText.optLong("sendAt"));
+        }finally{TimeZone.setDefault(original);}
+    }
+
+    @Test public void scheduleWindowTracksForwardAndBackwardClockChanges(){
+        long delivery=1_900_000_000L;
+        assertTrue(SchedulePicker.inWindow(delivery,delivery-60));
+        assertFalse(SchedulePicker.inWindow(delivery,delivery-59));
+        assertFalse(SchedulePicker.inWindow(delivery,delivery+1));
+        long earliest=delivery-367L*86400;
+        assertTrue(SchedulePicker.inWindow(delivery,earliest));
+        assertFalse(SchedulePicker.inWindow(delivery,earliest-1));
+        assertFalse(SchedulePicker.inWindow(Integer.MAX_VALUE+1L,Integer.MAX_VALUE-600L));
+    }
+
     @Test public void scheduleRejectsPastTimeAndStaleConfirmation(){
         OfflineActivity host=(OfflineActivity)activity;
         JSONObject chat=obj("id",7,"title","Группа","write",true);
@@ -678,6 +729,32 @@ public class ScreenTest {
         ShadowLooper.idleMainLooper();
         assertNull(host.scheduledCancel);
         return ShadowAlertDialog.getLatestAlertDialog();
+    }
+
+    @Test @Config(sdk=23)
+    public void changedTimeZoneAllowsCancellingARescheduleWithoutChangingTheQueue(){
+        OfflineActivity host=(OfflineActivity)activity;
+        TimeZone original=TimeZone.getDefault();
+        try{
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+            android.app.AlertDialog detail=openScheduled(host);
+            detail.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).performClick();
+            ShadowLooper.idleMainLooper();
+            Calendar when=Calendar.getInstance();
+            when.add(Calendar.DAY_OF_MONTH,2);
+            pickTime(when);
+            TimeZone.setDefault(TimeZone.getTimeZone("GMT-04:00"));
+            android.app.AlertDialog first=ShadowAlertDialog.getLatestAlertDialog();
+            first.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            ShadowLooper.idleMainLooper();
+            android.app.AlertDialog updated=ShadowAlertDialog.getLatestAlertDialog();
+            assertNotSame(first,updated);
+            updated.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).performClick();
+            ShadowLooper.idleMainLooper();
+            assertTrue(detail.isShowing());
+            assertNull(host.rescheduled);
+            assertNull(host.scheduledCancel);
+        }finally{TimeZone.setDefault(original);}
     }
 
     @Test public void reschedulingRefreshesOnlyAfterTheServerResponds(){
