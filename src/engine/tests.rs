@@ -3276,6 +3276,59 @@ fn silent_upload_from_search_uses_the_original_permissions_before_jumping() {
 }
 
 #[test]
+fn late_text_reply_cannot_revive_a_pending_row_after_reconnection() {
+    for (outcome, ok) in [
+        ("updateMessageSendSucceeded", true),
+        ("updateMessageSendFailed", false),
+    ] {
+        let mut e = active();
+        let page = open(&mut e, 77);
+        e.update(&json!({"@type":"messages","@extra":page,"messages":[]}));
+        e.command(&json!({"cmd":"text","chat":77,"generation":page[1],"text":"once","token":9}));
+        let extra = e.requests.last().unwrap()["@extra"].clone();
+        e.update(&json!({"@type":"updateConnectionState","state":{"@type":"connectionStateWaitingForNetwork"}}));
+        let mut pending = json!({"@type":"message","id":90,"chat_id":77,"is_outgoing":true,
+            "content":{"@type":"messageText","text":{"text":"once"}},
+            "sending_state":{"@type":"messageSendingStatePending"}});
+        post(&mut e, pending.clone());
+        let queued = e.flush();
+        let row = &queued.iter().find(|v| v["event"] == "history").unwrap()["items"][0];
+        assert_eq!(row["id"], 90);
+        assert_eq!(row["pending"], true);
+
+        e.update(
+            &json!({"@type":"updateConnectionState","state":{"@type":"connectionStateReady"}}),
+        );
+        let mut final_message = pending.clone();
+        final_message["id"] = json!(100);
+        final_message["sending_state"] = if ok {
+            V::Null
+        } else {
+            json!({"@type":"messageSendingStateFailed"})
+        };
+        e.update(&json!({"@type":outcome,"old_message_id":90,"message":final_message}));
+        let mut events = e.flush();
+        pending["@extra"] = extra;
+        e.update(&pending);
+        events.extend(e.flush());
+
+        let history = events.iter().rfind(|v| v["event"] == "history").unwrap();
+        let rows = array(&history["items"]);
+        assert_eq!(rows.len(), 1, "{outcome}");
+        assert_eq!(rows[0]["id"], 100);
+        assert_eq!(rows[0]["failed"], !ok);
+        assert!(events.contains(&json!({"event":"roomDelivery","chat":77,"pendingId":90,"ok":ok})));
+        assert!(
+            events.contains(&json!({"event":"sent","chat":77,"token":9,"pendingId":90,"ok":true}))
+        );
+        assert_eq!(
+            e.requests.iter().filter(|r| ty(r) == "sendMessage").count(),
+            1
+        );
+    }
+}
+
+#[test]
 fn ordinary_pending_text_and_final_delivery_share_the_same_temporary_id() {
     for (outcome, ok) in [
         ("updateMessageSendFailed", false),
