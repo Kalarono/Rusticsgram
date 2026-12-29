@@ -32,6 +32,7 @@
     <string name="update_no_space">Not enough storage for the update. Free some space and try again.</string>
     <string name="update_interrupted">Download interrupted. Tap Download to start again.</string>
     <string name="update_cancelled">Cancelled.</string>
+    <string name="update_check_again">Android closed the installation screen. Check for updates again to continue.</string>
     <string name="update_failed">Android could not install the update. Check permissions and free space.</string>
     <string name="update_complete">Update installed.</string>
     <string name="update_incompatible">Could not identify the installed APK build and architecture.</string>
