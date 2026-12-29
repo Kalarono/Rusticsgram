@@ -19,7 +19,7 @@ final class RoomStore {
     private final SharedPreferences storage;
     private final int slot,epoch;
     private final String name;
-    private long owner,request,chat,topic,visibleChat,visibleTopic;
+    private long owner,request,chat,topic,visibleChat,visibleTopic,lastSubmitted;
     private final HashMap<Long,String> sending=new HashMap<>();
     private final HashSet<String> live=new HashSet<>();
     private final LinkedHashMap<String,Boolean> early=new LinkedHashMap<>();
@@ -62,6 +62,7 @@ final class RoomStore {
     }
 
     private void clearAttempts(){
+        lastSubmitted=0;
         sending.clear();
         live.clear();
         early.clear();
@@ -147,11 +148,14 @@ final class RoomStore {
         String record=vault.seal(name,obj("owner",owner,"rooms",rooms).toString());
         if(record.length()>MAX_BYTES)throw new IOException();
         String previous=storage.getString("sealed",null);
-        if(!storage.edit().putString("sealed",record).commit()){
+        // The conversation may already be gone when its last save completes.
+        // Retry only the local commit, never the command or the Telegram request.
+        for(int attempt=0;attempt<2;attempt++){
+            if(storage.edit().putString("sealed",record).commit())return;
             // A failed commit can still publish its new value to in-process readers.
-            storage.edit().putString("sealed",previous).commit();
-            throw new IOException();
+            if(!storage.edit().putString("sealed",previous).commit())break;
         }
+        throw new IOException();
     }
 
     private boolean matches(JSONObject c){
@@ -260,10 +264,24 @@ final class RoomStore {
                 room.remove("draft");
                 room.put("uncertain",copy);
                 rooms.put(key,room);
-                write(rooms);
+                try{
+                    write(rooms);
+                }catch(Exception notSubmitted){
+                    // The user can leave before the UI learns there was no dispatch.
+                    // Try to keep the input as a draft, never as an outgoing attempt.
+                    room.remove("uncertain");
+                    room.put("draft",c.getJSONObject("draft"));
+                    write(rooms);
+                    return failed.put("draftSaved",true);
+                }
+                lastSubmitted=token;
                 sending.put(token,key);
             }else if("save".equals(action)){
                 JSONObject draft=c.getJSONObject("draft");
+                // Edits can reach this worker before the composer sees the result.
+                // A reply target belongs to the send only if it passed the journal.
+                if(lastSubmitted!=0 && c.optLong("afterToken")==lastSubmitted && draft.optLong("reply")!=0)
+                    draft=new JSONObject(draft.toString()).put("reply",0);
                 JSONObject receipt=revision>0?obj("event","roomData","action","save","request",serial,
                         "owner",owner,"chat",id,"topic",thread,"revision",revision):null;
                 if(draft.optString("text").isEmpty() && draft.optLong("reply")==0){
