@@ -290,7 +290,8 @@ def capture(args):
     if len({s["sdk"] for s in samples}) != 1:
         raise ValueError("Different Android versions")
     summary = aggregate(samples)
-    print(f"## {args.flavor.title()} · {args.abi} · API {samples[0]['sdk']} · {args.page} байт\n")
+    print(f"## {args.flavor.title()} · API {samples[0]['sdk']} · {args.page} байт\n")
+    print(f"ABI {args.abi} указан вручную. По журналу проверяется разрядность процесса.\n")
     print("| Метрика | 1 | 2 | 3 | Медиана |")
     print("| --- | ---: | ---: | ---: | ---: |")
     rows = [(key, label) for key, label, *_ in METRICS if key in summary]
@@ -299,10 +300,13 @@ def capture(args):
              ("temp_start", "Температура в начале, °C"), ("temp_end", "Температура в конце, °C"),
              ("charge_delta", "Изменение заряда устройства, мкА·ч")]
     for key, label in rows:
-        values = " | ".join(number(s[key]) for s in samples)
-        middle = number(summary[key]) if key in summary else "—"
-        print(f"| {label} | {values} | {middle} |")
+        series = [s[key] for s in samples]
+        if key not in summary:
+            summary[key] = median(series) if None not in series else None
+        values = " | ".join(number(v) for v in series)
+        print(f"| {label} | {values} | {number(summary[key])} |")
     print("\nДля медиан FPS и P95 нужны хотя бы два замера экрана без пропусков. "
+          "Для остальных медиан нужны все три показания. "
           "Счётчики байтов относятся к UID тестового пакета без сети. "
           "Температура и изменение заряда за время теста относятся ко всему устройству.")
 

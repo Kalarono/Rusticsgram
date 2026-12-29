@@ -99,12 +99,13 @@ class ReleaseMetricsTests(unittest.TestCase):
         report = self.capture(first, second, third)
         self.assertIn("Старт процесса, мс | 280 | 300 | 800 | 300", report)
         self.assertIn("Список чатов, FPS | 60 | 30 | 35 | нет данных", report)
-        self.assertIn("Список чатов, пропуски | 0 | 2 | 1", report)
+        self.assertIn("Список чатов, пропуски | 0 | 2 | 1 | 1 |", report)
         self.assertIn("Переписка, FPS | 60 | 60 | 60 | 60", report)
-        self.assertIn("Входящий трафик UID, байт | 4 | 4 | 4", report)
-        self.assertIn("Исходящий трафик UID, байт | 6 | 6 | 6", report)
-        self.assertIn("Температура в конце, °C | 25.2 | 25.2 | 25.2", report)
-        self.assertIn("Изменение заряда устройства, мкА·ч | -100 | -100 | -100", report)
+        self.assertIn("Входящий трафик UID, байт | 4 | 4 | 4 | 4 |", report)
+        self.assertIn("Исходящий трафик UID, байт | 6 | 6 | 6 | 6 |", report)
+        self.assertIn("Температура в конце, °C | 25.2 | 25.2 | 25.2 | 25.2 |", report)
+        self.assertIn("Изменение заряда устройства, мкА·ч | -100 | -100 | -100 | -100 |", report)
+        self.assertIn("ABI x86 указан вручную", report)
         self.assertNotIn("CPU", report)
 
     def test_unavailable_and_reset_counters_are_not_treated_as_zero(self):
@@ -112,9 +113,9 @@ class ReleaseMetricsTests(unittest.TestCase):
         missing = run.replace("chargeUAh=2501000", "chargeUAh=n/a").replace("rxBytes=80", "rxBytes=-1")
         reset = run.replace("rxBytes=84", "rxBytes=70").replace("batteryTenthsC=252", "batteryTenthsC=-1")
         report = self.capture(missing, reset, run.replace("chargeUAh=2500900", "chargeUAh=2501200"))
-        self.assertIn("Входящий трафик UID, байт | нет данных | нет данных | 4", report)
-        self.assertIn("Температура в конце, °C | 25.2 | нет данных | 25.2", report)
-        self.assertIn("Изменение заряда устройства, мкА·ч | нет данных | -100 | 200", report)
+        self.assertIn("Входящий трафик UID, байт | нет данных | нет данных | 4 | нет данных |", report)
+        self.assertIn("Температура в конце, °C | 25.2 | нет данных | 25.2 | нет данных |", report)
+        self.assertIn("Изменение заряда устройства, мкА·ч | нет данных | -100 | 200 | нет данных |", report)
 
     def test_capture_rejects_mixed_android_versions_and_partial_logs(self):
         run = LAUNCH + fixture(calls=True)
