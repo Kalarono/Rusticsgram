@@ -233,7 +233,12 @@ public final class Push extends BroadcastReceiver {
                 .remove("push.wake.since").remove("push.wake.delay").remove("push.wake.retryAt")
                 .remove("push.wake.boot").remove("push.wake.scheduled").apply();
         JobScheduler scheduler=c.getSystemService(JobScheduler.class);
-        if(scheduler!=null)scheduler.cancel(RETRY_JOB);
+        if(scheduler!=null){
+            try{scheduler.cancel(RETRY_JOB);}
+            catch(IllegalStateException|SecurityException ignored){
+                // The ticket is already invalid. A late system callback cannot register again.
+            }
+        }
     }
 
     private static String retryPrefix(SharedPreferences p){
@@ -327,8 +332,14 @@ public final class Push extends BroadcastReceiver {
         main.postDelayed(registrationRetry,wait);
     }
 
-    // Re-offer a rejected job on a later foreground/boot event. Do not
-    // poll the scheduler, rotate the ticket or restart the backoff period.
+    private static long remainingWake(Context c,SharedPreferences p,String revision){
+        long wait=remaining(c,"push.wake.");
+        // Rebase the server deadline at the same time as the wake ticket.
+        return revision.isEmpty()?wait:Math.max(wait,remaining(c,retryPrefix(p)));
+    }
+
+    // On foreground or boot, check the actual system job. A successful schedule
+    // in the old process does not guarantee that the job is still pending.
     static boolean restoreRetry(Context c){
         Context app=c.getApplicationContext();
         SharedPreferences p=prefs(app);
@@ -340,13 +351,28 @@ public final class Push extends BroadcastReceiver {
             cancelRetry(app);
             return false;
         }
-        long wait=remaining(app,"push.wake.");
-        // Rebase the server deadline at the same time as the wake ticket.
-        if(!revision.isEmpty())wait=Math.max(wait,remaining(app,retryPrefix(p)));
+        long wait=remainingWake(app,p,revision);
         if(wait<=0){runRetry(app,ticket);return true;}
         armTimer(app,ticket,revision,wait);
-        if(!p.getBoolean("push.wake.scheduled",false))scheduleWake(app,ticket,wait);
+        if(!hasWake(app,ticket))scheduleWake(app,ticket,wait);
         return true;
+    }
+
+    private static boolean hasWake(Context app,String ticket){
+        JobScheduler scheduler=app.getSystemService(JobScheduler.class);
+        if(scheduler==null)return false;
+        try{
+            JobInfo job=null;
+            if(Build.VERSION.SDK_INT>=24)job=scheduler.getPendingJob(RETRY_JOB);
+            else{
+                for(JobInfo pending:scheduler.getAllPendingJobs()){
+                    if(pending.getId()==RETRY_JOB){job=pending;break;}
+                }
+            }
+            return job!=null && ticket.equals(job.getExtras().getString("ticket",""));
+        }catch(IllegalStateException|SecurityException unavailable){
+            return false;
+        }
     }
 
     private static void scheduleWake(Context app,String ticket,long wait){
@@ -357,10 +383,9 @@ public final class Push extends BroadcastReceiver {
         PersistableBundle extras=new PersistableBundle();
         extras.putString("ticket",ticket);
         try {
-            int result=scheduler.schedule(new JobInfo.Builder(RETRY_JOB,new ComponentName(app,Retry.class))
+            scheduler.schedule(new JobInfo.Builder(RETRY_JOB,new ComponentName(app,Retry.class))
                     .setMinimumLatency(wait).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                     .setPersisted(true).setExtras(extras).build());
-            if(result==JobScheduler.RESULT_SUCCESS)prefs(app).edit().putBoolean("push.wake.scheduled",true).apply();
         } catch(IllegalStateException|SecurityException ignored){
             // Restricted devices still have the in-process timer and resume path.
         }
@@ -371,12 +396,22 @@ public final class Push extends BroadcastReceiver {
         if(ticket.isEmpty() || !ticket.equals(p.getString("push.wake.ticket","")))return;
         String revision=p.getString("push.wake.revision","");
         int slot=p.getInt("push.wake.slot",0);
-        cancelRetry(c);
         if(slot!=p.getInt("slot",1) || token(c).isEmpty() || active(c)
-                || p.getBoolean("push.server.blocked",false) || p.getBoolean("push.unavailable",false))return;
-        if(revision.isEmpty()){
-            if(!p.contains("push.endpoint"))refresh(c);
-        }else if(revision.equals(p.getString("push.revision","")) && !waitingForRetry(c,p))refresh(c);
+                || p.getBoolean("push.server.blocked",false) || p.getBoolean("push.unavailable",false)
+                || (!revision.isEmpty() && !revision.equals(p.getString("push.revision","")))){
+            cancelRetry(c);
+            return;
+        }
+        long wait=remainingWake(c,p,revision);
+        if(wait>0){
+            // This callback will finish its job. Keep the same ticket until it is due.
+            Context app=c.getApplicationContext();
+            armTimer(app,ticket,revision,wait);
+            scheduleWake(app,ticket,wait);
+            return;
+        }
+        cancelRetry(c);
+        if(!revision.isEmpty() || !p.contains("push.endpoint"))refresh(c);
     }
 
     public static final class Retry extends JobService {
