@@ -333,6 +333,97 @@ public class PushDeliveryTest {
         return ()->ReflectionHelpers.<java.util.Set<Integer>>getField(scheduler,"jobsToFail").remove(id);
     }
 
+    @Test @Config(sdk={23,34}) public void missingJobIsRestoredOnlyForTheRemainingDelay(){
+        seed();
+        Push.registrationRejected(app,true,90);
+        JobInfo first=pendingRetry();
+        String ticket=first.getExtras().getString("ticket");
+        JobScheduler scheduler=app.getSystemService(JobScheduler.class);
+        scheduler.cancel(first.getId());
+        loseProcessTimer();
+        ShadowLooper clock=Shadow.extract(Looper.getMainLooper());
+        clock.idleFor(Duration.ofSeconds(25));
+        client.attach(event->{});
+        JobInfo restored=pendingRetry();
+        assertEquals(65000,restored.getMinLatencyMillis());
+        assertEquals(ticket,restored.getExtras().getString("ticket"));
+        clock.idleFor(Duration.ofSeconds(10));
+        Push.refresh(app);
+        assertEquals(65000,pendingRetry().getMinLatencyMillis());
+        loseProcessTimer();
+        clock.idleFor(Duration.ofSeconds(56));
+        assertEquals(0,registrations());
+        runJob(restored);
+        runJob(first);
+        assertEquals(1,registrations());
+        assertTrue(scheduler.getAllPendingJobs().isEmpty());
+    }
+
+    @Test public void aDistributorCallbackCannotConsumeATicketBeforeItsDeadline(){
+        seed();
+        prefs.edit().remove("push.endpoint").apply();
+        receiver.onReceive(app,new Intent(Push.CONNECTOR+"REGISTRATION_FAILED")
+                .putExtra("token","old-token").putExtra("reason","NETWORK"));
+        JobInfo job=pendingRetry();
+        loseProcessTimer();
+        ShadowLooper clock=Shadow.extract(Looper.getMainLooper());
+        clock.idleFor(Duration.ofSeconds(8));
+        app.getSystemService(JobScheduler.class).cancel(job.getId());
+        runJob(job);
+        assertEquals(0,registrations());
+        JobInfo restored=pendingRetry();
+        assertEquals(22000,restored.getMinLatencyMillis());
+        assertEquals(job.getExtras().getString("ticket"),restored.getExtras().getString("ticket"));
+        clock.idleFor(Duration.ofSeconds(23));
+        runJob(restored);
+        assertEquals(1,registrations());
+        assertTrue(app.getSystemService(JobScheduler.class).getAllPendingJobs().isEmpty());
+    }
+
+    @Test public void aJobWithAnObsoleteTicketCannotStandInForTheCurrentProfile(){
+        seed();
+        Push.registrationRejected(app,true,90);
+        JobInfo previous=pendingRetry();
+        Push.pauseForProfile(app);
+        prefs.edit().putInt("slot",2).apply();
+        seed();
+        Push.registrationRejected(app,true,30);
+        String current=pendingRetry().getExtras().getString("ticket");
+        assertNotEquals(previous.getExtras().getString("ticket"),current);
+        app.getSystemService(JobScheduler.class).schedule(previous);
+        loseProcessTimer();
+        ShadowLooper clock=Shadow.extract(Looper.getMainLooper());
+        clock.idleFor(Duration.ofSeconds(8));
+        Push.refresh(app);
+        JobInfo job=pendingRetry();
+        assertEquals(current,job.getExtras().getString("ticket"));
+        assertEquals(22000,job.getMinLatencyMillis());
+        runJob(previous);
+        assertEquals(0,registrations());
+        clock.idleFor(Duration.ofSeconds(23));
+        runJob(job);
+        assertEquals(1,registrations());
+    }
+
+    @org.robolectric.annotation.Implements(className="android.app.JobSchedulerImpl",isInAndroidSdk=false)
+    public static class RestrictedJobs extends org.robolectric.shadows.ShadowJobScheduler.ShadowJobSchedulerImpl {
+        @Override @org.robolectric.annotation.Implementation
+        public void cancel(int id){throw new SecurityException("Cancellation restricted");}
+    }
+
+    @Test @Config(shadows=RestrictedJobs.class)
+    public void deniedJobCancellationStillConsumesTheTicketAndAllowsOneRetry(){
+        seed();
+        Push.registrationRejected(app,true,10);
+        JobInfo job=pendingRetry();
+        ShadowLooper clock=Shadow.extract(Looper.getMainLooper());
+        clock.idleFor(Duration.ofSeconds(11));
+        assertEquals(1,registrations());
+        assertFalse(prefs.contains("push.wake.ticket"));
+        runJob(job);
+        assertEquals(1,registrations());
+    }
+
     @Test public void aRejectedSystemJobIsReofferedOnForegroundWithoutResettingTheDeadline(){
         seed();
         Runnable accept=refuseScheduling();
